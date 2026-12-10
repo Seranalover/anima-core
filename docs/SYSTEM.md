@@ -138,24 +138,31 @@ sequenceDiagram
 
 ## 4. 核心子系统详解
 
-### 4.1 双作用域与分层存储（`storage.py`）
+### 4.1 双作用域、通道隔离与分层存储（`storage.py`）
 
-数据库开启 `PRAGMA journal_mode=WAL` 与 `PRAGMA synchronous=NORMAL`，包含 6 张表：
+数据库开启 `PRAGMA journal_mode=WAL` 与 `PRAGMA synchronous=NORMAL`（Schema v3，升级前自动执行一致性热备），包含 8 张表：
 
 | 表名 | 作用 | 关键字段 |
 | :--- | :--- | :--- |
-| `memories` | 记忆条目与向量 | `id`, `scope`, `persona_id`, `tier`, `text`, `tags_json`, `importance`, `expires_at`, `archived`, `superseded_by`, `embedding` (`float32` BLOB) |
-| `personas` | 角色卡与情绪基线 | `persona_id`, `display_name`, `description`, `prompt_text`, `corpus_json`, `affect_baseline_json` |
-| `style_rules` | 习得风格约定 | `id`, `persona_id`, `rule`, `created_at` |
+| `memories` | 记忆条目与向量 | `id`, `scope`, `persona_id`, `tier`, `channel`, `text`, `tags_json`, `importance`, `expires_at`, `archived`, `superseded_by`, `embedding` (`float32` BLOB) |
+| `personas` | 角色卡与情绪基线 | `persona_id`, `display_name`, `description`, `prompt_text`, `corpus_json`, `affect_baseline_json`, `archived` |
+| `style_rules` | 习得风格约定 | `id`, `persona_id`, `rule`, `channel`, `created_at` |
 | `corpus_pins` | 用户认可的高质量回复样本 | `id`, `persona_id`, `user_text`, `assistant_text`, `created_at` |
 | `affect_states` | 当前多维情绪快照 | `persona_id`, `dims_json`, `affection`, `guard`, `last_reason`, `updated_at` |
-| `runtime_state` | 全局运行状态 KV | `key`（如 `active_scenario`, `active_persona`, `previous_persona`）, `value_json` |
+| `runtime_state` | 新会话默认模板 KV | `key`（`active_scenario`, `active_persona`, `previous_persona`）, `value_json` |
+| `session_states` | 会话级场景与人设隔离表 | `conversation_id`, `scenario`, `active_persona`, `previous_persona`, `turn_count`, `last_seen_at` |
 | `diaries` | 角色日记与工作日志 | `id`, `owner_key`, `scenario`, `entry_date`, `title`, `content`, `mood_snapshot_json`, `tags_json` |
 
 **作用域（`scope`）划分**：
 - `shared_user`：用户个人情况、习惯、长期背景（跨人设共享）。
 - `shared_work`：项目架构、代码踩坑、学习笔记（`work` 模式高优检索）。
 - `persona`：仅属于某个 `persona_id` 的双方关系、专属称呼与剧情约定（严格隔离）。
+
+**通道（`channel`）与 `work` 模式硬隔离**：
+- `work_protocol`：工作规范、技术事实与工作态沟通约定（新建 `shared_work` 默认归入此通道；`persona` 仅在显式指定时归入）。
+- `private_relation`：私密关系、情感约定与角色扮演记忆（新建及存量迁移的 `persona` 记忆保守归入此通道，不自动提权）。
+- `default`：通用客观背景与存量未分类风格规则。
+- **硬隔离规则**：处于 `work` 模式时，无论是 `SessionStart` 的 `core` 注入还是 `hybrid_recall` 检索，均硬过滤只放行 `channel = 'work_protocol'`；`style_rules` 在 `work` 模式下同样只放行 `work_protocol`。
 
 **生命周期分层（`tier`）**：
 - `core`：核心身份与底线约定，在 `SessionStart` 恒定加载，不因时间衰减。
@@ -165,11 +172,11 @@ sequenceDiagram
 
 ### 4.2 混合检索引擎（`tokenizer.py` / `embeddings.py` / `retrieval.py`）
 
-针对不同场景按以下作用域过滤候选池（最多 800 条）：
-- `work` + `none`：`["shared_work", "shared_user"]`（屏蔽 `persona`）
-- `work` + 激活人设：`["shared_work", "shared_user", "persona"]`（`shared_work` 权重 `1.25`，保留工作/沟通约定，收起动作和情绪闲聊）
-- `daily`：`["persona", "shared_user"]`（仅附加客观三次元背景，屏蔽 `shared_work` 与其他角色记忆）
-- `rp`：`["persona"]`（纯角色扮演严格只读当前角色的私有记忆，实现跨角色零污染）
+针对不同场景按以下作用域与通道过滤候选池（最多 800 条）：
+- `work` + `none`：`scopes=["shared_work", "shared_user"]` 且 **硬过滤 `channel == "work_protocol"`**（屏蔽 `persona` 及一切非工作通道记忆）
+- `work` + 激活人设：`scopes=["shared_work", "shared_user", "persona"]` 且 **硬过滤 `channel == "work_protocol"`**（`shared_work` 权重 `1.25`，仅放行显式工作协议，私密关系与日常记忆零泄漏）
+- `daily`：`scopes=["persona", "shared_user"]`（仅附加客观三次元背景，屏蔽 `shared_work` 与其他角色记忆）
+- `rp`：`scopes=["persona"]`（纯角色扮演严格只读当前角色的私有记忆，实现跨角色零污染）
 
 检索双通道与融合流程：
 1. **分词与 BM25 通道（`tokenizer.py`）**：
@@ -223,22 +230,33 @@ sequenceDiagram
 
 | 工具名 | 用途 | 关键参数 |
 | :--- | :--- | :--- |
-| `anima_query` | 统一只读查询（记忆召回/翻日记/状态/人设列表） | `mode` (`recall`/`diary`/`status`/`personas`), `query`, `scope`, `date_from`, `date_to`, `limit` |
-| `anima_save` | 统一非破坏性写入（记忆/日记/风格规则/情绪微调） | `kind` (`memory`/`diary`/`style`/`affect`), `text`, `scope`, `tier`, `supersede_id`, `deltas`, `reason` |
-| `anima_switch_mode` | 切换场景与激活人设 | `scenario` (`work`/`daily`/`rp`), `persona_id` |
+| `anima_query` | 统一只读查询（记忆召回/翻日记/状态/人设列表） | `mode` (`recall`/`diary`/`status`/`personas`), `query`, `scope`, `channel`, `conversation_id`, `date_from`, `date_to`, `limit` |
+| `anima_save` | 统一非破坏性写入（记忆/日记/风格规则/情绪微调） | `kind` (`memory`/`diary`/`style`/`affect`), `text`, `scope`, `channel`, `conversation_id`, `tier`, `supersede_id`, `deltas`, `reason` |
+| `anima_switch_mode` | 切换场景与激活人设 | `scenario` (`work`/`daily`/`rp`), `persona_id`, `conversation_id` |
 | `anima_open_workbench` | 打开双端图形工作台 | `tab` (`overview`/`memories`/`diaries`/`personas`/`affect`) |
-| `anima_upsert_persona` | 创建或更新独立人设卡（受权限保护） | `persona_id`, `display_name`, `prompt_text`, `description`, `corpus`, `affect_baseline`, `activate` |
+| `anima_upsert_persona` | 创建或更新独立人设卡（受权限保护） | `persona_id`, `display_name`, `prompt_text`, `description`, `corpus`, `affect_baseline`, `activate`, `conversation_id` |
 | `anima_forget` | 归档或物理删除记忆/日记（受权限保护） | `memory_id`, `target` (`memory`/`diary`), `hard_delete` |
+
+#### 宿主协议局限与多会话并发处理（Antigravity MCP Stdio）
+
+- **协议局限**：Antigravity 的 MCP Stdio `tools/call` 请求报文不包含宿主 `conversationId`（不同于生命周期 Hooks 的 stdin JSON）。
+- **务实策略（不阉割单窗口体验）**：
+  1. Hook 侧（`session_start.py` / `pre_invocation.py` / `stop.py`）读取 stdin 的 `conversationId`，在 `session_states` 表中维护各会话独立的 `scenario`、`active_persona` 与 `last_seen_at`；全局 `runtime_state` 仅作新会话默认模板。
+  2. `PreInvocation` 在注入头中透出 `[Anima场景=... | 人设=... | 会话=<conversationId>]`，MCP 工具开放可选参数 `conversation_id`。
+  3. 调用 MCP 工具且未传 `conversation_id` 时：
+     - **0 个活跃会话**：使用全局 `runtime_state` 模板（兼容无 Hook 的纯 MCP/CLI 场景）；
+     - **1 个活跃会话**：自动路由至该唯一活跃会话（单窗口下无缝切换模式、记日记、调情绪，不强迫额外传参）；
+     - **>=2 个并发活跃会话**（默认 30 分钟滑动窗口内）：拒绝猜测目标会话以防跨窗口串台——`anima_switch_mode` 及依赖会话身份的写入直接阻断并返回 `CONCURRENT_SESSIONS_AMBIGUOUS` 警告（附活跃会话清单），只读或全局共享操作附带显式 `concurrency_warning` 提示调用方补传 `conversation_id`。
 
 ### 5.2 生命周期 Hooks（`hooks/`）
 
-- **`SessionStart`**（[session_start.py](file:///D:/Documents/Antigravity/anima-core/hooks/session_start.py)）：新会话启动时注入当前场景契约、人设卡与 `core` 记忆。
+- **`SessionStart`**（[session_start.py](file:///D:/Documents/Antigravity/anima-core/hooks/session_start.py)）：读取 `conversationId` 初始化/刷新 `session_states`，注入该会话的场景契约、人设卡与 `core` 记忆（`work` 模式仅放行 `work_protocol`）。
 - **`PreInvocation`**（[pre_invocation.py](file:///D:/Documents/Antigravity/anima-core/hooks/pre_invocation.py)）：
   - 严格检查 `invocationNum == 0`，同一轮次内多次工具调用不重复注入；
-  - 支持消息前缀免授权切换模式：`/animacore work|daily|rp`（或 `#animacore ...`，可选附带 `persona_id` 与正文），在切换至 `daily`/`rp` 且当前人设为 `none`、库内仅存在单一人设时自动激活该人设；
+  - 支持消息前缀免授权按会话切换模式：`/animacore work|daily|rp`（或 `#animacore ...`，可选附带 `persona_id` 与正文），仅更新当前 `conversationId` 的 `session_states` 而不污染其他窗口或全局模板；
   - 在 `artifactDirectoryPath/scratch/.anima_hook_state.json` 按 `conversationId` 递增记录 `turn_index`；
-  - 输出 `injectSteps`（`systemMessage`）。
-- **`Stop`**（[stop.py](file:///D:/Documents/Antigravity/anima-core/hooks/stop.py)）：仅在 `terminationReason == "NO_TOOL_CALL"` 且 `not continuationActive` 时执行快速情绪感知，输出 `{}` 允许正常结束。
+  - 输出 `injectSteps`（`systemMessage`），注入头携带 `会话=<conversationId>`。
+- **`Stop`**（[stop.py](file:///D:/Documents/Antigravity/anima-core/hooks/stop.py)）：读取 `conversationId`，仅在 `terminationReason == "NO_TOOL_CALL"` 且 `not continuationActive` 时按该会话的场景/人设执行快速情绪感知与启发式记忆捕获，输出 `{}` 允许正常结束。
 
 ---
 

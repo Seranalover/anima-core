@@ -30,6 +30,16 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                     "enum": ["all", "shared_user", "shared_work", "persona"],
                     "default": "all",
                 },
+                "channel": {
+                    "type": "string",
+                    "enum": ["all", "default", "work_protocol", "private_relation"],
+                    "default": "all",
+                    "description": "可选：按通道过滤记忆；work 模式下系统仍强制只放行 work_protocol",
+                },
+                "conversation_id": {
+                    "type": "string",
+                    "description": "可选：当前会话 ID（多窗口并发时建议从注入头 [会话=...] 传入以精准隔离）",
+                },
                 "date_from": {"type": "string", "description": "diary 模式可选起始日期 YYYY-MM-DD"},
                 "date_to": {"type": "string", "description": "diary 模式可选结束日期 YYYY-MM-DD"},
                 "owner_key": {"type": "string", "description": "diary 模式一般留空只读当前角色或 work"},
@@ -55,6 +65,15 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                     "default": "shared_user",
                     "description": "仅 memory 有效：shared_user(纯客观用户背景)、shared_work(工作学习)、persona(当前角色专属关系与约定)",
                 },
+                "channel": {
+                    "type": "string",
+                    "enum": ["default", "work_protocol", "private_relation"],
+                    "description": "记忆/风格通道：work_protocol(仅 work 模式放行的工作协议与技术事实)、private_relation(日常/陪伴/关系私密内容，work 模式硬屏蔽)、default(通用客观背景)",
+                },
+                "conversation_id": {
+                    "type": "string",
+                    "description": "可选：当前会话 ID（多窗口并发时从注入头 [会话=...] 传入）",
+                },
                 "tier": {
                     "type": "string",
                     "enum": ["core", "long_term", "episodic", "temporary"],
@@ -67,7 +86,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 "title": {"type": "string", "description": "diary 短标题"},
                 "entry_date": {"type": "string", "description": "diary 日期 YYYY-MM-DD"},
                 "owner_key": {"type": "string", "description": "diary 归属主体，默认绑定当前人设或 work"},
-                "persona_id": {"type": "string", "description": "style 可选目标人设 ID"},
+                "persona_id": {"type": "string", "description": "style/memory/affect 可选目标人设 ID"},
                 "deltas": {
                     "type": "object",
                     "description": "affect 情绪增量 (joy, trust, anticipation, surprise, sadness, fear, anger, disgust)",
@@ -87,6 +106,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "properties": {
                 "scenario": {"type": "string", "enum": ["work", "daily", "rp"]},
                 "persona_id": {"type": "string"},
+                "conversation_id": {
+                    "type": "string",
+                    "description": "可选：当前会话 ID；传入时仅切换该会话，多窗口并发时必须传入",
+                },
             },
             "required": ["scenario"],
         },
@@ -130,6 +153,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 },
                 "activate": {"type": "boolean", "default": False},
                 "scenario": {"type": "string", "enum": ["daily", "rp"], "default": "rp"},
+                "conversation_id": {
+                    "type": "string",
+                    "description": "可选：activate=true 时仅激活到指定会话",
+                },
             },
             "required": ["persona_id", "display_name", "prompt_text"],
         },
@@ -180,6 +207,45 @@ class AnimaMcpServer:
 
     def __init__(self, engine: AnimaEngine | None = None) -> None:
         self.engine = engine or AnimaEngine()
+
+    def _resolve_session_target(
+        self, explicit_conversation_id: str | None
+    ) -> tuple[str | None, dict[str, Any] | None]:
+        """
+        解析 MCP 工具调用的目标会话：
+        1. 若调用方显式传入 conversation_id，精确命中该会话且无冲突警告；
+        2. 若未传入且当前仅 <=1 个活跃会话（单窗口常规用法），0 个走全局模板，1 个自动路由到该唯一活跃会话；
+        3. 若同时存在 >=2 个并发活跃会话且未传入 conversation_id，不猜测目标会话，返回显式并发冲突警告。
+        """
+        cid = (explicit_conversation_id or "").strip() or None
+        if cid is not None:
+            return cid, None
+
+        active = self.engine.storage.list_active_sessions(within_seconds=1800.0)
+        if not active:
+            return None, None
+        if len(active) == 1:
+            return active[0].conversation_id, None
+
+        ids_preview = ", ".join(s.conversation_id for s in active)
+        warning: dict[str, Any] = {
+            "code": "CONCURRENT_SESSIONS_AMBIGUOUS",
+            "message": (
+                f"检测到 {len(active)} 个并发活跃会话 ({ids_preview})，"
+                "且 Antigravity MCP Stdio tools/call 协议不携带宿主 conversationId。"
+                "为防止跨会话串台，请从本轮注入头 [会话=...] 获取当前 conversation_id 后显式传入。"
+            ),
+            "active_conversations": [
+                {
+                    "conversation_id": s.conversation_id,
+                    "scenario": s.scenario,
+                    "active_persona": s.active_persona,
+                    "last_seen_at": s.last_seen_at,
+                }
+                for s in active
+            ],
+        }
+        return None, warning
 
     def handle_request(self, msg: dict[str, Any]) -> dict[str, Any] | None:
         method = msg.get("method")
@@ -302,6 +368,7 @@ class AnimaMcpServer:
                         "entry_date": args.get("entry_date"),
                         "tags": args.get("tags"),
                         "owner_key": args.get("owner_key"),
+                        "conversation_id": args.get("conversation_id"),
                     },
                 )
             if kind == "style":
@@ -310,6 +377,8 @@ class AnimaMcpServer:
                     {
                         "rule": args.get("text") or args.get("rule", ""),
                         "persona_id": args.get("persona_id"),
+                        "channel": args.get("channel"),
+                        "conversation_id": args.get("conversation_id"),
                     },
                 )
             if kind == "affect":
@@ -317,9 +386,11 @@ class AnimaMcpServer:
                     "anima_update_affect",
                     {
                         "deltas": args.get("deltas") or {},
+                        "persona_id": args.get("persona_id"),
                         "affection_delta": args.get("affection_delta", 0.0),
                         "guard_delta": args.get("guard_delta", 0.0),
                         "reason": args.get("reason") or args.get("text", ""),
+                        "conversation_id": args.get("conversation_id"),
                     },
                 )
             return self._dispatch_tool("anima_remember", args)
@@ -340,39 +411,73 @@ class AnimaMcpServer:
             return json.dumps(res, ensure_ascii=False), res
 
         if name == "anima_remember":
+            resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
+            scope = args.get("scope", "shared_user")
+            explicit_pid = args.get("persona_id")
+            if warning is not None and scope == "persona" and not explicit_pid:
+                return json.dumps(
+                    {
+                        "status": "blocked",
+                        "error": "ambiguous_concurrent_sessions",
+                        "concurrency_warning": warning,
+                    },
+                    ensure_ascii=False,
+                ), None
+
             rec, status = self.engine.remember(
                 args["text"],
-                scope=args.get("scope", "shared_user"),
+                scope=scope,
+                persona_id=explicit_pid,
                 tier=args.get("tier", "long_term"),
+                channel=args.get("channel"),
+                conversation_id=resolved_cid,
                 tags=args.get("tags"),
                 importance=float(args.get("importance", 0.7)),
                 supersede_id=args.get("supersede_id"),
                 ttl_days=args.get("ttl_days"),
             )
-            return json.dumps(
-                {"status": status, "id": rec.id, "scope": rec.scope, "tier": rec.tier, "text": rec.text},
-                ensure_ascii=False,
-            ), None
+            payload: dict[str, Any] = {
+                "status": status,
+                "id": rec.id,
+                "scope": rec.scope,
+                "tier": rec.tier,
+                "channel": rec.channel,
+                "text": rec.text,
+            }
+            if warning is not None:
+                payload["concurrency_warning"] = warning
+            return json.dumps(payload, ensure_ascii=False), None
 
         if name == "anima_recall":
+            resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
             scope_arg = args.get("scope", "all")
             scopes = None if scope_arg == "all" else [scope_arg]
+            channel_arg = args.get("channel", "all")
+            channels = None if not channel_arg or channel_arg == "all" else [channel_arg]
             res = self.engine.recall(
                 args["query"],
                 scopes=scopes,
+                channels=channels,
+                conversation_id=resolved_cid,
                 limit=int(args.get("limit", 6)),
                 mark_recalled=True,
             )
             payload = {
                 "scenario": res["scenario"],
                 "persona_id": res["persona_id"],
+                "conversation_id": res["conversation_id"],
+                "channels": res["channels"],
                 "embedding_active": res["embedding_active"],
-                "core": [{"id": m.id, "scope": m.scope, "text": m.text} for m in res["core"]],
+                "core": [
+                    {"id": m.id, "scope": m.scope, "channel": m.channel, "text": m.text}
+                    for m in res["core"]
+                ],
                 "hits": [
                     {
                         "id": h.record.id,
                         "scope": h.record.scope,
                         "tier": h.record.tier,
+                        "channel": h.record.channel,
                         "text": h.record.text,
                         "score": round(h.score, 4),
                         "bm25_rank": h.bm25_rank,
@@ -381,6 +486,8 @@ class AnimaMcpServer:
                     for h in res["hits"]
                 ],
             }
+            if warning is not None:
+                payload["concurrency_warning"] = warning
             return json.dumps(payload, ensure_ascii=False, indent=2), None
 
         if name == "anima_forget":
@@ -396,53 +503,116 @@ class AnimaMcpServer:
             return json.dumps({"ok": ok, "target": "memory", "memory_id": mid}, ensure_ascii=False), None
 
         if name == "anima_switch_mode":
-            res = self.engine.switch_scenario(args["scenario"], args.get("persona_id"))
+            resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
+            if warning is not None:
+                return json.dumps(
+                    {
+                        "applied": False,
+                        "error": "ambiguous_concurrent_sessions",
+                        "concurrency_warning": warning,
+                    },
+                    ensure_ascii=False,
+                ), None
+            res = self.engine.switch_scenario(
+                args["scenario"],
+                args.get("persona_id"),
+                conversation_id=resolved_cid,
+            )
             return json.dumps(res, ensure_ascii=False), None
 
         if name == "anima_update_affect":
+            resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
+            explicit_pid = args.get("persona_id")
+            if warning is not None and not explicit_pid:
+                return json.dumps(
+                    {
+                        "updated": False,
+                        "error": "ambiguous_concurrent_sessions",
+                        "concurrency_warning": warning,
+                    },
+                    ensure_ascii=False,
+                ), None
             snap = self.engine.update_affect(
                 args.get("deltas") or {},
+                persona_id=explicit_pid,
+                conversation_id=resolved_cid,
                 affection_delta=float(args.get("affection_delta", 0.0)),
                 guard_delta=float(args.get("guard_delta", 0.0)),
                 reason=args.get("reason", ""),
             )
-            return json.dumps(snap.to_dict(), ensure_ascii=False, indent=2), None
+            res_dict = snap.to_dict()
+            if warning is not None:
+                res_dict["concurrency_warning"] = warning
+            return json.dumps(res_dict, ensure_ascii=False, indent=2), None
 
         if name == "anima_add_style_rule":
-            pid = args.get("persona_id") or self.engine.personas.get_active_persona_id()
-            rid, replaced = self.engine.personas.add_style_rule(pid, args["rule"])
-            return json.dumps({"id": rid, "persona_id": pid, "replaced": replaced}, ensure_ascii=False), None
+            resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
+            explicit_pid = args.get("persona_id")
+            explicit_ch = args.get("channel")
+            if warning is not None and (not explicit_pid or not explicit_ch):
+                return json.dumps(
+                    {
+                        "saved": False,
+                        "error": "ambiguous_concurrent_sessions",
+                        "concurrency_warning": warning,
+                    },
+                    ensure_ascii=False,
+                ), None
+            sc, sess_pid = self.engine.personas.resolve_session_context(
+                self.engine.config.default_scenario,
+                self.engine.config.default_persona,
+                conversation_id=resolved_cid,
+            )
+            pid = explicit_pid or sess_pid
+            channel = explicit_ch or ("work_protocol" if sc == "work" else "default")
+            rid, replaced = self.engine.personas.add_style_rule(pid, args["rule"], channel=channel)
+            payload = {"id": rid, "persona_id": pid, "channel": channel, "replaced": replaced}
+            if warning is not None:
+                payload["concurrency_warning"] = warning
+            return json.dumps(payload, ensure_ascii=False), None
 
         if name == "anima_write_diary":
+            resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
+            if warning is not None and not args.get("owner_key"):
+                return json.dumps(
+                    {
+                        "saved": False,
+                        "error": "ambiguous_concurrent_sessions",
+                        "concurrency_warning": warning,
+                    },
+                    ensure_ascii=False,
+                ), None
             rec, md_path = self.engine.write_diary(
                 args["content"],
                 title=args.get("title", ""),
                 entry_date=args.get("entry_date"),
                 tags=args.get("tags"),
                 owner_key=args.get("owner_key"),
+                conversation_id=resolved_cid,
             )
-            return json.dumps(
-                {
-                    "id": rec.id,
-                    "owner_key": rec.owner_key,
-                    "entry_date": rec.entry_date,
-                    "title": rec.title,
-                    "md_path": md_path,
-                    "mood_snapshot": rec.mood_snapshot,
-                },
-                ensure_ascii=False,
-                indent=2,
-            ), None
+            payload = {
+                "id": rec.id,
+                "owner_key": rec.owner_key,
+                "entry_date": rec.entry_date,
+                "title": rec.title,
+                "md_path": md_path,
+                "mood_snapshot": rec.mood_snapshot,
+            }
+            if warning is not None:
+                payload["concurrency_warning"] = warning
+            return json.dumps(payload, ensure_ascii=False, indent=2), None
 
         if name == "anima_read_diary":
+            resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
             entries = self.engine.read_diary(
                 owner_key=args.get("owner_key"),
+                conversation_id=resolved_cid,
                 date_from=args.get("date_from"),
                 date_to=args.get("date_to"),
                 query=args.get("query"),
                 limit=int(args.get("limit", 10)),
             )
-            payload = [
+            items = [
                 {
                     "id": e.id,
                     "owner_key": e.owner_key,
@@ -454,10 +624,20 @@ class AnimaMcpServer:
                 }
                 for e in entries
             ]
-            return json.dumps(payload, ensure_ascii=False, indent=2), None
+            if warning is not None and not args.get("owner_key"):
+                return json.dumps(
+                    {"entries": items, "concurrency_warning": warning},
+                    ensure_ascii=False,
+                    indent=2,
+                ), None
+            return json.dumps(items, ensure_ascii=False, indent=2), None
 
         if name == "anima_status":
-            return json.dumps(self.engine.status_summary(), ensure_ascii=False, indent=2), None
+            resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
+            summary = self.engine.status_summary(conversation_id=resolved_cid)
+            if warning is not None:
+                summary["concurrency_warning"] = warning
+            return json.dumps(summary, ensure_ascii=False, indent=2), None
 
         if name == "anima_list_personas":
             items = [
@@ -480,18 +660,23 @@ class AnimaMcpServer:
                 affect_baseline=args.get("affect_baseline"),
             )
             activated = None
+            warning = None
             if args.get("activate"):
-                activated = self.engine.switch_scenario(
-                    args.get("scenario", "rp"), prof.persona_id
-                )
-            return json.dumps(
-                {
-                    "persona_id": prof.persona_id,
-                    "display_name": prof.display_name,
-                    "activated": activated,
-                },
-                ensure_ascii=False,
-            ), None
+                resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
+                if warning is None:
+                    activated = self.engine.switch_scenario(
+                        args.get("scenario", "rp"),
+                        prof.persona_id,
+                        conversation_id=resolved_cid,
+                    )
+            payload: dict[str, Any] = {
+                "persona_id": prof.persona_id,
+                "display_name": prof.display_name,
+                "activated": activated,
+            }
+            if warning is not None:
+                payload["concurrency_warning"] = warning
+            return json.dumps(payload, ensure_ascii=False), None
 
         raise ValueError(f"Unknown tool: {name}")
 

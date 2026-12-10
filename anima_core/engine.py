@@ -15,6 +15,7 @@ from .embeddings import LocalOnnxEmbedder
 from .persona import PersonaManager
 from .retrieval import ScoredMemory, hybrid_recall
 from .storage import (
+    VALID_CHANNELS,
     VALID_SCENARIOS,
     VALID_SCOPES,
     VALID_TIERS,
@@ -77,6 +78,8 @@ class AnimaEngine:
         scope: str = "shared_user",
         persona_id: str | None = None,
         tier: str = "long_term",
+        channel: str | None = None,
+        conversation_id: str | None = None,
         tags: list[str] | None = None,
         importance: float = 0.65,
         emotion_tag: str | None = None,
@@ -99,7 +102,21 @@ class AnimaEngine:
         if tier not in VALID_TIERS:
             raise ValueError(f"Invalid tier '{tier}', expected {sorted(VALID_TIERS)}")
 
-        active_pid = persona_id or self.personas.get_active_persona_id(self.config.default_persona)
+        if channel is not None:
+            if channel not in VALID_CHANNELS:
+                raise ValueError(f"Invalid channel '{channel}', expected {sorted(VALID_CHANNELS)}")
+            resolved_channel = channel
+        elif scope == "shared_work":
+            resolved_channel = "work_protocol"
+        elif scope == "persona":
+            # 存量与新建 persona 记忆默认保守归入非工作通道，显式声明 work_protocol 才进入工作态
+            resolved_channel = "private_relation"
+        else:
+            resolved_channel = "default"
+
+        active_pid = persona_id or self.personas.get_active_persona_id(
+            self.config.default_persona, conversation_id=conversation_id
+        )
         if scope == "persona" and (not active_pid or active_pid == "none"):
             raise ValueError("scope='persona' 需要指定有效 persona_id（或先激活非 none 人设）")
         if (
@@ -115,6 +132,7 @@ class AnimaEngine:
             existing = self.storage.list_memories(
                 scopes=[scope],
                 persona_id=active_pid if scope == "persona" else None,
+                channels=[resolved_channel],
                 limit=300,
             )
             for item in existing:
@@ -130,6 +148,7 @@ class AnimaEngine:
                 scope=scope,
                 persona_id=active_pid if scope == "persona" else None,
                 tier=tier,
+                channel=resolved_channel,
                 tags=tags,
                 importance=importance,
                 emotion_tag=emotion_tag,
@@ -150,22 +169,45 @@ class AnimaEngine:
         scenario: str | None = None,
         persona_id: str | None = None,
         scopes: list[str] | None = None,
+        channels: list[str] | None = None,
+        conversation_id: str | None = None,
         limit: int | None = None,
         include_core: bool = True,
         mark_recalled: bool = False,
     ) -> dict[str, Any]:
-        """按当前场景与双作用域执行混合召回。"""
-        sc = scenario or self.personas.get_active_scenario(self.config.default_scenario)
+        """按当前场景、会话状态与通道硬隔离执行混合召回。"""
+        sess_sc, sess_pid = self.personas.resolve_session_context(
+            self.config.default_scenario,
+            self.config.default_persona,
+            conversation_id=conversation_id,
+        )
+        sc = scenario or sess_sc
         if sc not in VALID_SCENARIOS:
             sc = "work"
-        pid = persona_id or self.personas.get_active_persona_id(self.config.default_persona)
+        pid = persona_id or sess_pid
         target_scopes = scopes or SCENARIO_SCOPES[sc]
         if pid == "none":
             target_scopes = [s for s in target_scopes if s != "persona"]
 
+        if channels is not None:
+            for ch in channels:
+                if ch not in VALID_CHANNELS:
+                    raise ValueError(f"Invalid channel '{ch}', expected {sorted(VALID_CHANNELS)}")
+
+        if sc == "work":
+            # work 模式硬过滤：无论 SessionStart core 还是 hybrid_recall，只放行 work_protocol
+            effective_channels: list[str] | None = (
+                ["work_protocol"]
+                if channels is None
+                else [c for c in channels if c == "work_protocol"]
+            )
+        else:
+            effective_channels = channels
+
         candidates = self.storage.list_memories(
             scopes=target_scopes,
             persona_id=pid,
+            channels=effective_channels,
             limit=800,
         )
 
@@ -200,7 +242,9 @@ class AnimaEngine:
         return {
             "scenario": sc,
             "persona_id": pid,
+            "conversation_id": (conversation_id or "").strip() or None,
             "scopes": target_scopes,
+            "channels": effective_channels,
             "embedding_active": self.embedder.is_model_cached() and self.config.embedding_enabled,
             "core": core_selected,
             "hits": hits,
@@ -228,7 +272,27 @@ class AnimaEngine:
 
     # ---------- 场景 / 人设 / 情绪 ----------
 
-    def switch_scenario(self, scenario: str, persona_id: str | None = None) -> dict[str, Any]:
+    def switch_scenario(
+        self,
+        scenario: str,
+        persona_id: str | None = None,
+        *,
+        conversation_id: str | None = None,
+    ) -> dict[str, Any]:
+        cid = (conversation_id or "").strip()
+        if cid:
+            st = self.storage.upsert_session_state(
+                cid,
+                scenario=scenario,
+                active_persona=persona_id,
+                default_scenario=self.config.default_scenario,
+                default_persona=self.config.default_persona,
+            )
+            return {
+                "scenario": st.scenario,
+                "persona_id": st.active_persona,
+                "conversation_id": st.conversation_id,
+            }
         with self.storage.transaction():
             sc = self.personas.set_active_scenario(scenario)
             if persona_id is not None:
@@ -325,11 +389,14 @@ class AnimaEngine:
         deltas: dict[str, float],
         *,
         persona_id: str | None = None,
+        conversation_id: str | None = None,
         affection_delta: float = 0.0,
         guard_delta: float = 0.0,
         reason: str = "",
     ) -> AffectSnapshot:
-        pid = persona_id or self.personas.get_active_persona_id(self.config.default_persona)
+        pid = persona_id or self.personas.get_active_persona_id(
+            self.config.default_persona, conversation_id=conversation_id
+        )
         return self.affect.apply_delta(
             pid,
             deltas,
@@ -340,9 +407,14 @@ class AnimaEngine:
 
     # ---------- 日记本（SQLite + Markdown 双写，按角色/work 严格隔离） ----------
 
-    def resolve_diary_owner(self, owner_key: str | None = None) -> tuple[str, str]:
-        sc = self.personas.get_active_scenario(self.config.default_scenario)
-        pid = self.personas.get_active_persona_id(self.config.default_persona)
+    def resolve_diary_owner(
+        self, owner_key: str | None = None, *, conversation_id: str | None = None
+    ) -> tuple[str, str]:
+        sc, pid = self.personas.resolve_session_context(
+            self.config.default_scenario,
+            self.config.default_persona,
+            conversation_id=conversation_id,
+        )
         if owner_key and owner_key.strip():
             key = owner_key.strip()
         elif sc == "work" or not pid or pid == "none":
@@ -359,8 +431,9 @@ class AnimaEngine:
         entry_date: str | None = None,
         tags: list[str] | None = None,
         owner_key: str | None = None,
+        conversation_id: str | None = None,
     ) -> tuple[DiaryRecord, str | None]:
-        key, sc = self.resolve_diary_owner(owner_key)
+        key, sc = self.resolve_diary_owner(owner_key, conversation_id=conversation_id)
         snap = self.affect.get_state(key) if key != "work" else None
         rec, md_path = self.diaries.write_entry(
             owner_key=key,
@@ -377,12 +450,13 @@ class AnimaEngine:
         self,
         *,
         owner_key: str | None = None,
+        conversation_id: str | None = None,
         date_from: str | None = None,
         date_to: str | None = None,
         query: str | None = None,
         limit: int = 20,
     ) -> list[DiaryRecord]:
-        key, _ = self.resolve_diary_owner(owner_key)
+        key, _ = self.resolve_diary_owner(owner_key, conversation_id=conversation_id)
         return self.storage.list_diaries(
             owner_key=key,
             date_from=date_from,
@@ -393,10 +467,15 @@ class AnimaEngine:
 
     # ---------- 生命周期上下文拼装（供 Hooks 调用） ----------
 
-    def build_session_start_context(self) -> str:
-        """SessionStart 钩子用：注入当前场景契约、人设卡与核心档案。"""
-        sc = self.personas.get_active_scenario(self.config.default_scenario)
-        pid = self.personas.get_active_persona_id(self.config.default_persona)
+    def build_session_start_context(self, *, conversation_id: str | None = None) -> str:
+        """SessionStart 钩子用：注入当前会话的场景契约、人设卡与核心档案。"""
+        cid = (conversation_id or "").strip() or None
+        sc, pid = self.personas.resolve_session_context(
+            self.config.default_scenario,
+            self.config.default_persona,
+            conversation_id=cid,
+            touch=bool(cid),
+        )
         persona = self.storage.get_persona(pid) if pid and pid != "none" else None
 
         sections: list[str] = []
@@ -404,7 +483,14 @@ class AnimaEngine:
         if contract:
             sections.append(contract)
 
-        res = self.recall("", scenario=sc, persona_id=pid, limit=0, include_core=True)
+        res = self.recall(
+            "",
+            scenario=sc,
+            persona_id=pid,
+            conversation_id=cid,
+            limit=0,
+            include_core=True,
+        )
         core_items: list[MemoryRecord] = res["core"]
         if core_items:
             lines = "\n".join(f"- [{m.scope}] {m.text}" for m in core_items)
@@ -412,23 +498,38 @@ class AnimaEngine:
 
         return "\n\n".join(sections)
 
-    def build_turn_context(self, user_input: str, turn_index: int = 0, session_id: str = "default") -> str:
+    def build_turn_context(
+        self,
+        user_input: str,
+        turn_index: int = 0,
+        session_id: str = "default",
+        *,
+        conversation_id: str | None = None,
+    ) -> str:
         """PreInvocation 钩子用：精简注入本轮相关记忆 + 多维情绪快照 + 风格示例。"""
-        sc = self.personas.get_active_scenario(self.config.default_scenario)
-        pid = self.personas.get_active_persona_id(self.config.default_persona)
+        cid = (conversation_id or "").strip() or None
+        sc, pid = self.personas.resolve_session_context(
+            self.config.default_scenario,
+            self.config.default_persona,
+            conversation_id=cid,
+            touch=bool(cid),
+            bump_turn=bool(cid),
+        )
         persona = self.storage.get_persona(pid) if pid and pid != "none" else None
 
         res = self.recall(
             user_input,
             scenario=sc,
             persona_id=pid,
+            conversation_id=cid,
             limit=self.config.recall_limit,
             include_core=False,
             mark_recalled=True,
         )
         hits: list[ScoredMemory] = res["hits"]
 
-        parts: list[str] = [f"[Anima场景={sc} | 人设={pid}]"]
+        header = f"[Anima场景={sc} | 人设={pid} | 会话={cid}]" if cid else f"[Anima场景={sc} | 人设={pid}]"
+        parts: list[str] = [header]
 
         if hits:
             mem_lines = "\n".join(f"- ({h.record.scope}) {h.record.text}" for h in hits)
@@ -446,7 +547,8 @@ class AnimaEngine:
                 style_limit=min(4, self.config.style_limit),
                 sample_base=3,
                 sample_min=1,
-                session_seed=session_id,
+                session_seed=cid or session_id,
+                scenario=sc,
             )
             if rules:
                 parts.append("【习得风格约定】\n" + "\n".join(f"- {r}" for r in rules))
@@ -485,6 +587,7 @@ class AnimaEngine:
                             clause,
                             scope="shared_work",
                             tier="long_term",
+                            channel="work_protocol",
                             importance=0.65,
                             source="stop_hook",
                         )
@@ -501,9 +604,11 @@ class AnimaEngine:
                     if not persona_id or persona_id == "none":
                         continue
                     target_scope = "persona"
+                    target_channel = "private_relation"
                     fact_text = clause
                 else:
                     target_scope = "shared_user"
+                    target_channel = "default"
                     # 第三人称化以符合 shared_user 规范
                     fact_text = re.sub(r"^记住[，,：:\s]*", "", clause)
                     if fact_text.startswith("我"):
@@ -514,6 +619,7 @@ class AnimaEngine:
                         scope=target_scope,
                         persona_id=persona_id if target_scope == "persona" else None,
                         tier="long_term",
+                        channel=target_channel,
                         importance=0.65,
                         source="stop_hook",
                     )
@@ -526,28 +632,60 @@ class AnimaEngine:
                 break
         return captured_ids
 
-    def process_turn_end(self, user_input: str) -> dict[str, Any]:
+    def process_turn_end(
+        self, user_input: str, *, conversation_id: str | None = None
+    ) -> dict[str, Any]:
         """Stop 钩子用：非阻塞快速感知情绪信号并静默捕获高置信度记忆。"""
-        sc = self.personas.get_active_scenario(self.config.default_scenario)
-        pid = self.personas.get_active_persona_id(self.config.default_persona)
+        cid = (conversation_id or "").strip() or None
+        sc, pid = self.personas.resolve_session_context(
+            self.config.default_scenario,
+            self.config.default_persona,
+            conversation_id=cid,
+            touch=bool(cid),
+        )
         captured = self._auto_capture_turn_memories(user_input, sc, pid)
         if sc == "work" or not pid or pid == "none":
-            return {"updated": False, "reason": "work_or_no_persona", "captured_memories": captured}
+            return {
+                "updated": False,
+                "reason": "work_or_no_persona",
+                "scenario": sc,
+                "persona_id": pid,
+                "conversation_id": cid,
+                "captured_memories": captured,
+            }
         snap = self.affect.quick_sense_turn(pid, user_input)
         return {
             "updated": snap is not None,
+            "scenario": sc,
+            "persona_id": pid,
+            "conversation_id": cid,
             "affect": snap.to_dict() if snap else None,
             "captured_memories": captured,
         }
 
-    def status_summary(self) -> dict[str, Any]:
-        sc = self.personas.get_active_scenario(self.config.default_scenario)
-        pid = self.personas.get_active_persona_id(self.config.default_persona)
+    def status_summary(self, *, conversation_id: str | None = None) -> dict[str, Any]:
+        cid = (conversation_id or "").strip() or None
+        sc, pid = self.personas.resolve_session_context(
+            self.config.default_scenario,
+            self.config.default_persona,
+            conversation_id=cid,
+        )
         counts = self.storage.count_memories(include_archived=False)
         snap = self.affect.get_state(pid) if pid and pid != "none" else None
+        active_sessions = self.storage.list_active_sessions()
         return {
             "scenario": sc,
             "active_persona": pid,
+            "conversation_id": cid,
+            "active_sessions": [
+                {
+                    "conversation_id": s.conversation_id,
+                    "scenario": s.scenario,
+                    "active_persona": s.active_persona,
+                    "last_seen_at": s.last_seen_at,
+                }
+                for s in active_sessions
+            ],
             "personas": [p.persona_id for p in self.storage.list_personas()],
             "memory_counts": counts,
             "diary_counts": self.storage.count_diaries(),

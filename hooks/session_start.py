@@ -20,10 +20,12 @@ def main() -> None:
         sys.stdout.reconfigure(encoding="utf-8")
 
     try:
-        _raw = sys.stdin.read()
+        raw = sys.stdin.read().strip()
+        event = json.loads(raw) if raw else {}
+        conv_id = str(event.get("conversationId") or "").strip() or None
         engine = AnimaEngine()
         try:
-            text = engine.build_session_start_context()
+            text = engine.build_session_start_context(conversation_id=conv_id)
         finally:
             engine.close()
 

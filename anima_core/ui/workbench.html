@@ -534,6 +534,11 @@
           <h3>习得风格约定 (style_rules)</h3>
           <div class="row" style="margin-bottom: 8px;">
             <input id="new-style-input" type="text" placeholder="新增一条语气/表达规则..." style="flex: 1;" />
+            <select id="new-style-channel" style="width: auto;">
+              <option value="default">default</option>
+              <option value="work_protocol">work_protocol</option>
+              <option value="private_relation">private_relation</option>
+            </select>
             <button id="btn-add-style" class="primary">添加</button>
           </div>
           <div id="style-list"></div>
@@ -670,9 +675,19 @@
           <input id="edit-mem-imp" type="number" min="0" max="1" step="0.05" value="0.7" />
         </div>
       </div>
-      <div class="field">
-        <label>标签 (逗号分隔)</label>
-        <input id="edit-mem-tags" type="text" placeholder="例如 Unity, 习惯" />
+      <div class="grid-2">
+        <div class="field">
+          <label>通道 (channel)</label>
+          <select id="edit-mem-channel">
+            <option value="default">default (通用背景)</option>
+            <option value="work_protocol">work_protocol (work 放行)</option>
+            <option value="private_relation">private_relation (私密关系)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>标签 (逗号分隔)</label>
+          <input id="edit-mem-tags" type="text" placeholder="例如 Unity, 习惯" />
+        </div>
       </div>
       <div class="row" style="justify-content: flex-end; margin-top: 12px;">
         <button id="btn-cancel-mem">取消</button>
@@ -1120,6 +1135,11 @@
       bTier.textContent = m.tier;
       meta.appendChild(bTier);
 
+      const bChan = document.createElement("span");
+      bChan.className = "badge";
+      bChan.textContent = m.channel || "default";
+      meta.appendChild(bChan);
+
       const bImp = document.createElement("span");
       bImp.className = "badge";
       bImp.textContent = `重要度 ${m.importance}`;
@@ -1240,6 +1260,7 @@
       const perSel = document.getElementById("edit-mem-persona");
       if (m && m.persona_id) perSel.value = m.persona_id;
       document.getElementById("edit-mem-tier").value = m ? m.tier : "long_term";
+      document.getElementById("edit-mem-channel").value = m && m.channel ? m.channel : "default";
       document.getElementById("edit-mem-imp").value = m ? String(m.importance) : "0.7";
       document.getElementById("edit-mem-tags").value = m && m.tags ? m.tags.join(", ") : "";
       document.getElementById("mem-modal-mask").style.display = "flex";
@@ -1262,7 +1283,7 @@
         const row = document.createElement("div");
         row.className = "list-item";
         const span = document.createElement("span");
-        span.textContent = r.rule;
+        span.textContent = `[${r.channel || "default"}] ${r.rule}`;
         const del = document.createElement("button");
         del.className = "danger";
         del.textContent = "删";
@@ -1478,15 +1499,16 @@
       const scope = document.getElementById("edit-mem-scope").value;
       const persona_id = scope === "persona" ? document.getElementById("edit-mem-persona").value : null;
       const tier = document.getElementById("edit-mem-tier").value;
+      const channel = document.getElementById("edit-mem-channel").value;
       const importance = Number(document.getElementById("edit-mem-imp").value || 0.7);
       const tags = document.getElementById("edit-mem-tags").value.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
 
       try {
         if (id) {
-          await callAction("update_memory", { id, text, scope, persona_id, tier, importance, tags });
+          await callAction("update_memory", { id, text, scope, persona_id, tier, channel, importance, tags });
           showToast("已更新记忆");
         } else {
-          await callAction("create_memory", { text, scope, persona_id, tier, importance, tags, allow_relational: scope === "persona" });
+          await callAction("create_memory", { text, scope, persona_id, tier, channel, importance, tags, allow_relational: scope === "persona" });
           showToast("已新增记忆");
         }
         document.getElementById("mem-modal-mask").style.display = "none";
@@ -1553,9 +1575,10 @@
     document.getElementById("btn-add-style").onclick = async () => {
       const pid = document.getElementById("per-select").value;
       const rule = document.getElementById("new-style-input").value.trim();
+      const channel = document.getElementById("new-style-channel").value || "default";
       if (!pid || !rule) return showToast("请选择人设并输入规则", true);
       try {
-        await callAction("add_style_rule", { persona_id: pid, rule });
+        await callAction("add_style_rule", { persona_id: pid, rule, channel });
         document.getElementById("new-style-input").value = "";
         showToast("已保存风格规则");
         await refreshDashboard();

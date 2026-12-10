@@ -20,7 +20,12 @@ _MODE_CMD_RE = re.compile(
 _PREFIX_CMD_RE = re.compile(r"^[#/]animacore\s+(work|daily|rp)(?=\s|$)", re.IGNORECASE)
 
 
-def _maybe_switch_mode_from_input(engine: AnimaEngine, user_input: str) -> tuple[str, str | None]:
+def _maybe_switch_mode_from_input(
+    engine: AnimaEngine,
+    user_input: str,
+    *,
+    conversation_id: str | None = None,
+) -> tuple[str, str | None]:
     """支持通过 /animacore work|daily|rp（或 #animacore ...）前缀直接切模式，免去 MCP 授权与命令冲突。"""
     stripped = user_input.strip()
     if not stripped.startswith(("#", "/")):
@@ -47,11 +52,15 @@ def _maybe_switch_mode_from_input(engine: AnimaEngine, user_input: str) -> tuple
             query_text = f"{arg2} {rest}".strip() if rest else arg2
 
     if target_scenario in ("daily", "rp") and target_persona is None:
-        current_pid = engine.personas.get_active_persona_id(engine.config.default_persona)
+        current_pid = engine.personas.get_active_persona_id(
+            engine.config.default_persona, conversation_id=conversation_id
+        )
         if (not current_pid or current_pid == "none") and len(known_personas) == 1:
             target_persona = next(iter(known_personas))
 
-    res = engine.switch_scenario(target_scenario, persona_id=target_persona)
+    res = engine.switch_scenario(
+        target_scenario, persona_id=target_persona, conversation_id=conversation_id
+    )
     notice = f"[钩子自动切换] 已切换至 scenario={res['scenario']}, persona={res['persona_id']}"
     return query_text, notice
 
@@ -92,16 +101,19 @@ def main() -> None:
             sys.stdout.write("{}")
             return
 
-        conv_id = str(event.get("conversationId") or "default")
-        turn_index = _bump_turn_index(event.get("artifactDirectoryPath"), conv_id)
+        conv_id = str(event.get("conversationId") or "").strip() or None
+        turn_index = _bump_turn_index(event.get("artifactDirectoryPath"), conv_id or "default")
 
         engine = AnimaEngine()
         try:
-            query_text, switch_notice = _maybe_switch_mode_from_input(engine, user_input)
+            query_text, switch_notice = _maybe_switch_mode_from_input(
+                engine, user_input, conversation_id=conv_id
+            )
             context_text = engine.build_turn_context(
                 query_text,
                 turn_index=turn_index,
-                session_id=conv_id,
+                session_id=conv_id or "default",
+                conversation_id=conv_id,
             )
             if switch_notice:
                 context_text = f"{switch_notice}\n\n{context_text}" if context_text else switch_notice

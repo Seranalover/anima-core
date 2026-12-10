@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 
-from .storage import VALID_SCENARIOS, AnimaStorage, PersonaProfile
+from .storage import VALID_CHANNELS, VALID_SCENARIOS, AnimaStorage, PersonaProfile
 from .tokenizer import bm25_rank, jaccard_similarity
 
 WORK_DISCIPLINE = (
@@ -45,38 +45,114 @@ class PersonaManager:
     def __init__(self, storage: AnimaStorage) -> None:
         self.storage = storage
 
-    def get_active_scenario(self, default: str = "work") -> str:
+    def get_active_scenario(
+        self, default: str = "work", *, conversation_id: str | None = None
+    ) -> str:
+        cid = (conversation_id or "").strip()
+        if cid:
+            sess = self.storage.get_session_state(cid)
+            if sess is not None:
+                return sess.scenario if sess.scenario in VALID_SCENARIOS else default
         val = self.storage.get_state("active_scenario", default)
         return val if val in VALID_SCENARIOS else default
 
-    def set_active_scenario(self, scenario: str) -> str:
+    def set_active_scenario(
+        self,
+        scenario: str,
+        *,
+        conversation_id: str | None = None,
+        default_persona: str = "none",
+    ) -> str:
         if scenario not in VALID_SCENARIOS:
             raise ValueError(f"scenario must be one of {sorted(VALID_SCENARIOS)}")
+        cid = (conversation_id or "").strip()
+        if cid:
+            self.storage.upsert_session_state(
+                cid,
+                scenario=scenario,
+                default_scenario=scenario,
+                default_persona=default_persona,
+            )
+            return scenario
         self.storage.set_state("active_scenario", scenario)
         return scenario
 
-    def get_active_persona_id(self, default: str = "none") -> str:
+    def get_active_persona_id(
+        self, default: str = "none", *, conversation_id: str | None = None
+    ) -> str:
+        cid = (conversation_id or "").strip()
+        if cid:
+            sess = self.storage.get_session_state(cid)
+            if sess is not None:
+                return str(sess.active_persona) if sess.active_persona else default
         val = self.storage.get_state("active_persona", default)
         return str(val) if val else default
 
-    def set_active_persona_id(self, persona_id: str) -> str:
+    def set_active_persona_id(
+        self,
+        persona_id: str,
+        *,
+        conversation_id: str | None = None,
+        default_scenario: str = "work",
+    ) -> str:
+        cid = (conversation_id or "").strip()
+        if cid:
+            self.storage.upsert_session_state(
+                cid,
+                active_persona=persona_id,
+                default_scenario=default_scenario,
+                default_persona=persona_id,
+            )
+            return persona_id
         prev = self.get_active_persona_id()
         if prev != persona_id:
             self.storage.set_state("previous_persona", prev)
         self.storage.set_state("active_persona", persona_id)
         return persona_id
 
-    def add_style_rule(self, persona_id: str, rule: str) -> tuple[str, bool]:
-        """写入风格规则；语义近似时替换旧条而不是堆叠。返回 (id, replaced)。"""
+    def resolve_session_context(
+        self,
+        default_scenario: str = "work",
+        default_persona: str = "none",
+        *,
+        conversation_id: str | None = None,
+        touch: bool = False,
+        bump_turn: bool = False,
+    ) -> tuple[str, str]:
+        cid = (conversation_id or "").strip()
+        if cid:
+            if touch:
+                st = self.storage.touch_session(
+                    cid,
+                    default_scenario=default_scenario,
+                    default_persona=default_persona,
+                    bump_turn=bump_turn,
+                )
+            else:
+                st = self.storage.get_session_state(cid)
+            if st is not None:
+                sc = st.scenario if st.scenario in VALID_SCENARIOS else default_scenario
+                pid = str(st.active_persona) if st.active_persona else default_persona
+                return sc, pid
+        return self.get_active_scenario(default_scenario), self.get_active_persona_id(default_persona)
+
+    def add_style_rule(
+        self, persona_id: str, rule: str, *, channel: str = "default"
+    ) -> tuple[str, bool]:
+        """写入风格规则；同通道内语义近似时替换旧条而不是堆叠。返回 (id, replaced)。"""
         clean = rule.strip()
         if not clean:
             raise ValueError("rule cannot be empty")
-        existing = self.storage.list_style_rules(persona_id)
+        if channel not in VALID_CHANNELS:
+            raise ValueError(f"channel must be one of {sorted(VALID_CHANNELS)}")
+        existing = self.storage.list_style_rules(persona_id, channels=[channel])
         for item in existing:
             if jaccard_similarity(item["rule"], clean) >= 0.55 or clean in item["rule"] or item["rule"] in clean:
-                rid = self.storage.add_style_rule(persona_id, clean, replace_id=item["id"])
+                rid = self.storage.add_style_rule(
+                    persona_id, clean, replace_id=item["id"], channel=channel
+                )
                 return rid, True
-        rid = self.storage.add_style_rule(persona_id, clean)
+        rid = self.storage.add_style_rule(persona_id, clean, channel=channel)
         return rid, False
 
     def build_contract_prompt(self, scenario: str, persona: PersonaProfile | None) -> str:
@@ -109,11 +185,13 @@ class PersonaManager:
         sample_base: int = 4,
         sample_min: int = 1,
         session_seed: str = "default",
+        scenario: str = "daily",
     ) -> tuple[list[str], list[dict[str, str]]]:
         if persona is None or persona.persona_id == "none":
             return [], []
 
-        rules = self.storage.list_style_rules(persona.persona_id)
+        style_channels = ["work_protocol"] if scenario == "work" else ["default", "private_relation"]
+        rules = self.storage.list_style_rules(persona.persona_id, channels=style_channels)
         chosen_rules: list[str] = []
         if rules:
             if query.strip():
@@ -125,6 +203,9 @@ class PersonaManager:
                         chosen_rules.append(r["rule"])
                     if len(chosen_rules) >= style_limit:
                         break
+
+        if scenario == "work":
+            return chosen_rules, []
 
         # 少样本随对话轮次衰减，降低长会话 Token 开销
         target_samples = max(sample_min, sample_base - max(0, turn_index))

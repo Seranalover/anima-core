@@ -24,10 +24,11 @@ def main() -> None:
         event = json.loads(raw) if raw else {}
         if event.get("terminationReason") == "NO_TOOL_CALL" and not event.get("continuationActive"):
             user_input = str(event.get("lastUserInput") or "").strip()
+            conv_id = str(event.get("conversationId") or "").strip() or None
             if user_input:
                 engine = AnimaEngine()
                 try:
-                    engine.process_turn_end(user_input)
+                    engine.process_turn_end(user_input, conversation_id=conv_id)
                 finally:
                     engine.close()
     except Exception as exc:

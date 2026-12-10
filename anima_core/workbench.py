@@ -17,6 +17,7 @@ def _serialize_memory(rec: MemoryRecord) -> dict[str, Any]:
         "scope": rec.scope,
         "persona_id": rec.persona_id,
         "tier": rec.tier,
+        "channel": rec.channel,
         "text": rec.text,
         "tags": rec.tags,
         "importance": round(rec.importance, 3),
@@ -75,6 +76,7 @@ def build_dashboard(engine: AnimaEngine, filters: dict[str, Any] | None = None) 
     scope = f.get("scope", "all")
     persona_filter = f.get("persona_id", "all")
     tier = f.get("tier", "all")
+    channel_filter = str(f.get("channel") or "all")
     source_filter = str(f.get("source") or "all")
     tag_filter = str(f.get("tag") or "").strip()
     sort_by = str(f.get("sort_by") or "updated_desc")
@@ -91,6 +93,8 @@ def build_dashboard(engine: AnimaEngine, filters: dict[str, Any] | None = None) 
     pre_tag_mems: list[MemoryRecord] = []
     for m in all_mems:
         if scope != "all" and m.scope != scope:
+            continue
+        if channel_filter != "all" and m.channel != channel_filter:
             continue
         if persona_filter != "all":
             if persona_filter == "__shared__":
@@ -159,18 +163,23 @@ def handle_workbench_action(engine: AnimaEngine, action: str, payload: dict[str,
         return build_dashboard(engine, args)
 
     if action == "switch_mode":
-        res = engine.switch_scenario(args["scenario"], args.get("persona_id"))
-        return {"ok": True, "result": res, "status": engine.status_summary()}
+        cid = args.get("conversation_id")
+        res = engine.switch_scenario(args["scenario"], args.get("persona_id"), conversation_id=cid)
+        return {"ok": True, "result": res, "status": engine.status_summary(conversation_id=cid)}
 
     if action == "recall_test":
         query = str(args.get("query") or "").strip()
         scenario = args.get("scenario") or None
         persona_id = args.get("persona_id") or None
+        channels = args.get("channels") or None
+        cid = args.get("conversation_id") or None
         limit = int(args.get("limit", 10))
         res = engine.recall(
             query,
             scenario=scenario,
             persona_id=persona_id,
+            channels=channels,
+            conversation_id=cid,
             limit=limit,
             include_core=True,
             mark_recalled=False,
@@ -179,6 +188,7 @@ def handle_workbench_action(engine: AnimaEngine, action: str, payload: dict[str,
             "scenario": res["scenario"],
             "persona_id": res["persona_id"],
             "scopes": res["scopes"],
+            "channels": res["channels"],
             "embedding_active": res["embedding_active"],
             "core": [_serialize_memory(m) for m in res["core"]],
             "hits": [
@@ -198,6 +208,7 @@ def handle_workbench_action(engine: AnimaEngine, action: str, payload: dict[str,
             scope=args.get("scope", "shared_user"),
             persona_id=args.get("persona_id"),
             tier=args.get("tier", "long_term"),
+            channel=args.get("channel") or None,
             tags=args.get("tags") or [],
             importance=float(args.get("importance", 0.7)),
             source="workbench",
@@ -215,6 +226,7 @@ def handle_workbench_action(engine: AnimaEngine, action: str, payload: dict[str,
             scope=args.get("scope"),
             persona_id=args.get("persona_id"),
             tier=args.get("tier"),
+            channel=args.get("channel"),
             importance=args.get("importance"),
             tags=args.get("tags"),
             archived=args.get("archived"),
@@ -255,7 +267,9 @@ def handle_workbench_action(engine: AnimaEngine, action: str, payload: dict[str,
         return {"ok": engine.restore_persona(pid), "persona_id": pid}
 
     if action == "add_style_rule":
-        rid, replaced = engine.personas.add_style_rule(args["persona_id"], args["rule"])
+        rid, replaced = engine.personas.add_style_rule(
+            args["persona_id"], args["rule"], channel=args.get("channel") or "default"
+        )
         return {"ok": True, "id": rid, "replaced": replaced}
 
     if action == "delete_style_rule":

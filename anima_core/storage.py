@@ -19,7 +19,8 @@ import numpy as np
 VALID_SCOPES = frozenset({"shared_user", "shared_work", "persona"})
 VALID_TIERS = frozenset({"core", "long_term", "episodic", "temporary"})
 VALID_SCENARIOS = frozenset({"daily", "rp", "work"})
-SCHEMA_VERSION = 2
+VALID_CHANNELS = frozenset({"default", "work_protocol", "private_relation"})
+SCHEMA_VERSION = 3
 
 _T = TypeVar("_T")
 
@@ -31,6 +32,7 @@ class MemoryRecord:
     persona_id: str | None
     tier: str
     text: str
+    channel: str = "default"
     tags: list[str] = field(default_factory=list)
     importance: float = 0.6
     confidence: float = 1.0
@@ -44,6 +46,18 @@ class MemoryRecord:
     archived: bool = False
     superseded_by: str | None = None
     embedding: np.ndarray | None = None
+
+
+@dataclass
+class SessionState:
+    conversation_id: str
+    scenario: str
+    active_persona: str
+    previous_persona: str = "none"
+    turn_count: int = 0
+    created_at: float = 0.0
+    updated_at: float = 0.0
+    last_seen_at: float = 0.0
 
 
 @dataclass
@@ -181,6 +195,7 @@ class AnimaStorage:
                 scope TEXT NOT NULL,
                 persona_id TEXT,
                 tier TEXT NOT NULL DEFAULT 'long_term',
+                channel TEXT NOT NULL DEFAULT 'default',
                 text TEXT NOT NULL,
                 tags_json TEXT NOT NULL DEFAULT '[]',
                 importance REAL NOT NULL DEFAULT 0.6,
@@ -216,6 +231,7 @@ class AnimaStorage:
                 id TEXT PRIMARY KEY,
                 persona_id TEXT NOT NULL,
                 rule TEXT NOT NULL,
+                channel TEXT NOT NULL DEFAULT 'default',
                 created_at REAL NOT NULL
             );
 
@@ -269,21 +285,35 @@ class AnimaStorage:
         rows = self.conn.execute(f"PRAGMA table_info({table})").fetchall()
         return {str(r["name"]) for r in rows}
 
+    def _table_exists(self, table: str) -> bool:
+        row = self.conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?", (table,)
+        ).fetchone()
+        return row is not None
+
     def _migrate_schema_if_needed(self) -> None:
         with self._lock:
             cur_ver = int(self.conn.execute("PRAGMA user_version").fetchone()[0])
             persona_cols = self._table_columns("personas")
+            mem_cols = self._table_columns("memories")
+            style_cols = self._table_columns("style_rules")
+            has_sessions = self._table_exists("session_states")
+
             needs_v2 = "archived" not in persona_cols
-            if not needs_v2 and cur_ver >= SCHEMA_VERSION:
+            needs_mem_channel = "channel" not in mem_cols
+            needs_style_channel = "channel" not in style_cols
+            needs_v3 = needs_mem_channel or needs_style_channel or not has_sessions
+
+            if not needs_v2 and not needs_v3 and cur_ver >= SCHEMA_VERSION:
                 return
 
             has_existing_data = False
-            for tbl in ("memories", "personas", "diaries", "runtime_state"):
-                if self.conn.execute(f"SELECT 1 FROM {tbl} LIMIT 1").fetchone():
+            for tbl in ("memories", "personas", "diaries", "runtime_state", "style_rules"):
+                if self._table_exists(tbl) and self.conn.execute(f"SELECT 1 FROM {tbl} LIMIT 1").fetchone():
                     has_existing_data = True
                     break
 
-            if needs_v2:
+            if needs_v2 or needs_v3:
                 if has_existing_data:
                     try:
                         self.backup_to(label=f"pre_v{SCHEMA_VERSION}")
@@ -292,13 +322,74 @@ class AnimaStorage:
                             f"Pre-migration backup failed; aborting schema migration: {exc}"
                         ) from exc
                 with self.transaction():
-                    if "archived" not in self._table_columns("personas"):
+                    if needs_v2 and "archived" not in self._table_columns("personas"):
                         self.conn.execute(
                             "ALTER TABLE personas ADD COLUMN archived INTEGER NOT NULL DEFAULT 0"
                         )
+                    if needs_mem_channel and "channel" not in self._table_columns("memories"):
+                        self.conn.execute(
+                            "ALTER TABLE memories ADD COLUMN channel TEXT NOT NULL DEFAULT 'default'"
+                        )
+                        # 存量工作记忆归入 work_protocol；存量 persona 记忆保守归入 private_relation，绝不自动提权
+                        self.conn.execute(
+                            "UPDATE memories SET channel = 'work_protocol' WHERE scope = 'shared_work'"
+                        )
+                        self.conn.execute(
+                            "UPDATE memories SET channel = 'private_relation' WHERE scope = 'persona'"
+                        )
+                    if needs_style_channel and "channel" not in self._table_columns("style_rules"):
+                        self.conn.execute(
+                            "ALTER TABLE style_rules ADD COLUMN channel TEXT NOT NULL DEFAULT 'default'"
+                        )
+                    self.conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_memories_channel ON memories(channel, scope, archived)"
+                    )
+                    self.conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_style_channel ON style_rules(persona_id, channel)"
+                    )
+                    self.conn.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS session_states (
+                            conversation_id TEXT PRIMARY KEY,
+                            scenario TEXT NOT NULL DEFAULT 'work',
+                            active_persona TEXT NOT NULL DEFAULT 'none',
+                            previous_persona TEXT NOT NULL DEFAULT 'none',
+                            turn_count INTEGER NOT NULL DEFAULT 0,
+                            created_at REAL NOT NULL,
+                            updated_at REAL NOT NULL,
+                            last_seen_at REAL NOT NULL
+                        )
+                        """
+                    )
+                    self.conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_session_states_last_seen ON session_states(last_seen_at DESC)"
+                    )
                     self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             else:
                 with self.transaction():
+                    self.conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_memories_channel ON memories(channel, scope, archived)"
+                    )
+                    self.conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_style_channel ON style_rules(persona_id, channel)"
+                    )
+                    self.conn.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS session_states (
+                            conversation_id TEXT PRIMARY KEY,
+                            scenario TEXT NOT NULL DEFAULT 'work',
+                            active_persona TEXT NOT NULL DEFAULT 'none',
+                            previous_persona TEXT NOT NULL DEFAULT 'none',
+                            turn_count INTEGER NOT NULL DEFAULT 0,
+                            created_at REAL NOT NULL,
+                            updated_at REAL NOT NULL,
+                            last_seen_at REAL NOT NULL
+                        )
+                        """
+                    )
+                    self.conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_session_states_last_seen ON session_states(last_seen_at DESC)"
+                    )
                     self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     def backup_to(self, dest_path: Path | None = None, *, label: str = "manual") -> Path:
@@ -411,18 +502,192 @@ class AnimaStorage:
 
         self._exec_write(_op)
 
+    # ---------- Session States (Multi-Conversation Isolation) ----------
+
+    @staticmethod
+    def _row_to_session(row: sqlite3.Row) -> SessionState:
+        return SessionState(
+            conversation_id=row["conversation_id"],
+            scenario=row["scenario"],
+            active_persona=row["active_persona"],
+            previous_persona=row["previous_persona"],
+            turn_count=int(row["turn_count"]),
+            created_at=float(row["created_at"]),
+            updated_at=float(row["updated_at"]),
+            last_seen_at=float(row["last_seen_at"]),
+        )
+
+    def get_session_state(self, conversation_id: str) -> SessionState | None:
+        cid = conversation_id.strip()
+        if not cid:
+            return None
+
+        def _op() -> SessionState | None:
+            row = self.conn.execute(
+                "SELECT * FROM session_states WHERE conversation_id = ?", (cid,)
+            ).fetchone()
+            return self._row_to_session(row) if row else None
+
+        return self._exec_read(_op)
+
+    def _template_defaults(self, default_scenario: str = "work", default_persona: str = "none") -> tuple[str, str, str]:
+        sc = self.get_state("active_scenario", default_scenario)
+        if sc not in VALID_SCENARIOS:
+            sc = default_scenario
+        pid = str(self.get_state("active_persona", default_persona) or default_persona)
+        prev = str(self.get_state("previous_persona", "none") or "none")
+        return sc, pid, prev
+
+    def touch_session(
+        self,
+        conversation_id: str,
+        *,
+        default_scenario: str = "work",
+        default_persona: str = "none",
+        bump_turn: bool = False,
+        now: float | None = None,
+    ) -> SessionState:
+        cid = conversation_id.strip()
+        if not cid:
+            raise ValueError("conversation_id cannot be empty")
+        ts = float(now) if now is not None else time.time()
+
+        def _op() -> SessionState:
+            with self.transaction():
+                row = self.conn.execute(
+                    "SELECT * FROM session_states WHERE conversation_id = ?", (cid,)
+                ).fetchone()
+                if row:
+                    inc = 1 if bump_turn else 0
+                    self.conn.execute(
+                        "UPDATE session_states SET last_seen_at = ?, turn_count = turn_count + ? WHERE conversation_id = ?",
+                        (ts, inc, cid),
+                    )
+                else:
+                    sc, pid, prev = self._template_defaults(default_scenario, default_persona)
+                    self.conn.execute(
+                        """
+                        INSERT INTO session_states (
+                            conversation_id, scenario, active_persona, previous_persona,
+                            turn_count, created_at, updated_at, last_seen_at
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (cid, sc, pid, prev, 1 if bump_turn else 0, ts, ts, ts),
+                    )
+                updated = self.conn.execute(
+                    "SELECT * FROM session_states WHERE conversation_id = ?", (cid,)
+                ).fetchone()
+                assert updated is not None
+                return self._row_to_session(updated)
+
+        return self._exec_read(_op)
+
+    def upsert_session_state(
+        self,
+        conversation_id: str,
+        *,
+        scenario: str | None = None,
+        active_persona: str | None = None,
+        default_scenario: str = "work",
+        default_persona: str = "none",
+        now: float | None = None,
+    ) -> SessionState:
+        cid = conversation_id.strip()
+        if not cid:
+            raise ValueError("conversation_id cannot be empty")
+        if scenario is not None and scenario not in VALID_SCENARIOS:
+            raise ValueError(f"Invalid scenario: {scenario}")
+        ts = float(now) if now is not None else time.time()
+
+        def _op() -> SessionState:
+            with self.transaction():
+                row = self.conn.execute(
+                    "SELECT * FROM session_states WHERE conversation_id = ?", (cid,)
+                ).fetchone()
+                if row:
+                    cur_sc = row["scenario"] if row["scenario"] in VALID_SCENARIOS else default_scenario
+                    cur_pid = str(row["active_persona"] or default_persona)
+                    cur_prev = str(row["previous_persona"] or "none")
+                    new_sc = scenario if scenario is not None else cur_sc
+                    if active_persona is not None and active_persona != cur_pid:
+                        new_prev = cur_pid
+                        new_pid = active_persona
+                    else:
+                        new_prev = cur_prev
+                        new_pid = active_persona if active_persona is not None else cur_pid
+                    self.conn.execute(
+                        """
+                        UPDATE session_states
+                        SET scenario = ?, active_persona = ?, previous_persona = ?,
+                            updated_at = ?, last_seen_at = ?
+                        WHERE conversation_id = ?
+                        """,
+                        (new_sc, new_pid, new_prev, ts, ts, cid),
+                    )
+                else:
+                    tmpl_sc, tmpl_pid, tmpl_prev = self._template_defaults(default_scenario, default_persona)
+                    new_sc = scenario if scenario is not None else tmpl_sc
+                    if active_persona is not None and active_persona != tmpl_pid:
+                        new_prev = tmpl_pid
+                        new_pid = active_persona
+                    else:
+                        new_prev = tmpl_prev
+                        new_pid = active_persona if active_persona is not None else tmpl_pid
+                    self.conn.execute(
+                        """
+                        INSERT INTO session_states (
+                            conversation_id, scenario, active_persona, previous_persona,
+                            turn_count, created_at, updated_at, last_seen_at
+                        ) VALUES (?, ?, ?, ?, 0, ?, ?, ?)
+                        """,
+                        (cid, new_sc, new_pid, new_prev, ts, ts, ts),
+                    )
+                updated = self.conn.execute(
+                    "SELECT * FROM session_states WHERE conversation_id = ?", (cid,)
+                ).fetchone()
+                assert updated is not None
+                return self._row_to_session(updated)
+
+        return self._exec_read(_op)
+
+    def list_active_sessions(
+        self, within_seconds: float = 1800.0, now: float | None = None
+    ) -> list[SessionState]:
+        ts = float(now) if now is not None else time.time()
+        cutoff = ts - max(0.0, float(within_seconds))
+
+        def _op() -> list[SessionState]:
+            rows = self.conn.execute(
+                "SELECT * FROM session_states WHERE last_seen_at >= ? ORDER BY last_seen_at DESC",
+                (cutoff,),
+            ).fetchall()
+            return [self._row_to_session(r) for r in rows]
+
+        return self._exec_read(_op)
+
+    def list_session_states(self, limit: int = 50) -> list[SessionState]:
+        def _op() -> list[SessionState]:
+            rows = self.conn.execute(
+                "SELECT * FROM session_states ORDER BY last_seen_at DESC LIMIT ?", (limit,)
+            ).fetchall()
+            return [self._row_to_session(r) for r in rows]
+
+        return self._exec_read(_op)
+
     # ---------- Memories ----------
 
     def _row_to_memory(self, row: sqlite3.Row) -> MemoryRecord:
         emb = None
         if row["embedding"] is not None:
             emb = np.frombuffer(row["embedding"], dtype=np.float32).copy()
+        channel = row["channel"] if "channel" in row.keys() and row["channel"] else "default"
         return MemoryRecord(
             id=row["id"],
             scope=row["scope"],
             persona_id=row["persona_id"],
             tier=row["tier"],
             text=row["text"],
+            channel=channel,
             tags=json.loads(row["tags_json"] or "[]"),
             importance=float(row["importance"]),
             confidence=float(row["confidence"]),
@@ -445,6 +710,7 @@ class AnimaStorage:
         scope: str = "shared_user",
         persona_id: str | None = None,
         tier: str = "long_term",
+        channel: str = "default",
         tags: list[str] | None = None,
         importance: float = 0.6,
         confidence: float = 1.0,
@@ -459,6 +725,8 @@ class AnimaStorage:
             raise ValueError(f"Invalid scope: {scope}")
         if tier not in VALID_TIERS:
             raise ValueError(f"Invalid tier: {tier}")
+        if channel not in VALID_CHANNELS:
+            raise ValueError(f"Invalid channel: {channel}")
         if scope == "persona" and not persona_id:
             raise ValueError("persona_id is required when scope == 'persona'")
 
@@ -474,16 +742,17 @@ class AnimaStorage:
             self.conn.execute(
                 """
                 INSERT INTO memories (
-                    id, scope, persona_id, tier, text, tags_json, importance,
+                    id, scope, persona_id, tier, channel, text, tags_json, importance,
                     confidence, emotion_tag, source, created_at, updated_at,
                     expires_at, archived, embedding
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
                 """,
                 (
                     mid,
                     scope,
                     persona_id if scope == "persona" else None,
                     tier,
+                    channel,
                     text.strip(),
                     json.dumps(clean_tags, ensure_ascii=False),
                     imp,
@@ -514,6 +783,7 @@ class AnimaStorage:
         *,
         scopes: list[str] | None = None,
         persona_id: str | None = None,
+        channels: list[str] | None = None,
         include_archived: bool = False,
         tier: str | None = None,
         limit: int = 500,
@@ -530,6 +800,14 @@ class AnimaStorage:
         if tier:
             clauses.append("tier = ?")
             params.append(tier)
+
+        if channels is not None:
+            valid_ch = [ch for ch in channels if ch in VALID_CHANNELS]
+            if not valid_ch:
+                return []
+            placeholders = ",".join("?" for _ in valid_ch)
+            clauses.append(f"channel IN ({placeholders})")
+            params.extend(valid_ch)
 
         if scopes:
             scope_parts: list[str] = []
@@ -579,18 +857,42 @@ class AnimaStorage:
         return self._exec_write(_op)
 
     def update_memory_scope(
-        self, memory_id: str, scope: str, persona_id: str | None = None
+        self,
+        memory_id: str,
+        scope: str,
+        persona_id: str | None = None,
+        *,
+        channel: str | None = None,
     ) -> bool:
         if scope not in VALID_SCOPES:
             raise ValueError(f"Invalid scope: {scope}")
         if scope == "persona" and not persona_id:
             raise ValueError("persona_id is required when scope == 'persona'")
+        if channel is not None and channel not in VALID_CHANNELS:
+            raise ValueError(f"Invalid channel: {channel}")
 
         def _op() -> bool:
-            cur = self.conn.execute(
-                "UPDATE memories SET scope = ?, persona_id = ?, updated_at = ? WHERE id = ?",
-                (scope, persona_id if scope == "persona" else None, time.time(), memory_id),
-            )
+            if channel is not None:
+                cur = self.conn.execute(
+                    "UPDATE memories SET scope = ?, persona_id = ?, channel = ?, updated_at = ? WHERE id = ?",
+                    (scope, persona_id if scope == "persona" else None, channel, time.time(), memory_id),
+                )
+            elif scope == "persona":
+                cur = self.conn.execute(
+                    """
+                    UPDATE memories
+                    SET scope = ?, persona_id = ?,
+                        channel = CASE WHEN channel = 'work_protocol' THEN 'private_relation' ELSE channel END,
+                        updated_at = ?
+                    WHERE id = ?
+                    """,
+                    (scope, persona_id, time.time(), memory_id),
+                )
+            else:
+                cur = self.conn.execute(
+                    "UPDATE memories SET scope = ?, persona_id = ?, updated_at = ? WHERE id = ?",
+                    (scope, None, time.time(), memory_id),
+                )
             return cur.rowcount > 0
 
         return self._exec_write(_op)
@@ -603,6 +905,7 @@ class AnimaStorage:
         scope: str | None = None,
         persona_id: str | None = None,
         tier: str | None = None,
+        channel: str | None = None,
         importance: float | None = None,
         tags: list[str] | None = None,
         archived: bool | None = None,
@@ -624,6 +927,9 @@ class AnimaStorage:
             new_tier = tier if tier is not None else existing.tier
             if new_tier not in VALID_TIERS:
                 raise ValueError(f"Invalid tier: {new_tier}")
+            new_channel = channel if channel is not None else existing.channel
+            if new_channel not in VALID_CHANNELS:
+                raise ValueError(f"Invalid channel: {new_channel}")
             new_imp = max(0.0, min(1.0, float(importance))) if importance is not None else existing.importance
             new_tags = [str(t).strip() for t in tags if str(t).strip()] if tags is not None else existing.tags
             new_arch = int(bool(archived)) if archived is not None else int(existing.archived)
@@ -635,7 +941,7 @@ class AnimaStorage:
             self.conn.execute(
                 """
                 UPDATE memories
-                SET text = ?, scope = ?, persona_id = ?, tier = ?, importance = ?,
+                SET text = ?, scope = ?, persona_id = ?, tier = ?, channel = ?, importance = ?,
                     tags_json = ?, archived = ?, updated_at = ?, embedding = ?
                 WHERE id = ?
                 """,
@@ -644,6 +950,7 @@ class AnimaStorage:
                     new_scope,
                     new_pid,
                     new_tier,
+                    new_channel,
                     new_imp,
                     json.dumps(new_tags, ensure_ascii=False),
                     new_arch,
@@ -809,6 +1116,14 @@ class AnimaStorage:
                     self.set_state("active_persona", "none")
                 if self.get_state("previous_persona") == persona_id:
                     self.set_state("previous_persona", "none")
+                self.conn.execute(
+                    "UPDATE session_states SET active_persona = 'none' WHERE active_persona = ?",
+                    (persona_id,),
+                )
+                self.conn.execute(
+                    "UPDATE session_states SET previous_persona = 'none' WHERE previous_persona = ?",
+                    (persona_id,),
+                )
                 return cur.rowcount > 0
 
         return self._exec_read(_op)
@@ -824,32 +1139,49 @@ class AnimaStorage:
 
     # ---------- Style Rules & Corpus Pins ----------
 
-    def list_style_rules(self, persona_id: str) -> list[dict[str, Any]]:
-        return self._exec_read(
-            lambda: [
-                dict(r)
-                for r in self.conn.execute(
-                    "SELECT id, rule, created_at FROM style_rules WHERE persona_id = ? ORDER BY created_at ASC",
-                    (persona_id,),
-                ).fetchall()
-            ]
-        )
+    def list_style_rules(
+        self, persona_id: str, *, channels: list[str] | None = None
+    ) -> list[dict[str, Any]]:
+        if channels is not None:
+            valid_ch = [ch for ch in channels if ch in VALID_CHANNELS]
+            if not valid_ch:
+                return []
+            placeholders = ",".join("?" for _ in valid_ch)
+            sql = (
+                f"SELECT id, rule, channel, created_at FROM style_rules "
+                f"WHERE persona_id = ? AND channel IN ({placeholders}) ORDER BY created_at ASC"
+            )
+            params: tuple[Any, ...] = (persona_id, *valid_ch)
+        else:
+            sql = "SELECT id, rule, channel, created_at FROM style_rules WHERE persona_id = ? ORDER BY created_at ASC"
+            params = (persona_id,)
 
-    def add_style_rule(self, persona_id: str, rule: str, replace_id: str | None = None) -> str:
+        return self._exec_read(lambda: [dict(r) for r in self.conn.execute(sql, params).fetchall()])
+
+    def add_style_rule(
+        self,
+        persona_id: str,
+        rule: str,
+        replace_id: str | None = None,
+        *,
+        channel: str = "default",
+    ) -> str:
+        if channel not in VALID_CHANNELS:
+            raise ValueError(f"Invalid channel: {channel}")
         now = time.time()
         clean_rule = rule.strip()
 
         def _op() -> str:
             if replace_id:
                 self.conn.execute(
-                    "UPDATE style_rules SET rule = ?, created_at = ? WHERE id = ?",
-                    (clean_rule, now, replace_id),
+                    "UPDATE style_rules SET rule = ?, channel = ?, created_at = ? WHERE id = ?",
+                    (clean_rule, channel, now, replace_id),
                 )
                 return replace_id
             rid = f"sty_{uuid.uuid4().hex[:10]}"
             self.conn.execute(
-                "INSERT INTO style_rules(id, persona_id, rule, created_at) VALUES (?, ?, ?, ?)",
-                (rid, persona_id, clean_rule, now),
+                "INSERT INTO style_rules(id, persona_id, rule, channel, created_at) VALUES (?, ?, ?, ?, ?)",
+                (rid, persona_id, clean_rule, channel, now),
             )
             return rid
 
@@ -917,6 +1249,14 @@ class AnimaStorage:
                     self.set_state("active_persona", "none")
                 if self.get_state("previous_persona") == persona_id:
                     self.set_state("previous_persona", "none")
+                self.conn.execute(
+                    "UPDATE session_states SET active_persona = 'none' WHERE active_persona = ?",
+                    (persona_id,),
+                )
+                self.conn.execute(
+                    "UPDATE session_states SET previous_persona = 'none' WHERE previous_persona = ?",
+                    (persona_id,),
+                )
                 if purge_style_and_affect:
                     self.conn.execute("DELETE FROM style_rules WHERE persona_id = ?", (persona_id,))
                     self.conn.execute("DELETE FROM corpus_pins WHERE persona_id = ?", (persona_id,))

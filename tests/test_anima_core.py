@@ -90,29 +90,44 @@ class AnimaCoreTests(unittest.TestCase):
         self.engine.remember("他住在海滨城市", scope="shared_user", tier="core", importance=0.95)
         self.engine.remember("项目采用 SQLite WAL 模式存储记忆", scope="shared_work", tier="long_term")
         self.engine.remember("约定她只准他叫她的名字", scope="persona", persona_id="alpha-persona")
+        self.engine.remember(
+            "工作沟通约定：直接给出代码与结论，不加闲聊铺垫",
+            scope="persona",
+            persona_id="alpha-persona",
+            channel="work_protocol",
+        )
+        self.engine.personas.add_style_rule("alpha-persona", "日常喜欢用哼字句", channel="private_relation")
+        self.engine.personas.add_style_rule("alpha-persona", "工作输出先列关键限制", channel="work_protocol")
 
-        # work + none 模式下只查工作/个人，不注入 persona 关系记忆和心境
+        # work + none 模式下只查 work_protocol 工作记忆，不注入 persona 关系记忆、风格与心境
         work_none = self.engine.switch_scenario("work", "none")
         self.assertEqual(work_none["scenario"], "work")
         turn_work_none = self.engine.build_turn_context("SQLite 存储模式是什么")
         self.assertIn("SQLite WAL 模式", turn_work_none)
         self.assertNotIn("准他叫她的名字", turn_work_none)
+        self.assertNotIn("直接给出代码与结论", turn_work_none)
         self.assertNotIn("【此刻心境】", turn_work_none)
 
-        # work + 激活人设（同人在上班）：保留人设工作态契约与双方约定，但不注入闲聊情绪和示例
+        # work + 激活人设（同人在上班）：保留人设工作态契约与 work_protocol 约定，硬屏蔽 private_relation 与非工作风格
         self.engine.switch_scenario("work", "alpha-persona")
         contract_work = self.engine.build_session_start_context()
         self.assertIn("工作态", contract_work)
         self.assertIn("角色甲", contract_work)
-        turn_work_persona = self.engine.build_turn_context("我们的约定和 SQLite 模式")
+        self.assertNotIn("海滨城市", contract_work)
+        turn_work_persona = self.engine.build_turn_context("我们的约定和 SQLite 模式以及代码结论")
         self.assertIn("SQLite WAL 模式", turn_work_persona)
-        self.assertIn("准他叫她的名字", turn_work_persona)
+        self.assertIn("直接给出代码与结论", turn_work_persona)
+        self.assertIn("工作输出先列关键限制", turn_work_persona)
+        self.assertNotIn("准他叫她的名字", turn_work_persona)
+        self.assertNotIn("日常喜欢用哼字句", turn_work_persona)
         self.assertNotIn("【此刻心境】", turn_work_persona)
 
         # rp 模式下注入无数字的自然语言心境和 persona 记忆
         self.engine.switch_scenario("rp", "alpha-persona")
         turn_rp = self.engine.build_turn_context("你还记得我们的约定吗")
         self.assertIn("准他叫她的名字", turn_rp)
+        self.assertIn("日常喜欢用哼字句", turn_rp)
+        self.assertNotIn("工作输出先列关键限制", turn_rp)
         self.assertIn("【此刻心境】", turn_rp)
         self.assertNotRegex(turn_rp, r"好感=|架子=|\d\.\d{2}")
 
@@ -830,17 +845,279 @@ class AnimaCoreTests(unittest.TestCase):
         self.assertNotIn("archived", cols_before)
         chk_conn.close()
 
-        # 恢复备份能力后正常迁移，自动生成 pre_v2 备份且老数据完整保留
+        # 恢复备份能力后正常迁移，自动生成 pre_v3 备份且老数据完整保留
         migrated = AnimaStorage(legacy_db)
         try:
             ver = int(migrated.conn.execute("PRAGMA user_version").fetchone()[0])
             self.assertEqual(ver, SCHEMA_VERSION)
             self.assertIsNotNone(migrated.get_persona("old-p"))
             self.assertEqual(migrated.get_memory("m1").text, "老记忆不许丢")
-            pre_baks = list((legacy_db.parent / "backups").glob("anima.pre_v2.*.db"))
+            pre_baks = list((legacy_db.parent / "backups").glob(f"anima.pre_v{SCHEMA_VERSION}.*.db"))
             self.assertGreaterEqual(len(pre_baks), 1)
         finally:
             migrated.close()
+
+    def test_v2_to_v3_migration_and_conservative_channels(self) -> None:
+        import sqlite3
+        from anima_core.storage import AnimaStorage, SCHEMA_VERSION
+
+        v2_db = Path(self.tmp.name) / "legacy_v2.db"
+        raw = sqlite3.connect(str(v2_db))
+        raw.executescript(
+            """
+            PRAGMA user_version = 2;
+            CREATE TABLE memories (
+                id TEXT PRIMARY KEY, scope TEXT NOT NULL, persona_id TEXT, tier TEXT NOT NULL DEFAULT 'long_term',
+                text TEXT NOT NULL, tags_json TEXT NOT NULL DEFAULT '[]', importance REAL NOT NULL DEFAULT 0.6,
+                confidence REAL NOT NULL DEFAULT 1.0, emotion_tag TEXT, source TEXT NOT NULL DEFAULT 'manual',
+                created_at REAL NOT NULL, updated_at REAL NOT NULL, last_recalled_at REAL,
+                recall_count INTEGER NOT NULL DEFAULT 0, expires_at REAL, archived INTEGER NOT NULL DEFAULT 0,
+                superseded_by TEXT, embedding BLOB
+            );
+            CREATE TABLE personas (
+                persona_id TEXT PRIMARY KEY, display_name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+                prompt_text TEXT NOT NULL DEFAULT '', corpus_json TEXT NOT NULL DEFAULT '[]',
+                affect_baseline_json TEXT NOT NULL DEFAULT '{}', created_at REAL NOT NULL, updated_at REAL NOT NULL,
+                archived INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE style_rules (id TEXT PRIMARY KEY, persona_id TEXT NOT NULL, rule TEXT NOT NULL, created_at REAL NOT NULL);
+            CREATE TABLE corpus_pins (id TEXT PRIMARY KEY, persona_id TEXT NOT NULL, user_text TEXT NOT NULL, assistant_text TEXT NOT NULL, created_at REAL NOT NULL);
+            CREATE TABLE affect_states (persona_id TEXT PRIMARY KEY, dims_json TEXT NOT NULL, affection REAL NOT NULL DEFAULT 0.45, guard REAL NOT NULL DEFAULT 0.35, last_reason TEXT NOT NULL DEFAULT '', updated_at REAL NOT NULL);
+            CREATE TABLE runtime_state (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at REAL NOT NULL);
+            CREATE TABLE diaries (id TEXT PRIMARY KEY, owner_key TEXT NOT NULL, scenario TEXT NOT NULL, entry_date TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', content TEXT NOT NULL, mood_snapshot_json TEXT NOT NULL DEFAULT '{}', tags_json TEXT NOT NULL DEFAULT '[]', created_at REAL NOT NULL, updated_at REAL NOT NULL);
+            INSERT INTO personas VALUES ('p-legacy', '老角色', '', '人设设定', '[]', '{}', 1.0, 1.0, 0);
+            INSERT INTO memories(id, scope, persona_id, tier, text, created_at, updated_at) VALUES
+                ('m_work', 'shared_work', NULL, 'core', '工程规范：核心技术栈为 Python', 1.0, 1.0),
+                ('m_user', 'shared_user', NULL, 'core', '他住在海滨城市', 1.0, 1.0),
+                ('m_per', 'persona', 'p-legacy', 'core', '她私下叫他笨蛋木头', 1.0, 1.0);
+            INSERT INTO style_rules VALUES ('sty_1', 'p-legacy', '每句话多卖萌', 1.0);
+            """
+        )
+        raw.commit()
+        raw.close()
+
+        # 1. 热备失败时禁止升级 v2 -> v3
+        with patch.object(AnimaStorage, "backup_to", side_effect=OSError("disk full")):
+            with self.assertRaises(RuntimeError):
+                AnimaStorage(v2_db)
+
+        # 2. 正常迁移后：生成 pre_v3 备份，存量 persona 记忆保守归入 private_relation，不自动提权
+        cfg = AnimaConfig(data_dir=self.tmp.name, db_path=v2_db, embedding_enabled=False)
+        eng = AnimaEngine(cfg)
+        try:
+            self.assertEqual(int(eng.storage.conn.execute("PRAGMA user_version").fetchone()[0]), SCHEMA_VERSION)
+            self.assertEqual(eng.storage.get_memory("m_work").channel, "work_protocol")
+            self.assertEqual(eng.storage.get_memory("m_user").channel, "default")
+            self.assertEqual(eng.storage.get_memory("m_per").channel, "private_relation")
+            rules = eng.storage.list_style_rules("p-legacy")
+            self.assertEqual(rules[0]["channel"], "default")
+            pre_baks = list((v2_db.parent / "backups").glob("anima.pre_v3.*.db"))
+            self.assertGreaterEqual(len(pre_baks), 1)
+
+            # work 模式下无论 SessionStart core 还是 hybrid_recall 都硬过滤只放行 work_protocol
+            eng.switch_scenario("work", "p-legacy")
+            ss_ctx = eng.build_session_start_context()
+            self.assertIn("工程规范：核心技术栈为 Python", ss_ctx)
+            self.assertNotIn("海滨城市", ss_ctx)
+            self.assertNotIn("笨蛋木头", ss_ctx)
+            turn_ctx = eng.build_turn_context("笨蛋木头 海滨城市 Python")
+            self.assertNotIn("笨蛋木头", turn_ctx)
+            self.assertNotIn("海滨城市", turn_ctx)
+            self.assertNotIn("每句话多卖萌", turn_ctx)
+        finally:
+            eng.close()
+
+    def test_work_mode_hard_channel_isolation_core_and_recall(self) -> None:
+        self.engine.upsert_persona(persona_id="neko", display_name="猫娘", prompt_text="测试人设")
+        self.engine.remember("工作核心规范：使用 WAL 模式", scope="shared_work", tier="core", channel="work_protocol", compute_embedding=False)
+        self.engine.remember("工作事实：单测使用 unittest", scope="shared_work", tier="long_term", channel="work_protocol", compute_embedding=False)
+        self.engine.remember("通用背景核心：养了一只猫", scope="shared_user", tier="core", channel="default", compute_embedding=False)
+        self.engine.remember("私密核心约定：每天说晚安", scope="persona", persona_id="neko", tier="core", channel="private_relation", compute_embedding=False)
+        self.engine.remember("私密长期事件：昨晚一起看电影", scope="persona", persona_id="neko", tier="long_term", channel="private_relation", compute_embedding=False)
+
+        self.engine.switch_scenario("work", "neko")
+        # 即使调用方显式传入 channels=["private_relation"]，work 模式也必须硬过滤拦截
+        res_bad = self.engine.recall("晚安 看电影", channels=["private_relation"], include_core=True)
+        self.assertEqual(res_bad["core"], [])
+        self.assertEqual(res_bad["hits"], [])
+        self.assertEqual(res_bad["channels"], [])
+
+        ss = self.engine.build_session_start_context()
+        self.assertIn("使用 WAL 模式", ss)
+        self.assertNotIn("养了一只猫", ss)
+        self.assertNotIn("每天说晚安", ss)
+
+    def test_multi_session_isolation_hooks_and_cross_talk_prevention(self) -> None:
+        self.engine.upsert_persona(
+            persona_id="alpha-persona",
+            display_name="角色甲",
+            prompt_text="【身份】角色甲，傲娇猫娘",
+        )
+        # 全局默认模板保持为 work / none
+        self.engine.switch_scenario("work", "none")
+        self.engine.remember("工作记忆：API 超时设为 10s", scope="shared_work", compute_embedding=False)
+        self.engine.remember("私密记忆：她叫他大笨蛋", scope="persona", persona_id="alpha-persona", compute_embedding=False)
+
+        env = dict(os.environ)
+        env["ANIMA_DATA_DIR"] = str(self.data_dir)
+        env["ANIMA_EMBEDDING_DISABLED"] = "1"
+        env["PYTHONUTF8"] = "1"
+
+        def run_hook(script: str, payload: dict) -> dict:
+            proc = subprocess.run(
+                [sys.executable, str(PROJECT_ROOT / "hooks" / script)],
+                input=json.dumps(payload, ensure_ascii=False),
+                text=True,
+                capture_output=True,
+                encoding="utf-8",
+                env=env,
+                check=True,
+            )
+            return json.loads(proc.stdout)
+
+        # 1. conv_A 启动（继承模板 work/none），随后在 PreInvocation 用命令切换到 daily/alpha-persona
+        s_a = run_hook("session_start.py", {"conversationId": "conv_A"})
+        self.assertIn("工作学习模式", s_a["injectSteps"][0]["systemMessage"]["systemMessage"])
+
+        p_a = run_hook(
+            "pre_invocation.py",
+            {
+                "conversationId": "conv_A",
+                "invocationNum": 0,
+                "lastUserInput": "/animacore daily alpha-persona 你好大笨蛋",
+                "artifactDirectoryPath": self.tmp.name,
+            },
+        )
+        msg_a = p_a["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("[Anima场景=daily | 人设=alpha-persona | 会话=conv_A]", msg_a)
+        self.assertIn("大笨蛋", msg_a)
+
+        # 2. conv_B 并发启动：必须继承全局模板 work/none，绝不被 conv_A 的切换污染
+        s_b = run_hook("session_start.py", {"conversationId": "conv_B"})
+        msg_sb = s_b["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("工作学习模式", msg_sb)
+        self.assertNotIn("角色甲", msg_sb)
+
+        p_b = run_hook(
+            "pre_invocation.py",
+            {
+                "conversationId": "conv_B",
+                "invocationNum": 0,
+                "lastUserInput": "API 超时怎么设置？大笨蛋",
+                "artifactDirectoryPath": self.tmp.name,
+            },
+        )
+        msg_b = p_b["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("[Anima场景=work | 人设=none | 会话=conv_B]", msg_b)
+        self.assertIn("API 超时设为 10s", msg_b)
+        self.assertNotIn("她叫他大笨蛋", msg_b)
+
+        # 3. Stop hook 同样按 conversationId 隔离执行，不改写全局模板
+        run_hook(
+            "stop.py",
+            {
+                "conversationId": "conv_B",
+                "terminationReason": "NO_TOOL_CALL",
+                "continuationActive": False,
+                "lastUserInput": "以后这里的代码都用严格类型标注。",
+            },
+        )
+        self.assertEqual(self.engine.personas.get_active_scenario(), "work")
+        self.assertEqual(self.engine.personas.get_active_persona_id(), "none")
+        st_a = self.engine.storage.get_session_state("conv_A")
+        st_b = self.engine.storage.get_session_state("conv_B")
+        assert st_a is not None and st_b is not None
+        self.assertEqual((st_a.scenario, st_a.active_persona), ("daily", "alpha-persona"))
+        self.assertEqual((st_b.scenario, st_b.active_persona), ("work", "none"))
+
+    def test_mcp_conversation_id_and_concurrency_conflict_warning(self) -> None:
+        self.engine.upsert_persona(persona_id="p-solo", display_name="单窗角色", prompt_text="测试")
+        self.engine.upsert_persona(persona_id="p-other", display_name="另一角色", prompt_text="测试")
+        server = AnimaMcpServer(self.engine)
+
+        # 1. 单窗口模式（仅 1 个活跃会话）：不传 conversation_id 也无缝可用，不阉割工具能力
+        self.engine.storage.touch_session("conv_solo", default_scenario="work", default_persona="none")
+        sw_solo = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 101,
+                "method": "tools/call",
+                "params": {"name": "anima_switch_mode", "arguments": {"scenario": "daily", "persona_id": "p-solo"}},
+            }
+        )
+        assert sw_solo is not None
+        sw_body = json.loads(sw_solo["result"]["content"][0]["text"])
+        self.assertEqual(sw_body["scenario"], "daily")
+        self.assertEqual(sw_body["persona_id"], "p-solo")
+        self.assertEqual(sw_body["conversation_id"], "conv_solo")
+        self.assertNotIn("concurrency_warning", sw_body)
+        # 全局默认模板未被单窗口工具调用污染
+        self.assertEqual(self.engine.personas.get_active_scenario(), "work")
+
+        # 2. 多窗口并发（>=2 个活跃会话）：省略 conversation_id 时触发显式并发冲突警告，不跨窗串改
+        self.engine.storage.touch_session("conv_win2", default_scenario="work", default_persona="none")
+
+        amb_switch = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 102,
+                "method": "tools/call",
+                "params": {"name": "anima_switch_mode", "arguments": {"scenario": "rp", "persona_id": "p-other"}},
+            }
+        )
+        assert amb_switch is not None
+        amb_body = json.loads(amb_switch["result"]["content"][0]["text"])
+        self.assertFalse(amb_body["applied"])
+        self.assertEqual(amb_body["concurrency_warning"]["code"], "CONCURRENT_SESSIONS_AMBIGUOUS")
+        # 两个会话均未被串改
+        self.assertEqual(self.engine.storage.get_session_state("conv_solo").active_persona, "p-solo")
+        self.assertEqual(self.engine.storage.get_session_state("conv_win2").active_persona, "none")
+
+        amb_save = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 103,
+                "method": "tools/call",
+                "params": {"name": "anima_save", "arguments": {"kind": "diary", "text": "不应误写进别人日记"}},
+            }
+        )
+        assert amb_save is not None
+        amb_save_body = json.loads(amb_save["result"]["content"][0]["text"])
+        self.assertFalse(amb_save_body["saved"])
+        self.assertEqual(amb_save_body["concurrency_warning"]["code"], "CONCURRENT_SESSIONS_AMBIGUOUS")
+
+        amb_status = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 104,
+                "method": "tools/call",
+                "params": {"name": "anima_query", "arguments": {"mode": "status"}},
+            }
+        )
+        assert amb_status is not None
+        amb_status_body = json.loads(amb_status["result"]["content"][0]["text"])
+        self.assertIn("concurrency_warning", amb_status_body)
+
+        # 3. 显式传入 conversation_id 后精准生效且无冲突警告
+        ok_switch = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 105,
+                "method": "tools/call",
+                "params": {
+                    "name": "anima_switch_mode",
+                    "arguments": {"scenario": "rp", "persona_id": "p-other", "conversation_id": "conv_win2"},
+                },
+            }
+        )
+        assert ok_switch is not None
+        ok_body = json.loads(ok_switch["result"]["content"][0]["text"])
+        self.assertEqual(ok_body["scenario"], "rp")
+        self.assertEqual(ok_body["persona_id"], "p-other")
+        self.assertEqual(ok_body["conversation_id"], "conv_win2")
+        self.assertNotIn("concurrency_warning", ok_body)
+        self.assertEqual(self.engine.storage.get_session_state("conv_solo").active_persona, "p-solo")
+        self.assertEqual(self.engine.storage.get_session_state("conv_win2").active_persona, "p-other")
 
     def test_persona_delete_protection_and_archive(self) -> None:
         from anima_core.workbench import handle_workbench_action
