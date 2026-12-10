@@ -59,7 +59,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                     "enum": ["memory", "diary", "style", "affect"],
                     "default": "memory",
                 },
-                "text": {"type": "string", "description": "memory 文本、diary 正文或 style 规则内容"},
+                "text": {
+                    "type": "string",
+                    "description": "memory 文本（建议蒸馏成简洁叙事：shared_* 用第三人称他/用户，persona 用角色第一人称我+对方称呼，原话放 evidence）、diary 正文或 style 规则内容",
+                },
                 "scope": {
                     "type": "string",
                     "enum": ["shared_user", "shared_work", "persona"],

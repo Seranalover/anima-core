@@ -8,8 +8,11 @@
    - 切换到日常或角色扮演时，调用 `anima_switch_mode(scenario="daily" 或 "rp", persona_id=...)`（或使用 `/animacore daily` / `/animacore rp`）。
    - **协议局限与 `conversation_id`**：Antigravity MCP Stdio `tools/call` 不自带宿主 `conversationId`；单窗口下自动路由至当前唯一活跃会话；若同时开启多窗口并发（工具返回 `CONCURRENT_SESSIONS_AMBIGUOUS` 警告或注入头含 `[会话=...]`），请从注入头读取 `[会话=...]` 并显式传入 `conversation_id`。
 
-2. **主动记忆、可信度与作用域 / 通道隔离**：
-   - 常规显性偏好会由后台 `Stop` 钩子自动写入 `episodic`；遇到复杂、关键、约定或需要覆旧（`supersede_id`）的信息时，调用 `anima_save(kind="memory", ...)` 并如实声明 `epistemic_type`：用户明确陈述用 `stated`、双方约定用 `agreement`、主观揣测必须标 `inference`（严禁直接写入 `core`）、由多条经历归纳用 `belief` + `derived_from`。
+2. **主动记忆、蒸馏叙事与作用域 / 通道隔离**：
+   - 常规显性偏好会由后台 `Stop` 钩子自动记作 `{称呼}说：「原文」` 存入 `episodic` 留底；遇到复杂、关键、约定或需要覆旧（`supersede_id`）的信息时，调用 `anima_save(kind="memory", ...)`：
+     * **记忆正文（`text`）优先用简洁蒸馏后的统一视角叙事**（`shared_user`/`shared_work` 用第三人称“他/用户”；`persona` 用角色第一人称“我”+ 人设称呼如“大木头”），去掉废词更省 Token 且更准；
+     * **关键用户原话摘录顺手放进 `evidence: [{"type": "turn", "quote": "原话"}]` 留证**，防止蒸馏失真死无对证；
+     * 如实声明 `epistemic_type`：用户明确陈述用 `stated`、双方约定用 `agreement`、主观揣测必须标 `inference`（严禁直接写入 `core`）、由多条经历归纳用 `belief` + `derived_from`。
    - 看到注入前缀 `[推测·待核实]`、`[早期记录·来源未知]` 或 `[存在待解冲突]` 时，绝不当作确定事实复述；需要排查重复簇或演化轨迹时，调 `anima_query(mode="candidates" / "lineage")`。
    - `shared_user` 仅存纯第三人称客观背景，**严禁**写入带“我/我们/陪伴/约定/角色关系”的内容；`shared_work` 存项目/学习知识（默认 `channel="work_protocol"`）；涉及当前角色的关系、称呼与约定**必须**用 `scope="persona"`（默认 `channel="private_relation"`）。
    - 仅当某条工作沟通约定或工程习惯确需在 `work` 模式下生效时，才显式指定 `channel="work_protocol"`；`work` 模式下无论是 `SessionStart` 核心档案注入还是 `hybrid_recall` 都只放行 `work_protocol`。
