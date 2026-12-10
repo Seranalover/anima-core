@@ -51,6 +51,10 @@ _WORK_CAPTURE_RE = re.compile(
 _USER_CAPTURE_RE = re.compile(
     r"^(?:我喜欢|我不喜欢|我讨厌|我平时|我习惯|我住在|我在学|我养了|我每天|记住)"
 )
+_PERSONA_FACT_SIGNAL_RE = re.compile(
+    r"喜欢|讨厌|习惯|答应|约定|记住|以后|今后|每次|叫我|称呼|喊我|别再|不再|害怕|开心|生气|难过|希望|要我|不许|只许|保证|承诺|规则|原则|底线|每天|经常|平时|住在|养了|在学|复盘"
+)
+_SPEAKER_ATTRIB_RE = re.compile(r"^(.{1,24})说：「([\s\S]+)」$")
 _SENTENCE_SPLIT_RE = re.compile(r"[^。！？!\n]+[。！？!\n]*")
 _QUESTION_HINT_RE = re.compile(
     r"[？?]|^(?:要不要|能不能|是不是|有没有|可不可以|怎么|为何|为什么|哪里|哪个|谁|什么|几)|(?:吗|呢|吧)$"
@@ -763,17 +767,71 @@ class AnimaEngine:
         description: str = "",
         corpus: list[dict[str, str]] | None = None,
         affect_baseline: dict[str, float] | None = None,
+        user_callname: str = "",
+        user_pronoun: str = "他",
+        self_pronoun: str = "我",
+        sync_memories: bool = False,
     ) -> PersonaProfile:
+        pid = persona_id.strip()
+        old_prof = self.storage.get_persona(pid, include_archived=True)
+        old_callname = old_prof.user_callname if old_prof else ""
         prof = PersonaProfile(
-            persona_id=persona_id.strip(),
+            persona_id=pid,
             display_name=display_name.strip(),
             description=description.strip(),
             prompt_text=prompt_text.strip(),
             corpus=corpus or [],
             affect_baseline=affect_baseline or {},
+            user_callname=user_callname.strip(),
+            user_pronoun=user_pronoun.strip() or "他",
+            self_pronoun=self_pronoun.strip() or "我",
         )
         self.storage.upsert_persona(prof)
+        if sync_memories:
+            self.sync_persona_callname_memories(pid, prof.user_callname, old_callname=old_callname)
         return prof
+
+    def sync_persona_callname_memories(
+        self,
+        persona_id: str,
+        new_callname: str,
+        *,
+        old_callname: str | None = None,
+    ) -> int:
+        """
+        安全同步该角色下带说话人归属的记忆称呼前缀（仅改写 `{说话人}说：「...」` 前缀及未归属 stop_hook 原话），
+        绝不误伤用户手动或导入的叙事记忆正文。
+        """
+        speaker = new_callname.strip() or "用户"
+        old_clean = (old_callname or "").strip()
+        allowed_old = {"用户"}
+        if old_clean:
+            allowed_old.add(old_clean)
+
+        mems = self.storage.list_memories(
+            scopes=["persona"],
+            persona_id=persona_id,
+            include_archived=False,
+            limit=1000,
+        )
+        updated_cnt = 0
+        for m in mems:
+            new_text: str | None = None
+            matched = _SPEAKER_ATTRIB_RE.match(m.text)
+            if matched:
+                cur_spk, body = matched.group(1), matched.group(2)
+                if cur_spk in allowed_old or m.source == "stop_hook":
+                    cand = f"{speaker}说：「{body}」"
+                    if cand != m.text:
+                        new_text = cand
+            elif m.source == "stop_hook":
+                new_text = f"{speaker}说：「{m.text}」"
+
+            if new_text:
+                emb = self.embedder.encode_one(new_text, is_query=False) if self.embedder.available else None
+                self.storage.update_memory_fields(m.id, text=new_text, embedding=emb)
+                updated_cnt += 1
+        return updated_cnt
 
     def update_affect(
         self,
@@ -948,8 +1006,9 @@ class AnimaEngine:
             if rules:
                 parts.append("【习得风格约定】\n" + "\n".join(f"- {r}" for r in rules))
             if sc != "work" and samples and turn_index <= 3:
+                spk_label = persona.user_callname.strip() or "用户"
                 sample_str = "\n".join(
-                    f"用户: {s.get('user', '')}\n回复: {s.get('assistant', '')}"
+                    f"{spk_label}: {s.get('user', '')}\n回复: {s.get('assistant', '')}"
                     for s in samples[:2]
                     if s.get("assistant")
                 )
@@ -1001,14 +1060,21 @@ class AnimaEngine:
             else:
                 is_rel = bool(_SHARED_RELATIONAL_GUARD_RE.search(clause))
                 is_pref = bool(_USER_CAPTURE_RE.search(clause))
-                if not (is_rel or is_pref):
+                has_signal = is_pref or bool(_PERSONA_FACT_SIGNAL_RE.search(clause))
+                if not has_signal:
                     continue
                 if is_rel or scenario == "rp":
                     if not persona_id or persona_id == "none":
                         continue
                     target_scope = "persona"
                     target_channel = "private_relation"
-                    fact_text = clause
+                    p_obj = self.storage.get_persona(persona_id, include_archived=False)
+                    speaker = (
+                        p_obj.user_callname.strip()
+                        if p_obj is not None and p_obj.user_callname.strip()
+                        else "用户"
+                    )
+                    fact_text = f"{speaker}说：「{clause}」"
                 else:
                     target_scope = "shared_user"
                     target_channel = "default"

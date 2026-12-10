@@ -527,11 +527,31 @@
           <label>一句话简介</label>
           <input id="per-desc" type="text" />
         </div>
+        <div class="grid-3">
+          <div class="field">
+            <label>它怎么称呼你（如 大木头 / 主人）</label>
+            <input id="per-callname" type="text" placeholder="留空默认用「用户」" />
+          </div>
+          <div class="field">
+            <label>记忆里指对方用（ta / 她 / 他）</label>
+            <input id="per-user-pronoun" type="text" placeholder="他" value="他" />
+          </div>
+          <div class="field">
+            <label>它自称什么（我 / 本小姐...）</label>
+            <input id="per-self-pronoun" type="text" placeholder="我" value="我" />
+          </div>
+        </div>
         <div class="field">
           <label>人设卡正文 (promptText)</label>
           <textarea id="per-prompt" style="min-height: 180px;"></textarea>
         </div>
-        <button id="btn-save-persona" class="primary">保存人设资料</button>
+        <div class="row">
+          <button id="btn-save-persona" class="primary">保存人设资料</button>
+          <label class="row muted" style="gap: 6px; font-size: 12px;">
+            <input id="per-sync-memories" type="checkbox" checked />
+            顺手同步该角色已有自动记忆的说话人前缀（如改为「大木头说：…」）
+          </label>
+        </div>
       </div>
 
       <div class="grid-2">
@@ -1361,6 +1381,9 @@
       document.getElementById("per-id").disabled = true;
       document.getElementById("per-name").value = p.display_name;
       document.getElementById("per-desc").value = p.description;
+      document.getElementById("per-callname").value = p.user_callname || "";
+      document.getElementById("per-user-pronoun").value = p.user_pronoun || "他";
+      document.getElementById("per-self-pronoun").value = p.self_pronoun || "我";
       document.getElementById("per-prompt").value = p.prompt_text;
 
       const styleEl = document.getElementById("style-list");
@@ -1675,6 +1698,9 @@
       document.getElementById("per-id").value = "";
       document.getElementById("per-name").value = "";
       document.getElementById("per-desc").value = "";
+      document.getElementById("per-callname").value = "";
+      document.getElementById("per-user-pronoun").value = "他";
+      document.getElementById("per-self-pronoun").value = "我";
       document.getElementById("per-prompt").value = "";
       document.getElementById("style-list").innerHTML = "";
       document.getElementById("pin-list").innerHTML = "";
@@ -1685,21 +1711,30 @@
         const persona_id = document.getElementById("per-id").value.trim();
         const display_name = document.getElementById("per-name").value.trim();
         const description = document.getElementById("per-desc").value.trim();
+        const user_callname = document.getElementById("per-callname").value.trim();
+        const user_pronoun = document.getElementById("per-user-pronoun").value.trim() || "他";
+        const self_pronoun = document.getElementById("per-self-pronoun").value.trim() || "我";
         const prompt_text = document.getElementById("per-prompt").value.trim();
+        const sync_memories = document.getElementById("per-sync-memories").checked;
         if (!persona_id || !display_name || !prompt_text) {
           return showToast("ID、名称与人设正文不能为空", true);
         }
         const existing = (state.dashboard?.personas || []).find((x) => x.persona_id === persona_id);
-        await callAction("save_persona", {
+        const res = await callAction("save_persona", {
           persona_id,
           display_name,
           description,
+          user_callname,
+          user_pronoun,
+          self_pronoun,
+          sync_memories,
           prompt_text,
           corpus: existing ? existing.corpus : [],
           affect_baseline: existing ? existing.affect_baseline : {},
         });
         state.editingPersonaNew = false;
-        showToast("已保存人设");
+        const synced = res?.synced_memories || 0;
+        showToast(synced > 0 ? `已保存人设并同步了 ${synced} 条记忆称呼` : "已保存人设");
         await refreshDashboard();
         document.getElementById("per-select").value = persona_id;
         renderSelectedPersona();

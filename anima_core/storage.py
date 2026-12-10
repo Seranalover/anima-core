@@ -21,7 +21,7 @@ VALID_TIERS = frozenset({"core", "long_term", "episodic", "temporary"})
 VALID_SCENARIOS = frozenset({"daily", "rp", "work"})
 VALID_CHANNELS = frozenset({"default", "work_protocol", "private_relation"})
 VALID_EPISTEMIC_TYPES = frozenset({"stated", "agreement", "inference", "belief", "unknown"})
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 _T = TypeVar("_T")
 
@@ -74,6 +74,9 @@ class PersonaProfile:
     created_at: float = 0.0
     updated_at: float = 0.0
     archived: bool = False
+    user_callname: str = ""
+    user_pronoun: str = "他"
+    self_pronoun: str = "我"
 
 
 @dataclass
@@ -240,7 +243,10 @@ class AnimaStorage:
                 affect_baseline_json TEXT NOT NULL DEFAULT '{}',
                 created_at REAL NOT NULL,
                 updated_at REAL NOT NULL,
-                archived INTEGER NOT NULL DEFAULT 0
+                archived INTEGER NOT NULL DEFAULT 0,
+                user_callname TEXT NOT NULL DEFAULT '',
+                user_pronoun TEXT NOT NULL DEFAULT '他',
+                self_pronoun TEXT NOT NULL DEFAULT '我'
             );
 
             CREATE TABLE IF NOT EXISTS persona_revisions (
@@ -336,8 +342,13 @@ class AnimaStorage:
             needs_epistemic = "epistemic_type" not in mem_cols
             needs_evidence = "evidence_json" not in mem_cols
             needs_v4 = needs_epistemic or needs_evidence or not has_revisions
+            needs_v5 = (
+                "user_callname" not in persona_cols
+                or "user_pronoun" not in persona_cols
+                or "self_pronoun" not in persona_cols
+            )
 
-            if not needs_v2 and not needs_v3 and not needs_v4 and cur_ver >= SCHEMA_VERSION:
+            if not needs_v2 and not needs_v3 and not needs_v4 and not needs_v5 and cur_ver >= SCHEMA_VERSION:
                 return
 
             has_existing_data = False
@@ -346,7 +357,7 @@ class AnimaStorage:
                     has_existing_data = True
                     break
 
-            if needs_v2 or needs_v3 or needs_v4:
+            if needs_v2 or needs_v3 or needs_v4 or needs_v5:
                 if has_existing_data:
                     try:
                         self.backup_to(label=f"pre_v{SCHEMA_VERSION}")
@@ -358,6 +369,18 @@ class AnimaStorage:
                     if needs_v2 and "archived" not in self._table_columns("personas"):
                         self.conn.execute(
                             "ALTER TABLE personas ADD COLUMN archived INTEGER NOT NULL DEFAULT 0"
+                        )
+                    if "user_callname" not in self._table_columns("personas"):
+                        self.conn.execute(
+                            "ALTER TABLE personas ADD COLUMN user_callname TEXT NOT NULL DEFAULT ''"
+                        )
+                    if "user_pronoun" not in self._table_columns("personas"):
+                        self.conn.execute(
+                            "ALTER TABLE personas ADD COLUMN user_pronoun TEXT NOT NULL DEFAULT '他'"
+                        )
+                    if "self_pronoun" not in self._table_columns("personas"):
+                        self.conn.execute(
+                            "ALTER TABLE personas ADD COLUMN self_pronoun TEXT NOT NULL DEFAULT '我'"
                         )
                     if needs_mem_channel and "channel" not in self._table_columns("memories"):
                         self.conn.execute(
@@ -1087,7 +1110,11 @@ class AnimaStorage:
 
     @staticmethod
     def _row_to_persona(row: sqlite3.Row) -> PersonaProfile:
-        archived_val = row["archived"] if "archived" in row.keys() else 0
+        keys = row.keys()
+        archived_val = row["archived"] if "archived" in keys else 0
+        user_callname = row["user_callname"] if "user_callname" in keys and row["user_callname"] else ""
+        user_pronoun = row["user_pronoun"] if "user_pronoun" in keys and row["user_pronoun"] else "他"
+        self_pronoun = row["self_pronoun"] if "self_pronoun" in keys and row["self_pronoun"] else "我"
         return PersonaProfile(
             persona_id=row["persona_id"],
             display_name=row["display_name"],
@@ -1098,6 +1125,9 @@ class AnimaStorage:
             created_at=float(row["created_at"]),
             updated_at=float(row["updated_at"]),
             archived=bool(archived_val),
+            user_callname=str(user_callname),
+            user_pronoun=str(user_pronoun),
+            self_pronoun=str(self_pronoun),
         )
 
     def _create_persona_revision_in_tx(
@@ -1128,6 +1158,9 @@ class AnimaStorage:
                 "corpus": persona.corpus,
                 "affect_baseline": persona.affect_baseline,
                 "archived": persona.archived,
+                "user_callname": persona.user_callname,
+                "user_pronoun": persona.user_pronoun,
+                "self_pronoun": persona.self_pronoun,
             },
             "style_rules": style_rules,
             "core_memories": [
@@ -1256,8 +1289,9 @@ class AnimaStorage:
                 """
                 INSERT INTO personas (
                     persona_id, display_name, description, prompt_text,
-                    corpus_json, affect_baseline_json, created_at, updated_at, archived
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    corpus_json, affect_baseline_json, created_at, updated_at, archived,
+                    user_callname, user_pronoun, self_pronoun
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(persona_id) DO UPDATE SET
                     display_name = excluded.display_name,
                     description = excluded.description,
@@ -1265,7 +1299,10 @@ class AnimaStorage:
                     corpus_json = excluded.corpus_json,
                     affect_baseline_json = excluded.affect_baseline_json,
                     updated_at = excluded.updated_at,
-                    archived = excluded.archived
+                    archived = excluded.archived,
+                    user_callname = excluded.user_callname,
+                    user_pronoun = excluded.user_pronoun,
+                    self_pronoun = excluded.self_pronoun
                 """,
                 (
                     persona.persona_id,
@@ -1277,6 +1314,9 @@ class AnimaStorage:
                     created,
                     now,
                     archived_int,
+                    persona.user_callname.strip(),
+                    persona.user_pronoun.strip() or "他",
+                    persona.self_pronoun.strip() or "我",
                 ),
             )
 
@@ -1406,8 +1446,9 @@ class AnimaStorage:
                 """
                 INSERT INTO personas (
                     persona_id, display_name, description, prompt_text,
-                    corpus_json, affect_baseline_json, created_at, updated_at, archived
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
+                    corpus_json, affect_baseline_json, created_at, updated_at, archived,
+                    user_callname, user_pronoun, self_pronoun
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
                 ON CONFLICT(persona_id) DO UPDATE SET
                     display_name = excluded.display_name,
                     description = excluded.description,
@@ -1415,7 +1456,10 @@ class AnimaStorage:
                     corpus_json = excluded.corpus_json,
                     affect_baseline_json = excluded.affect_baseline_json,
                     updated_at = excluded.updated_at,
-                    archived = 0
+                    archived = 0,
+                    user_callname = excluded.user_callname,
+                    user_pronoun = excluded.user_pronoun,
+                    self_pronoun = excluded.self_pronoun
                 """,
                 (
                     persona_id,
@@ -1426,6 +1470,9 @@ class AnimaStorage:
                     json.dumps(p_data.get("affect_baseline") or {}, ensure_ascii=False),
                     now,
                     now,
+                    str(p_data.get("user_callname") or ""),
+                    str(p_data.get("user_pronoun") or "他"),
+                    str(p_data.get("self_pronoun") or "我"),
                 ),
             )
 

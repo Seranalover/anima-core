@@ -1289,7 +1289,7 @@ class AnimaCoreTests(unittest.TestCase):
             # 存量历史信息绝不假装是 stated，必须保守标为 unknown
             self.assertEqual(old_mem.epistemic_type, "unknown")
             self.assertEqual(old_mem.evidence, [])
-            pre_baks = list((v3_db.parent / "backups").glob("anima.pre_v4.*.db"))
+            pre_baks = list((v3_db.parent / "backups").glob(f"anima.pre_v{SCHEMA_VERSION}.*.db"))
             self.assertGreaterEqual(len(pre_baks), 1)
         finally:
             migrated.close()
@@ -1514,6 +1514,72 @@ class AnimaCoreTests(unittest.TestCase):
         lin_body = json.loads(lin_resp["result"]["content"][0]["text"])
         self.assertEqual([c["id"] for c in lin_body["chain"]], [b1.id, b2.id])
         self.assertEqual({d["id"] for d in lin_body["derived_from"]}, {e1.id, e2.id, e3.id})
+
+    def test_persona_callname_attribution_and_memory_sync(self) -> None:
+        from anima_core.workbench import handle_workbench_action
+
+        self.engine.upsert_persona(
+            persona_id="call-p",
+            display_name="小猫",
+            prompt_text="傲娇测试角色",
+            user_callname="大木头",
+            user_pronoun="他",
+            self_pronoun="本喵",
+        )
+        self.engine.switch_scenario("daily", "call-p")
+
+        # 1. SessionStart 契约自动包含称呼约定
+        ss = self.engine.build_session_start_context()
+        self.assertIn("平时称呼对方为「大木头」", ss)
+        self.assertIn("你自称「本喵」", ss)
+
+        # 2. 无实质信号的过渡闲聊（虽含“我们”）不得误入记忆
+        res_chat = self.engine.process_turn_end("我们先讨论一下这个方案吧。")
+        self.assertEqual(res_chat["captured_memories"], [])
+
+        # 3. Stop 钩子捕获带实质信号的对话，自动加上「大木头说：「...」」归属前缀
+        res_cap = self.engine.process_turn_end("记得我们每周五复盘一次。")
+        self.assertEqual(len(res_cap["captured_memories"]), 1)
+        cap_mem = self.engine.storage.get_memory(res_cap["captured_memories"][0])
+        assert cap_mem is not None
+        self.assertEqual(cap_mem.text, "大木头说：「记得我们每周五复盘一次」")
+
+        # 写入一条手写/导入型第三人称叙事记忆作为对照
+        manual_mem, _ = self.engine.remember(
+            "他平时爱喝不加糖的冰美式",
+            scope="persona",
+            persona_id="call-p",
+            epistemic_type="stated",
+            source="user",
+            compute_embedding=False,
+        )
+
+        # 4. 修改称呼并开启 sync_memories：仅同步归属前缀，绝不破坏手写叙事记忆
+        save_res = handle_workbench_action(
+            self.engine,
+            "save_persona",
+            {
+                "persona_id": "call-p",
+                "display_name": "小猫",
+                "prompt_text": "傲娇测试角色",
+                "user_callname": "笨蛋木头",
+                "user_pronoun": "他",
+                "self_pronoun": "本喵",
+                "sync_memories": True,
+            },
+        )
+        self.assertEqual(save_res["synced_memories"], 1)
+        cap_after = self.engine.storage.get_memory(cap_mem.id)
+        manual_after = self.engine.storage.get_memory(manual_mem.id)
+        assert cap_after is not None and manual_after is not None
+        self.assertEqual(cap_after.text, "笨蛋木头说：「记得我们每周五复盘一次」")
+        self.assertEqual(manual_after.text, "他平时爱喝不加糖的冰美式")
+
+        # 5. 回滚人设同时恢复人设称呼配置
+        revs = self.engine.list_persona_revisions("call-p")
+        old_rev = next(r for r in revs if r.snapshot.get("persona", {}).get("user_callname") == "大木头")
+        rb_prof = self.engine.rollback_persona("call-p", old_rev.rev_id)
+        self.assertEqual(rb_prof.user_callname, "大木头")
 
 
 if __name__ == "__main__":

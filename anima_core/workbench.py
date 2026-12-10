@@ -82,6 +82,9 @@ def _serialize_persona(p: PersonaProfile, engine: AnimaEngine) -> dict[str, Any]
         "prompt_text": p.prompt_text,
         "corpus": p.corpus,
         "affect_baseline": base_dims,
+        "user_callname": p.user_callname,
+        "user_pronoun": p.user_pronoun,
+        "self_pronoun": p.self_pronoun,
         "affect": snap.to_dict(),
         "archived": p.archived,
         "related_counts": engine.storage.persona_related_counts(p.persona_id),
@@ -282,15 +285,27 @@ def handle_workbench_action(engine: AnimaEngine, action: str, payload: dict[str,
         return {"ok": ok, "id": mid}
 
     if action == "save_persona":
+        pid = args["persona_id"]
+        old_prof = engine.storage.get_persona(pid, include_archived=True)
+        old_callname = old_prof.user_callname if old_prof else ""
         prof = engine.upsert_persona(
-            persona_id=args["persona_id"],
+            persona_id=pid,
             display_name=args["display_name"],
             description=args.get("description", ""),
             prompt_text=args["prompt_text"],
             corpus=args.get("corpus"),
             affect_baseline=args.get("affect_baseline"),
+            user_callname=args.get("user_callname", old_prof.user_callname if old_prof else ""),
+            user_pronoun=args.get("user_pronoun", old_prof.user_pronoun if old_prof else "他"),
+            self_pronoun=args.get("self_pronoun", old_prof.self_pronoun if old_prof else "我"),
+            sync_memories=False,
         )
-        return {"ok": True, "persona": _serialize_persona(prof, engine)}
+        synced = 0
+        if bool(args.get("sync_memories", False)):
+            synced = engine.sync_persona_callname_memories(
+                pid, prof.user_callname, old_callname=old_callname
+            )
+        return {"ok": True, "persona": _serialize_persona(prof, engine), "synced_memories": synced}
 
     if action == "delete_persona":
         pid = args["persona_id"]

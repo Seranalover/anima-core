@@ -160,6 +160,15 @@ class PersonaManager:
         if persona is None or persona.persona_id == "none":
             return WORK_DISCIPLINE if scenario == "work" else ""
 
+        address_lines: list[str] = []
+        if persona.user_callname.strip():
+            address_lines.append(f"平时称呼对方为「{persona.user_callname.strip()}」")
+        if persona.user_pronoun.strip() and persona.user_pronoun.strip() != "他":
+            address_lines.append(f"记忆中以「{persona.user_pronoun.strip()}」指代对方")
+        if persona.self_pronoun.strip() and persona.self_pronoun.strip() != "我":
+            address_lines.append(f"你自称「{persona.self_pronoun.strip()}」")
+        address_note = f"〔称呼约定〕{'，'.join(address_lines)}。" if address_lines else ""
+
         if scenario == "work":
             parts = [
                 f"【当前激活人设：{persona.display_name}（{persona.persona_id}）· 工作态】",
@@ -171,6 +180,7 @@ class PersonaManager:
         parts = [
             f"【当前激活人设：{persona.display_name}（{persona.persona_id}）】",
             persona.prompt_text.strip(),
+            address_note,
             PERSONA_DISCIPLINES,
         ]
         return "\n\n".join(p for p in parts if p)

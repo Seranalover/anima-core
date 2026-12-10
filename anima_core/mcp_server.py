@@ -168,6 +168,23 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                     "type": "object",
                     "additionalProperties": {"type": "number"},
                 },
+                "user_callname": {
+                    "type": "string",
+                    "description": "可选：角色平时对用户的称呼（如 大木头 / 主人），用于归属前缀及提示词称呼约定",
+                },
+                "user_pronoun": {
+                    "type": "string",
+                    "description": "可选：记忆中第三人称指代对方的代词（如 他 / 她 / ta），默认 他",
+                },
+                "self_pronoun": {
+                    "type": "string",
+                    "description": "可选：角色自称（如 我 / 本小姐），默认 我",
+                },
+                "sync_memories": {
+                    "type": "boolean",
+                    "default": False,
+                    "description": "修改称呼时是否顺手同步该角色已有自动捕获记忆的说话人前缀",
+                },
                 "activate": {"type": "boolean", "default": False},
                 "scenario": {"type": "string", "enum": ["daily", "rp"], "default": "rp"},
                 "conversation_id": {
@@ -771,6 +788,7 @@ class AnimaMcpServer:
             return json.dumps(items, ensure_ascii=False, indent=2), None
 
         if name == "anima_upsert_persona":
+            old_prof = self.engine.storage.get_persona(args["persona_id"], include_archived=True)
             prof = self.engine.upsert_persona(
                 persona_id=args["persona_id"],
                 display_name=args["display_name"],
@@ -778,6 +796,10 @@ class AnimaMcpServer:
                 prompt_text=args["prompt_text"],
                 corpus=args.get("corpus"),
                 affect_baseline=args.get("affect_baseline"),
+                user_callname=args.get("user_callname", old_prof.user_callname if old_prof else ""),
+                user_pronoun=args.get("user_pronoun", old_prof.user_pronoun if old_prof else "他"),
+                self_pronoun=args.get("self_pronoun", old_prof.self_pronoun if old_prof else "我"),
+                sync_memories=bool(args.get("sync_memories", False)),
             )
             activated = None
             warning = None
