@@ -911,7 +911,7 @@ class AnimaCoreTests(unittest.TestCase):
             self.assertEqual(eng.storage.get_memory("m_per").channel, "private_relation")
             rules = eng.storage.list_style_rules("p-legacy")
             self.assertEqual(rules[0]["channel"], "default")
-            pre_baks = list((v2_db.parent / "backups").glob("anima.pre_v3.*.db"))
+            pre_baks = list((v2_db.parent / "backups").glob(f"anima.pre_v{SCHEMA_VERSION}.*.db"))
             self.assertGreaterEqual(len(pre_baks), 1)
 
             # work 模式下无论 SessionStart core 还是 hybrid_recall 都硬过滤只放行 work_protocol
@@ -1219,6 +1219,301 @@ class AnimaCoreTests(unittest.TestCase):
         self.assertIsNone(self.engine.storage.get_persona("guard-p"))
         self.assertEqual(len(self.engine.storage.list_memories(scopes=["persona"], persona_id="guard-p")), 1)
         self.assertEqual(len(self.engine.storage.list_diaries(owner_key="guard-p")), 1)
+
+    def test_v3_to_v4_migration_preserves_unknown_epistemic_and_guard(self) -> None:
+        import sqlite3
+        from anima_core.storage import AnimaStorage, SCHEMA_VERSION
+
+        v3_db = Path(self.tmp.name) / "legacy_v3.db"
+        raw = sqlite3.connect(str(v3_db))
+        raw.executescript(
+            """
+            PRAGMA user_version = 3;
+            CREATE TABLE memories (
+                id TEXT PRIMARY KEY, scope TEXT NOT NULL, persona_id TEXT, tier TEXT NOT NULL DEFAULT 'long_term',
+                channel TEXT NOT NULL DEFAULT 'default', text TEXT NOT NULL, tags_json TEXT NOT NULL DEFAULT '[]',
+                importance REAL NOT NULL DEFAULT 0.6, confidence REAL NOT NULL DEFAULT 1.0, emotion_tag TEXT,
+                source TEXT NOT NULL DEFAULT 'manual', created_at REAL NOT NULL, updated_at REAL NOT NULL,
+                last_recalled_at REAL, recall_count INTEGER NOT NULL DEFAULT 0, expires_at REAL,
+                archived INTEGER NOT NULL DEFAULT 0, superseded_by TEXT, embedding BLOB
+            );
+            CREATE TABLE personas (
+                persona_id TEXT PRIMARY KEY, display_name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+                prompt_text TEXT NOT NULL DEFAULT '', corpus_json TEXT NOT NULL DEFAULT '[]',
+                affect_baseline_json TEXT NOT NULL DEFAULT '{}', created_at REAL NOT NULL, updated_at REAL NOT NULL,
+                archived INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE style_rules (
+                id TEXT PRIMARY KEY, persona_id TEXT NOT NULL, rule TEXT NOT NULL,
+                channel TEXT NOT NULL DEFAULT 'default', created_at REAL NOT NULL
+            );
+            CREATE TABLE corpus_pins (
+                id TEXT PRIMARY KEY, persona_id TEXT NOT NULL, user_text TEXT NOT NULL,
+                assistant_text TEXT NOT NULL, created_at REAL NOT NULL
+            );
+            CREATE TABLE affect_states (
+                persona_id TEXT PRIMARY KEY, dims_json TEXT NOT NULL, affection REAL NOT NULL DEFAULT 0.45,
+                guard REAL NOT NULL DEFAULT 0.35, last_reason TEXT NOT NULL DEFAULT '', updated_at REAL NOT NULL
+            );
+            CREATE TABLE runtime_state (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at REAL NOT NULL);
+            CREATE TABLE diaries (
+                id TEXT PRIMARY KEY, owner_key TEXT NOT NULL, scenario TEXT NOT NULL, entry_date TEXT NOT NULL,
+                title TEXT NOT NULL DEFAULT '', content TEXT NOT NULL, mood_snapshot_json TEXT NOT NULL DEFAULT '{}',
+                tags_json TEXT NOT NULL DEFAULT '[]', created_at REAL NOT NULL, updated_at REAL NOT NULL
+            );
+            CREATE TABLE session_states (
+                conversation_id TEXT PRIMARY KEY, scenario TEXT NOT NULL DEFAULT 'work',
+                active_persona TEXT NOT NULL DEFAULT 'none', previous_persona TEXT NOT NULL DEFAULT 'none',
+                turn_count INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL, updated_at REAL NOT NULL,
+                last_seen_at REAL NOT NULL
+            );
+            INSERT INTO personas VALUES ('v3-p', '老角色', '', '设定', '[]', '{}', 1.0, 1.0, 0);
+            INSERT INTO memories(id, scope, persona_id, tier, channel, text, created_at, updated_at)
+                VALUES ('m_old', 'shared_user', NULL, 'long_term', 'default', '存量历史信息', 1.0, 1.0);
+            """
+        )
+        raw.commit()
+        raw.close()
+
+        # 备份失败时禁止迁移 v3 -> v4
+        with patch.object(AnimaStorage, "backup_to", side_effect=OSError("disk full")):
+            with self.assertRaises(RuntimeError):
+                AnimaStorage(v3_db)
+
+        migrated = AnimaStorage(v3_db)
+        try:
+            self.assertEqual(int(migrated.conn.execute("PRAGMA user_version").fetchone()[0]), SCHEMA_VERSION)
+            old_mem = migrated.get_memory("m_old")
+            self.assertIsNotNone(old_mem)
+            assert old_mem is not None
+            # 存量历史信息绝不假装是 stated，必须保守标为 unknown
+            self.assertEqual(old_mem.epistemic_type, "unknown")
+            self.assertEqual(old_mem.evidence, [])
+            pre_baks = list((v3_db.parent / "backups").glob("anima.pre_v4.*.db"))
+            self.assertGreaterEqual(len(pre_baks), 1)
+        finally:
+            migrated.close()
+
+    def test_credibility_guards_retrieval_and_prompt_labels(self) -> None:
+        self.engine.upsert_persona(persona_id="cred-p", display_name="严谨助手", prompt_text="测试")
+        # 1. inference 禁止直接写入 core
+        with self.assertRaises(ValueError):
+            self.engine.remember(
+                "用户可能其实讨厌架构评审",
+                scope="shared_user",
+                tier="core",
+                epistemic_type="inference",
+            )
+
+        # 2. Agent 未声明性质写非 core 记忆时默认 inference 且低置信，不伪装成 stated
+        r_inf, _ = self.engine.remember(
+            "关于独立游戏他最近也许更偏向回合制玩法",
+            scope="shared_user",
+            compute_embedding=False,
+        )
+        self.assertEqual(r_inf.epistemic_type, "inference")
+        self.assertLessEqual(r_inf.confidence, 0.75)
+
+        r_stated, _ = self.engine.remember(
+            "独立游戏目前定调为即时制动作玩法",
+            scope="shared_user",
+            epistemic_type="stated",
+            confidence=0.96,
+            evidence=[{"type": "turn", "quote": "我确定做即时制动作玩法"}],
+            source="user",
+            compute_embedding=False,
+        )
+        r_unknown = self.engine.storage.insert_memory(
+            text="独立游戏早年考虑过卡牌",
+            scope="shared_user",
+            epistemic_type="unknown",
+            confidence=0.7,
+        )
+
+        # 3. 高可信度 stated 检索排名高于同关键词 inference
+        self.engine.switch_scenario("daily", "cred-p")
+        res = self.engine.recall("独立游戏 玩法", limit=5)
+        hit_ids = [h.record.id for h in res["hits"]]
+        self.assertIn(r_stated.id, hit_ids)
+        self.assertIn(r_inf.id, hit_ids)
+        self.assertLess(hit_ids.index(r_stated.id), hit_ids.index(r_inf.id))
+
+        # 4. 注入上下文必须带明晰的认知标签
+        ctx = self.engine.build_turn_context("独立游戏 玩法 卡牌")
+        self.assertIn("推测·待核实", ctx)
+        self.assertIn("早期记录·来源未知", ctx)
+        self.assertEqual(r_unknown.epistemic_type, "unknown")
+
+    def test_l0_capture_blocks_code_quotes_hypotheticals_and_fixes_pronouns(self) -> None:
+        self.engine.upsert_persona(persona_id="l0-p", display_name="助手", prompt_text="测试")
+        self.engine.switch_scenario("work")
+
+        # 1. 代码块、引用行与条件假设句均不得被误抓
+        noisy_input = (
+            "```python\n以后项目都用 Java 编写全部脚本。\n```\n"
+            "> 以后仓库都改成纯 JS。\n"
+            "如果以后项目都用 Rust，编译会不会太慢。"
+        )
+        res_noise = self.engine.process_turn_end(noisy_input)
+        self.assertEqual(res_noise["captured_memories"], [])
+
+        # 2. 正常明确偏好句降级写为 episodic + confidence=0.70 + 无半句人称分裂
+        self.engine.switch_scenario("daily", "l0-p")
+        res_ok = self.engine.process_turn_end("我喜欢深夜写代码的时候听纯音乐，因为我的耳机很舒服。")
+        self.assertEqual(len(res_ok["captured_memories"]), 1)
+        captured = self.engine.storage.get_memory(res_ok["captured_memories"][0])
+        assert captured is not None
+        self.assertEqual(captured.tier, "episodic")
+        self.assertLessEqual(captured.confidence, 0.70)
+        self.assertIn("用户喜欢深夜写代码", captured.text)
+        self.assertIn("用户的耳机很舒服", captured.text)
+        self.assertNotIn("我", captured.text)
+        self.assertTrue(any(ev.get("type") == "stop_hook_quote" for ev in captured.evidence))
+
+    def test_persona_revisions_and_full_rollback(self) -> None:
+        self.engine.upsert_persona(
+            persona_id="rev-p",
+            display_name="初版角色",
+            description="v1描述",
+            prompt_text="初版人设正文",
+        )
+        self.engine.personas.add_style_rule("rev-p", "说话简短克制")
+        core1, _ = self.engine.remember(
+            "初始核心设定：永远记住十月之约",
+            scope="persona",
+            persona_id="rev-p",
+            tier="core",
+            epistemic_type="agreement",
+            source="user",
+            compute_embedding=False,
+        )
+
+        # 修改人设 + 改风格规则 + 篡改并归档旧 core 记忆 + 新加后期 core 记忆
+        self.engine.upsert_persona(
+            persona_id="rev-p",
+            display_name="魔改二版",
+            description="v2描述",
+            prompt_text="被改坏的人设正文",
+        )
+        revs_after_update = self.engine.list_persona_revisions("rev-p")
+        self.assertGreaterEqual(len(revs_after_update), 2)
+        v1_rev = next(r for r in revs_after_update if r.snapshot.get("persona", {}).get("display_name") == "初版角色")
+
+        # 改风格、篡改旧 core 并归档、新增后期 core
+        for r in self.engine.storage.list_style_rules("rev-p"):
+            self.engine.storage.delete_style_rule(r["id"])
+        self.engine.personas.add_style_rule("rev-p", "胡乱加的卖萌口癖")
+        self.engine.storage.update_memory_fields(core1.id, text="被误改的设定", archived=True)
+        later_core, _ = self.engine.remember(
+            "后期新增核心条文",
+            scope="persona",
+            persona_id="rev-p",
+            tier="core",
+            epistemic_type="agreement",
+            source="user",
+            compute_embedding=False,
+        )
+
+        # 回滚到改版前快照（注意该快照包含初版人设、初版风格规则、以及 core1）
+        # 我们先查出刚好覆盖前的那条 pre-style/pre-update 快照（有初版规则和 core1）
+        target_rev = next(
+            r
+            for r in self.engine.list_persona_revisions("rev-p")
+            if r.snapshot.get("persona", {}).get("display_name") == "初版角色"
+            and len(r.snapshot.get("core_memories") or []) == 1
+        )
+        restored = self.engine.rollback_persona("rev-p", target_rev.rev_id)
+        self.assertEqual(restored.display_name, "初版角色")
+        self.assertEqual(restored.prompt_text, "初版人设正文")
+        rules_now = self.engine.storage.list_style_rules("rev-p")
+        self.assertEqual([r["rule"] for r in rules_now], ["说话简短克制"])
+
+        core1_restored = self.engine.storage.get_memory(core1.id)
+        assert core1_restored is not None
+        self.assertFalse(core1_restored.archived)
+        self.assertEqual(core1_restored.tier, "core")
+        self.assertEqual(core1_restored.text, "初始核心设定：永远记住十月之约")
+
+        # 后期新增的 core 不应被删除，而是安全降级为 long_term 保留经历
+        later_after = self.engine.storage.get_memory(later_core.id)
+        assert later_after is not None
+        self.assertFalse(later_after.archived)
+        self.assertEqual(later_after.tier, "long_term")
+
+        # 回滚操作本身也自动生成了 pre_rollback 快照，保证可反悔
+        all_revs = self.engine.list_persona_revisions("rev-p")
+        self.assertTrue(any(r.change_reason.startswith("pre_rollback") for r in all_revs))
+
+    def test_cognitive_evolution_conflicts_clusters_and_lineage(self) -> None:
+        # 1. 高相似极性反转绝不能静默去重，而应并存并记录 conflict_candidate
+        m_pos, st1 = self.engine.remember(
+            "他每天早上必喝冰美式咖啡",
+            scope="shared_user",
+            epistemic_type="stated",
+            source="user",
+            compute_embedding=False,
+        )
+        m_neg, st2 = self.engine.remember(
+            "他现在已经戒掉不再喝冰美式咖啡",
+            scope="shared_user",
+            epistemic_type="stated",
+            source="user",
+            compute_embedding=False,
+        )
+        self.assertEqual(st1, "created")
+        self.assertEqual(st2, "created")
+        self.assertTrue(any(ev.get("type") == "conflict_candidate" for ev in m_neg.evidence))
+        self.engine.switch_scenario("daily")
+        self.assertIn("存在待解冲突", self.engine.build_turn_context("冰美式 咖啡"))
+
+        # 2. 写入 3 条同主题 episodic 经历碎片并通过 MCP 筛查候选
+        e1, _ = self.engine.remember("他要求每次先审查架构风险再改代码", scope="shared_work", tier="episodic", compute_embedding=False)
+        e2, _ = self.engine.remember("他再次强调架构风险未排查前不改代码", scope="shared_work", tier="episodic", compute_embedding=False)
+        e3, _ = self.engine.remember("他坚持先看架构风险报告并核查验证后再改代码", scope="shared_work", tier="episodic", compute_embedding=False)
+
+        server = AnimaMcpServer(self.engine)
+        cand_resp = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 201,
+                "method": "tools/call",
+                "params": {"name": "anima_query", "arguments": {"mode": "candidates"}},
+            }
+        )
+        assert cand_resp is not None
+        cand_body = json.loads(cand_resp["result"]["content"][0]["text"])
+        self.assertGreaterEqual(len(cand_body["episodic_clusters"]), 1)
+        self.assertGreaterEqual(len(cand_body["conflict_pairs"]), 1)
+
+        # 3. 归纳形成 belief，再进行一次 supersede 演化并追溯完整演化链
+        b1 = self.engine.promote_to_belief(
+            "用户在工程改动前高度重视架构风险排查与严谨验证",
+            [e1.id, e2.id, e3.id],
+            scope="shared_work",
+        )
+        self.assertEqual(b1.epistemic_type, "belief")
+        b2, st_b2 = self.engine.remember(
+            "用户在工程改动前不仅看架构风险，也重视小步提交与备份安全网",
+            scope="shared_work",
+            epistemic_type="belief",
+            derived_from=[e1.id, e2.id, e3.id],
+            supersede_id=b1.id,
+            compute_embedding=False,
+        )
+        self.assertEqual(st_b2, "superseded")
+
+        lin_resp = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 202,
+                "method": "tools/call",
+                "params": {"name": "anima_query", "arguments": {"mode": "lineage", "memory_id": b2.id}},
+            }
+        )
+        assert lin_resp is not None
+        lin_body = json.loads(lin_resp["result"]["content"][0]["text"])
+        self.assertEqual([c["id"] for c in lin_body["chain"]], [b1.id, b2.id])
+        self.assertEqual({d["id"] for d in lin_body["derived_from"]}, {e1.id, e2.id, e3.id})
 
 
 if __name__ == "__main__":

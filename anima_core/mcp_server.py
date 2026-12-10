@@ -15,16 +15,17 @@ WORKBENCH_URI = "ui://anima-core/workbench.html"
 TOOLS_SPEC: list[dict[str, Any]] = [
     {
         "name": "anima_query",
-        "description": "统一只读查询入口：支持检索记忆(recall)、翻阅日记(diary)、查看系统状态(status)或列出人设(personas)。",
+        "description": "统一只读查询入口：支持检索记忆(recall)、翻阅日记(diary)、查看系统状态(status)、列出人设(personas)、筛查聚类与冲突候选(candidates)或追溯演化链(lineage)。",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "mode": {
                     "type": "string",
-                    "enum": ["recall", "diary", "status", "personas"],
+                    "enum": ["recall", "diary", "status", "personas", "candidates", "lineage"],
                     "default": "recall",
                 },
                 "query": {"type": "string", "description": "recall 或 diary 模式下的查询关键词/意图"},
+                "memory_id": {"type": "string", "description": "lineage 模式下要追溯演化历史的目标记忆 ID"},
                 "scope": {
                     "type": "string",
                     "enum": ["all", "shared_user", "shared_work", "persona"],
@@ -81,6 +82,22 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 },
                 "tags": {"type": "array", "items": {"type": "string"}},
                 "importance": {"type": "number", "minimum": 0, "maximum": 1, "default": 0.7},
+                "epistemic_type": {
+                    "type": "string",
+                    "enum": ["stated", "agreement", "inference", "belief", "unknown"],
+                    "description": "认知性质：stated(用户明确陈述)、agreement(双方约定)、inference(Agent 推测·禁止直接入 core)、belief(由多条经历归纳的长期认知)、unknown(来源不明)",
+                },
+                "confidence": {"type": "number", "minimum": 0, "maximum": 1, "description": "内部置信度 0~1"},
+                "evidence": {
+                    "type": "array",
+                    "items": {"type": "object"},
+                    "description": "证据引用列表，如 [{type:'turn', quote:'原文摘录'}]",
+                },
+                "derived_from": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "写 belief 长期认知时所依据的原始经历 memory_id 列表",
+                },
                 "supersede_id": {"type": "string", "description": "memory 覆旧归档 ID"},
                 "ttl_days": {"type": "number"},
                 "title": {"type": "string", "description": "diary 短标题"},
@@ -379,6 +396,21 @@ class AnimaMcpServer:
                 return self._dispatch_tool("anima_list_personas", args)
             if mode == "diary":
                 return self._dispatch_tool("anima_read_diary", args)
+            if mode == "candidates":
+                scope_arg = args.get("scope", "all")
+                sc_filter = None if scope_arg == "all" else scope_arg
+                res = self.engine.find_consolidation_candidates(
+                    scope=sc_filter,
+                    persona_id=args.get("persona_id") or None,
+                    min_cluster_size=int(args.get("min_cluster_size", 3)),
+                )
+                return json.dumps(res, ensure_ascii=False, indent=2), None
+            if mode == "lineage":
+                mid = str(args.get("memory_id") or "").strip()
+                if not mid:
+                    raise ValueError("lineage mode requires 'memory_id'")
+                res = self.engine.get_memory_lineage(mid)
+                return json.dumps(res, ensure_ascii=False, indent=2), None
             return self._dispatch_tool("anima_recall", {"query": args.get("query", ""), **args})
 
         if name == "anima_save":
@@ -451,6 +483,13 @@ class AnimaMcpServer:
                     ensure_ascii=False,
                 ), None
 
+            raw_ev = args.get("evidence")
+            norm_ev: list[dict[str, Any]] | None = None
+            if isinstance(raw_ev, list):
+                norm_ev = [
+                    e if isinstance(e, dict) else {"type": "note", "quote": str(e)}
+                    for e in raw_ev
+                ]
             rec, status = self.engine.remember(
                 args["text"],
                 scope=scope,
@@ -460,6 +499,10 @@ class AnimaMcpServer:
                 conversation_id=resolved_cid,
                 tags=args.get("tags"),
                 importance=float(args.get("importance", 0.7)),
+                confidence=float(args["confidence"]) if args.get("confidence") is not None else None,
+                epistemic_type=args.get("epistemic_type"),
+                evidence=norm_ev,
+                derived_from=args.get("derived_from"),
                 supersede_id=args.get("supersede_id"),
                 ttl_days=args.get("ttl_days"),
             )
@@ -469,6 +512,9 @@ class AnimaMcpServer:
                 "scope": rec.scope,
                 "tier": rec.tier,
                 "channel": rec.channel,
+                "epistemic_type": rec.epistemic_type,
+                "confidence": round(rec.confidence, 3),
+                "evidence": rec.evidence,
                 "text": rec.text,
             }
             if warning is not None:
@@ -508,7 +554,14 @@ class AnimaMcpServer:
                 "channels": res["channels"],
                 "embedding_active": res["embedding_active"],
                 "core": [
-                    {"id": m.id, "scope": m.scope, "channel": m.channel, "text": m.text}
+                    {
+                        "id": m.id,
+                        "scope": m.scope,
+                        "channel": m.channel,
+                        "epistemic_type": m.epistemic_type,
+                        "confidence": round(m.confidence, 3),
+                        "text": m.text,
+                    }
                     for m in res["core"]
                 ],
                 "hits": [
@@ -517,6 +570,9 @@ class AnimaMcpServer:
                         "scope": h.record.scope,
                         "tier": h.record.tier,
                         "channel": h.record.channel,
+                        "epistemic_type": h.record.epistemic_type,
+                        "confidence": round(h.record.confidence, 3),
+                        "evidence": h.record.evidence,
                         "text": h.record.text,
                         "score": round(h.score, 4),
                         "bm25_rank": h.bm25_rank,

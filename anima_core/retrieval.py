@@ -27,6 +27,23 @@ def _memory_searchable_text(rec: MemoryRecord) -> str:
     return rec.text
 
 
+_EPISTEMIC_WEIGHTS: dict[str, float] = {
+    "stated": 1.0,
+    "agreement": 1.0,
+    "belief": 0.98,
+    "unknown": 0.90,
+    "inference": 0.78,
+}
+
+
+def _credibility_boost(rec: MemoryRecord) -> float:
+    """可信度与认知性质微调因子：明确陈述/约定 > 有据归纳 > 来源未知 > 未核实推断。"""
+    conf = max(0.0, min(1.0, float(rec.confidence)))
+    conf_factor = 0.65 + 0.35 * conf
+    ep_factor = _EPISTEMIC_WEIGHTS.get(rec.epistemic_type, 0.90)
+    return conf_factor * ep_factor
+
+
 def _freshness_boost(rec: MemoryRecord, now: float) -> float:
     """鲜活度与重要度微调因子（范围约 0.85 ~ 1.25），避免纯时间淹没相关性。"""
     age_days = max(0.0, (now - rec.created_at) / 86400.0)
@@ -54,10 +71,10 @@ def hybrid_recall(
     if not q:
         ranked = sorted(
             candidates,
-            key=lambda r: (r.importance, r.updated_at),
+            key=lambda r: (r.importance * _credibility_boost(r), r.updated_at),
             reverse=True,
         )[:limit]
-        return [ScoredMemory(record=r, score=r.importance) for r in ranked]
+        return [ScoredMemory(record=r, score=r.importance * _credibility_boost(r)) for r in ranked]
 
     # 1. BM25 通道
     bm25_hits = bm25_rank(q, candidates, _memory_searchable_text)
@@ -95,7 +112,12 @@ def hybrid_recall(
         if v_rank is not None:
             rrf += 1.15 / (rrf_k + v_rank)  # 略微偏向语义召回兜底同义表达
 
-        final_score = rrf * _freshness_boost(rec, now) * (scope_weights.get(rec.scope, 1.0) if scope_weights else 1.0)
+        final_score = (
+            rrf
+            * _freshness_boost(rec, now)
+            * _credibility_boost(rec)
+            * (scope_weights.get(rec.scope, 1.0) if scope_weights else 1.0)
+        )
         # 确保单通道命中的有效结果不会被意外归零
         if math.isfinite(final_score) and final_score > 0:
             results.append(

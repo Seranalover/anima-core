@@ -20,7 +20,8 @@ VALID_SCOPES = frozenset({"shared_user", "shared_work", "persona"})
 VALID_TIERS = frozenset({"core", "long_term", "episodic", "temporary"})
 VALID_SCENARIOS = frozenset({"daily", "rp", "work"})
 VALID_CHANNELS = frozenset({"default", "work_protocol", "private_relation"})
-SCHEMA_VERSION = 3
+VALID_EPISTEMIC_TYPES = frozenset({"stated", "agreement", "inference", "belief", "unknown"})
+SCHEMA_VERSION = 4
 
 _T = TypeVar("_T")
 
@@ -36,6 +37,8 @@ class MemoryRecord:
     tags: list[str] = field(default_factory=list)
     importance: float = 0.6
     confidence: float = 1.0
+    epistemic_type: str = "unknown"
+    evidence: list[dict[str, Any]] = field(default_factory=list)
     emotion_tag: str | None = None
     source: str = "manual"
     created_at: float = 0.0
@@ -71,6 +74,17 @@ class PersonaProfile:
     created_at: float = 0.0
     updated_at: float = 0.0
     archived: bool = False
+
+
+@dataclass
+class PersonaRevision:
+    rev_id: str
+    persona_id: str
+    version: int
+    snapshot: dict[str, Any]
+    change_reason: str = ""
+    source: str = "system"
+    created_at: float = 0.0
 
 
 @dataclass
@@ -200,6 +214,8 @@ class AnimaStorage:
                 tags_json TEXT NOT NULL DEFAULT '[]',
                 importance REAL NOT NULL DEFAULT 0.6,
                 confidence REAL NOT NULL DEFAULT 1.0,
+                epistemic_type TEXT NOT NULL DEFAULT 'unknown',
+                evidence_json TEXT NOT NULL DEFAULT '[]',
                 emotion_tag TEXT,
                 source TEXT NOT NULL DEFAULT 'manual',
                 created_at REAL NOT NULL,
@@ -226,6 +242,19 @@ class AnimaStorage:
                 updated_at REAL NOT NULL,
                 archived INTEGER NOT NULL DEFAULT 0
             );
+
+            CREATE TABLE IF NOT EXISTS persona_revisions (
+                rev_id TEXT PRIMARY KEY,
+                persona_id TEXT NOT NULL,
+                version INTEGER NOT NULL,
+                snapshot_json TEXT NOT NULL,
+                change_reason TEXT NOT NULL DEFAULT '',
+                source TEXT NOT NULL DEFAULT 'system',
+                created_at REAL NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_persona_revisions_pid
+                ON persona_revisions(persona_id, version DESC, created_at DESC);
 
             CREATE TABLE IF NOT EXISTS style_rules (
                 id TEXT PRIMARY KEY,
@@ -298,13 +327,17 @@ class AnimaStorage:
             mem_cols = self._table_columns("memories")
             style_cols = self._table_columns("style_rules")
             has_sessions = self._table_exists("session_states")
+            has_revisions = self._table_exists("persona_revisions")
 
             needs_v2 = "archived" not in persona_cols
             needs_mem_channel = "channel" not in mem_cols
             needs_style_channel = "channel" not in style_cols
             needs_v3 = needs_mem_channel or needs_style_channel or not has_sessions
+            needs_epistemic = "epistemic_type" not in mem_cols
+            needs_evidence = "evidence_json" not in mem_cols
+            needs_v4 = needs_epistemic or needs_evidence or not has_revisions
 
-            if not needs_v2 and not needs_v3 and cur_ver >= SCHEMA_VERSION:
+            if not needs_v2 and not needs_v3 and not needs_v4 and cur_ver >= SCHEMA_VERSION:
                 return
 
             has_existing_data = False
@@ -313,7 +346,7 @@ class AnimaStorage:
                     has_existing_data = True
                     break
 
-            if needs_v2 or needs_v3:
+            if needs_v2 or needs_v3 or needs_v4:
                 if has_existing_data:
                     try:
                         self.backup_to(label=f"pre_v{SCHEMA_VERSION}")
@@ -341,8 +374,20 @@ class AnimaStorage:
                         self.conn.execute(
                             "ALTER TABLE style_rules ADD COLUMN channel TEXT NOT NULL DEFAULT 'default'"
                         )
+                    if needs_epistemic and "epistemic_type" not in self._table_columns("memories"):
+                        # 存量记忆无法追溯当时是用户亲述还是推断，必须诚实标为 unknown
+                        self.conn.execute(
+                            "ALTER TABLE memories ADD COLUMN epistemic_type TEXT NOT NULL DEFAULT 'unknown'"
+                        )
+                    if needs_evidence and "evidence_json" not in self._table_columns("memories"):
+                        self.conn.execute(
+                            "ALTER TABLE memories ADD COLUMN evidence_json TEXT NOT NULL DEFAULT '[]'"
+                        )
                     self.conn.execute(
                         "CREATE INDEX IF NOT EXISTS idx_memories_channel ON memories(channel, scope, archived)"
+                    )
+                    self.conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_memories_epistemic ON memories(epistemic_type, archived)"
                     )
                     self.conn.execute(
                         "CREATE INDEX IF NOT EXISTS idx_style_channel ON style_rules(persona_id, channel)"
@@ -364,11 +409,30 @@ class AnimaStorage:
                     self.conn.execute(
                         "CREATE INDEX IF NOT EXISTS idx_session_states_last_seen ON session_states(last_seen_at DESC)"
                     )
+                    self.conn.execute(
+                        """
+                        CREATE TABLE IF NOT EXISTS persona_revisions (
+                            rev_id TEXT PRIMARY KEY,
+                            persona_id TEXT NOT NULL,
+                            version INTEGER NOT NULL,
+                            snapshot_json TEXT NOT NULL,
+                            change_reason TEXT NOT NULL DEFAULT '',
+                            source TEXT NOT NULL DEFAULT 'system',
+                            created_at REAL NOT NULL
+                        )
+                        """
+                    )
+                    self.conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_persona_revisions_pid ON persona_revisions(persona_id, version DESC, created_at DESC)"
+                    )
                     self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             else:
                 with self.transaction():
                     self.conn.execute(
                         "CREATE INDEX IF NOT EXISTS idx_memories_channel ON memories(channel, scope, archived)"
+                    )
+                    self.conn.execute(
+                        "CREATE INDEX IF NOT EXISTS idx_memories_epistemic ON memories(epistemic_type, archived)"
                     )
                     self.conn.execute(
                         "CREATE INDEX IF NOT EXISTS idx_style_channel ON style_rules(persona_id, channel)"
@@ -680,7 +744,17 @@ class AnimaStorage:
         emb = None
         if row["embedding"] is not None:
             emb = np.frombuffer(row["embedding"], dtype=np.float32).copy()
-        channel = row["channel"] if "channel" in row.keys() and row["channel"] else "default"
+        keys = row.keys()
+        channel = row["channel"] if "channel" in keys and row["channel"] else "default"
+        ep_raw = row["epistemic_type"] if "epistemic_type" in keys and row["epistemic_type"] else "unknown"
+        ep_type = ep_raw if ep_raw in VALID_EPISTEMIC_TYPES else "unknown"
+        ev_raw = row["evidence_json"] if "evidence_json" in keys and row["evidence_json"] else "[]"
+        try:
+            evidence = json.loads(ev_raw)
+            if not isinstance(evidence, list):
+                evidence = []
+        except Exception:
+            evidence = []
         return MemoryRecord(
             id=row["id"],
             scope=row["scope"],
@@ -691,6 +765,8 @@ class AnimaStorage:
             tags=json.loads(row["tags_json"] or "[]"),
             importance=float(row["importance"]),
             confidence=float(row["confidence"]),
+            epistemic_type=ep_type,
+            evidence=evidence,
             emotion_tag=row["emotion_tag"],
             source=row["source"],
             created_at=float(row["created_at"]),
@@ -714,6 +790,8 @@ class AnimaStorage:
         tags: list[str] | None = None,
         importance: float = 0.6,
         confidence: float = 1.0,
+        epistemic_type: str = "unknown",
+        evidence: list[dict[str, Any]] | None = None,
         emotion_tag: str | None = None,
         source: str = "manual",
         created_at: float | None = None,
@@ -727,6 +805,8 @@ class AnimaStorage:
             raise ValueError(f"Invalid tier: {tier}")
         if channel not in VALID_CHANNELS:
             raise ValueError(f"Invalid channel: {channel}")
+        if epistemic_type not in VALID_EPISTEMIC_TYPES:
+            raise ValueError(f"Invalid epistemic_type: {epistemic_type}")
         if scope == "persona" and not persona_id:
             raise ValueError("persona_id is required when scope == 'persona'")
 
@@ -735,6 +815,7 @@ class AnimaStorage:
         mid = memory_id or f"mem_{uuid.uuid4().hex[:12]}"
         emb_blob = embedding.astype(np.float32).tobytes() if embedding is not None else None
         clean_tags = [str(t).strip() for t in (tags or []) if str(t).strip()]
+        clean_ev = [dict(e) for e in (evidence or []) if isinstance(e, dict)]
         imp = max(0.0, min(1.0, float(importance)))
         conf = max(0.0, min(1.0, float(confidence)))
 
@@ -743,9 +824,9 @@ class AnimaStorage:
                 """
                 INSERT INTO memories (
                     id, scope, persona_id, tier, channel, text, tags_json, importance,
-                    confidence, emotion_tag, source, created_at, updated_at,
-                    expires_at, archived, embedding
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                    confidence, epistemic_type, evidence_json, emotion_tag, source,
+                    created_at, updated_at, expires_at, archived, embedding
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
                 """,
                 (
                     mid,
@@ -757,6 +838,8 @@ class AnimaStorage:
                     json.dumps(clean_tags, ensure_ascii=False),
                     imp,
                     conf,
+                    epistemic_type,
+                    json.dumps(clean_ev, ensure_ascii=False),
                     emotion_tag,
                     source,
                     ts,
@@ -784,6 +867,7 @@ class AnimaStorage:
         scopes: list[str] | None = None,
         persona_id: str | None = None,
         channels: list[str] | None = None,
+        epistemic_types: list[str] | None = None,
         include_archived: bool = False,
         tier: str | None = None,
         limit: int = 500,
@@ -808,6 +892,14 @@ class AnimaStorage:
             placeholders = ",".join("?" for _ in valid_ch)
             clauses.append(f"channel IN ({placeholders})")
             params.extend(valid_ch)
+
+        if epistemic_types is not None:
+            valid_ep = [ep for ep in epistemic_types if ep in VALID_EPISTEMIC_TYPES]
+            if not valid_ep:
+                return []
+            placeholders = ",".join("?" for _ in valid_ep)
+            clauses.append(f"epistemic_type IN ({placeholders})")
+            params.extend(valid_ep)
 
         if scopes:
             scope_parts: list[str] = []
@@ -907,6 +999,9 @@ class AnimaStorage:
         tier: str | None = None,
         channel: str | None = None,
         importance: float | None = None,
+        confidence: float | None = None,
+        epistemic_type: str | None = None,
+        evidence: list[dict[str, Any]] | None = None,
         tags: list[str] | None = None,
         archived: bool | None = None,
         embedding: np.ndarray | None = None,
@@ -930,7 +1025,12 @@ class AnimaStorage:
             new_channel = channel if channel is not None else existing.channel
             if new_channel not in VALID_CHANNELS:
                 raise ValueError(f"Invalid channel: {new_channel}")
+            new_ep = epistemic_type if epistemic_type is not None else existing.epistemic_type
+            if new_ep not in VALID_EPISTEMIC_TYPES:
+                raise ValueError(f"Invalid epistemic_type: {new_ep}")
             new_imp = max(0.0, min(1.0, float(importance))) if importance is not None else existing.importance
+            new_conf = max(0.0, min(1.0, float(confidence))) if confidence is not None else existing.confidence
+            new_ev = [dict(e) for e in evidence if isinstance(e, dict)] if evidence is not None else existing.evidence
             new_tags = [str(t).strip() for t in tags if str(t).strip()] if tags is not None else existing.tags
             new_arch = int(bool(archived)) if archived is not None else int(existing.archived)
             emb_blob = (
@@ -942,6 +1042,7 @@ class AnimaStorage:
                 """
                 UPDATE memories
                 SET text = ?, scope = ?, persona_id = ?, tier = ?, channel = ?, importance = ?,
+                    confidence = ?, epistemic_type = ?, evidence_json = ?,
                     tags_json = ?, archived = ?, updated_at = ?, embedding = ?
                 WHERE id = ?
                 """,
@@ -952,6 +1053,9 @@ class AnimaStorage:
                     new_tier,
                     new_channel,
                     new_imp,
+                    new_conf,
+                    new_ep,
+                    json.dumps(new_ev, ensure_ascii=False),
                     json.dumps(new_tags, ensure_ascii=False),
                     new_arch,
                     time.time(),
@@ -996,14 +1100,158 @@ class AnimaStorage:
             archived=bool(archived_val),
         )
 
-    def upsert_persona(self, persona: PersonaProfile) -> None:
+    def _create_persona_revision_in_tx(
+        self,
+        persona_id: str,
+        *,
+        change_reason: str = "",
+        source: str = "system",
+        max_keep: int = 50,
+    ) -> PersonaRevision | None:
+        persona = self.get_persona(persona_id, include_archived=True)
+        if persona is None:
+            return None
+        style_rules = self.list_style_rules(persona_id)
+        core_mems = self.list_memories(
+            scopes=["persona"],
+            persona_id=persona_id,
+            tier="core",
+            include_archived=False,
+            limit=200,
+        )
+        snapshot = {
+            "persona": {
+                "persona_id": persona.persona_id,
+                "display_name": persona.display_name,
+                "description": persona.description,
+                "prompt_text": persona.prompt_text,
+                "corpus": persona.corpus,
+                "affect_baseline": persona.affect_baseline,
+                "archived": persona.archived,
+            },
+            "style_rules": style_rules,
+            "core_memories": [
+                {
+                    "id": m.id,
+                    "text": m.text,
+                    "channel": m.channel,
+                    "tags": m.tags,
+                    "importance": m.importance,
+                    "confidence": m.confidence,
+                    "epistemic_type": m.epistemic_type,
+                    "evidence": m.evidence,
+                    "emotion_tag": m.emotion_tag,
+                    "source": m.source,
+                    "created_at": m.created_at,
+                }
+                for m in core_mems
+            ],
+        }
+        now = time.time()
+        row_ver = self.conn.execute(
+            "SELECT COALESCE(MAX(version), 0) FROM persona_revisions WHERE persona_id = ?",
+            (persona_id,),
+        ).fetchone()
+        version = int(row_ver[0]) + 1 if row_ver else 1
+        rev_id = f"rev_{uuid.uuid4().hex[:12]}"
+        snap_s = json.dumps(snapshot, ensure_ascii=False)
+        self.conn.execute(
+            """
+            INSERT INTO persona_revisions (
+                rev_id, persona_id, version, snapshot_json, change_reason, source, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (rev_id, persona_id, version, snap_s, change_reason.strip(), source, now),
+        )
+        if max_keep > 0:
+            self.conn.execute(
+                """
+                DELETE FROM persona_revisions
+                WHERE persona_id = ? AND rev_id NOT IN (
+                    SELECT rev_id FROM persona_revisions
+                    WHERE persona_id = ?
+                    ORDER BY version DESC, created_at DESC
+                    LIMIT ?
+                )
+                """,
+                (persona_id, persona_id, max_keep),
+            )
+        return PersonaRevision(
+            rev_id=rev_id,
+            persona_id=persona_id,
+            version=version,
+            snapshot=snapshot,
+            change_reason=change_reason.strip(),
+            source=source,
+            created_at=now,
+        )
+
+    def create_persona_revision(
+        self,
+        persona_id: str,
+        *,
+        change_reason: str = "manual",
+        source: str = "system",
+    ) -> PersonaRevision | None:
+        with self.transaction():
+            return self._create_persona_revision_in_tx(
+                persona_id, change_reason=change_reason, source=source
+            )
+
+    @staticmethod
+    def _row_to_revision(row: sqlite3.Row) -> PersonaRevision:
+        try:
+            snap = json.loads(row["snapshot_json"] or "{}")
+            if not isinstance(snap, dict):
+                snap = {}
+        except Exception:
+            snap = {}
+        return PersonaRevision(
+            rev_id=row["rev_id"],
+            persona_id=row["persona_id"],
+            version=int(row["version"]),
+            snapshot=snap,
+            change_reason=row["change_reason"] or "",
+            source=row["source"] or "system",
+            created_at=float(row["created_at"]),
+        )
+
+    def list_persona_revisions(self, persona_id: str, limit: int = 30) -> list[PersonaRevision]:
+        def _op() -> list[PersonaRevision]:
+            rows = self.conn.execute(
+                "SELECT * FROM persona_revisions WHERE persona_id = ? ORDER BY version DESC, created_at DESC LIMIT ?",
+                (persona_id, limit),
+            ).fetchall()
+            return [self._row_to_revision(r) for r in rows]
+
+        return self._exec_read(_op)
+
+    def get_persona_revision(self, rev_id: str) -> PersonaRevision | None:
+        def _op() -> PersonaRevision | None:
+            row = self.conn.execute(
+                "SELECT * FROM persona_revisions WHERE rev_id = ?", (rev_id,)
+            ).fetchone()
+            return self._row_to_revision(row) if row else None
+
+        return self._exec_read(_op)
+
+    def upsert_persona(
+        self, persona: PersonaProfile, *, change_reason: str = "update", source: str = "upsert_persona"
+    ) -> None:
         now = time.time()
         created = persona.created_at or now
         archived_int = int(bool(persona.archived))
         corpus_s = json.dumps(persona.corpus, ensure_ascii=False)
         baseline_s = json.dumps(persona.affect_baseline, ensure_ascii=False)
 
-        def _op() -> None:
+        with self.transaction():
+            existing = self.get_persona(persona.persona_id, include_archived=True)
+            if existing is not None:
+                self._create_persona_revision_in_tx(
+                    persona.persona_id,
+                    change_reason=change_reason,
+                    source=source,
+                )
             self.conn.execute(
                 """
                 INSERT INTO personas (
@@ -1031,8 +1279,6 @@ class AnimaStorage:
                     archived_int,
                 ),
             )
-
-        self._exec_write(_op)
 
     def get_persona(self, persona_id: str, *, include_archived: bool = True) -> PersonaProfile | None:
         def _op() -> PersonaProfile | None:
@@ -1105,28 +1351,29 @@ class AnimaStorage:
         return self._exec_read(_op)
 
     def archive_persona(self, persona_id: str) -> bool:
-        """软归档人设：保留关联记忆、日记与规则，仅将人设标记为 archived=1 并解除全局活跃引用。"""
-        def _op() -> bool:
-            with self.transaction():
-                cur = self.conn.execute(
-                    "UPDATE personas SET archived = 1, updated_at = ? WHERE persona_id = ?",
-                    (time.time(), persona_id),
+        """软归档人设：归档前拍照留痕，保留关联记忆、日记与规则，解除活跃引用。"""
+        with self.transaction():
+            if self.get_persona(persona_id, include_archived=True) is not None:
+                self._create_persona_revision_in_tx(
+                    persona_id, change_reason="pre_archive", source="archive_persona"
                 )
-                if self.get_state("active_persona") == persona_id:
-                    self.set_state("active_persona", "none")
-                if self.get_state("previous_persona") == persona_id:
-                    self.set_state("previous_persona", "none")
-                self.conn.execute(
-                    "UPDATE session_states SET active_persona = 'none' WHERE active_persona = ?",
-                    (persona_id,),
-                )
-                self.conn.execute(
-                    "UPDATE session_states SET previous_persona = 'none' WHERE previous_persona = ?",
-                    (persona_id,),
-                )
-                return cur.rowcount > 0
-
-        return self._exec_read(_op)
+            cur = self.conn.execute(
+                "UPDATE personas SET archived = 1, updated_at = ? WHERE persona_id = ?",
+                (time.time(), persona_id),
+            )
+            if self.get_state("active_persona") == persona_id:
+                self.set_state("active_persona", "none")
+            if self.get_state("previous_persona") == persona_id:
+                self.set_state("previous_persona", "none")
+            self.conn.execute(
+                "UPDATE session_states SET active_persona = 'none' WHERE active_persona = ?",
+                (persona_id,),
+            )
+            self.conn.execute(
+                "UPDATE session_states SET previous_persona = 'none' WHERE previous_persona = ?",
+                (persona_id,),
+            )
+            return cur.rowcount > 0
 
     def restore_persona(self, persona_id: str) -> bool:
         return self._exec_write(
@@ -1136,6 +1383,151 @@ class AnimaStorage:
             ).rowcount
             > 0
         )
+
+    def rollback_persona(self, persona_id: str, rev_id: str) -> PersonaProfile:
+        """回滚人设（含基本设定、风格规则与核心记忆内容）：回滚前先自动拍照当前态保证可逆。"""
+        rev = self.get_persona_revision(rev_id)
+        if rev is None or rev.persona_id != persona_id:
+            raise ValueError(f"Revision '{rev_id}' not found for persona '{persona_id}'")
+        snap = rev.snapshot
+        p_data = snap.get("persona") or {}
+        if not p_data.get("persona_id"):
+            raise ValueError(f"Corrupt persona snapshot in revision '{rev_id}'")
+
+        now = time.time()
+        with self.transaction():
+            if self.get_persona(persona_id, include_archived=True) is not None:
+                self._create_persona_revision_in_tx(
+                    persona_id,
+                    change_reason=f"pre_rollback_to_v{rev.version}",
+                    source="rollback",
+                )
+            self.conn.execute(
+                """
+                INSERT INTO personas (
+                    persona_id, display_name, description, prompt_text,
+                    corpus_json, affect_baseline_json, created_at, updated_at, archived
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
+                ON CONFLICT(persona_id) DO UPDATE SET
+                    display_name = excluded.display_name,
+                    description = excluded.description,
+                    prompt_text = excluded.prompt_text,
+                    corpus_json = excluded.corpus_json,
+                    affect_baseline_json = excluded.affect_baseline_json,
+                    updated_at = excluded.updated_at,
+                    archived = 0
+                """,
+                (
+                    persona_id,
+                    str(p_data.get("display_name") or persona_id),
+                    str(p_data.get("description") or ""),
+                    str(p_data.get("prompt_text") or ""),
+                    json.dumps(p_data.get("corpus") or [], ensure_ascii=False),
+                    json.dumps(p_data.get("affect_baseline") or {}, ensure_ascii=False),
+                    now,
+                    now,
+                ),
+            )
+
+            # 恢复 style_rules
+            self.conn.execute("DELETE FROM style_rules WHERE persona_id = ?", (persona_id,))
+            for r in snap.get("style_rules") or []:
+                rid = str(r.get("id") or f"sty_{uuid.uuid4().hex[:10]}")
+                r_text = str(r.get("rule") or "").strip()
+                r_ch = str(r.get("channel") or "default")
+                if r_ch not in VALID_CHANNELS:
+                    r_ch = "default"
+                r_ts = float(r.get("created_at") or now)
+                if r_text:
+                    self.conn.execute(
+                        "INSERT INTO style_rules(id, persona_id, rule, channel, created_at) VALUES (?, ?, ?, ?, ?)",
+                        (rid, persona_id, r_text, r_ch, r_ts),
+                    )
+
+            # 恢复快照时的 core 记忆内容，并把快照后新增的 core 降为 long_term（不抹除经历）
+            snap_cores = snap.get("core_memories") or []
+            snap_core_ids = [str(cm.get("id")) for cm in snap_cores if cm.get("id")]
+            if snap_core_ids:
+                placeholders = ",".join("?" for _ in snap_core_ids)
+                self.conn.execute(
+                    f"""
+                    UPDATE memories SET tier = 'long_term', updated_at = ?
+                    WHERE scope = 'persona' AND persona_id = ? AND tier = 'core' AND id NOT IN ({placeholders})
+                    """,
+                    [now, persona_id, *snap_core_ids],
+                )
+            else:
+                self.conn.execute(
+                    "UPDATE memories SET tier = 'long_term', updated_at = ? WHERE scope = 'persona' AND persona_id = ? AND tier = 'core'",
+                    (now, persona_id),
+                )
+
+            for cm in snap_cores:
+                mid = str(cm.get("id") or f"mem_{uuid.uuid4().hex[:12]}")
+                ch = str(cm.get("channel") or "private_relation")
+                if ch not in VALID_CHANNELS:
+                    ch = "private_relation"
+                ep = str(cm.get("epistemic_type") or "unknown")
+                if ep not in VALID_EPISTEMIC_TYPES:
+                    ep = "unknown"
+                tags_s = json.dumps(cm.get("tags") or [], ensure_ascii=False)
+                ev_s = json.dumps(cm.get("evidence") or [], ensure_ascii=False)
+                imp = max(0.0, min(1.0, float(cm.get("importance", 0.8))))
+                conf = max(0.0, min(1.0, float(cm.get("confidence", 1.0))))
+                existing_row = self.conn.execute(
+                    "SELECT id FROM memories WHERE id = ?", (mid,)
+                ).fetchone()
+                if existing_row:
+                    self.conn.execute(
+                        """
+                        UPDATE memories
+                        SET scope = 'persona', persona_id = ?, tier = 'core', channel = ?,
+                            text = ?, tags_json = ?, importance = ?, confidence = ?,
+                            epistemic_type = ?, evidence_json = ?, archived = 0,
+                            superseded_by = NULL, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            persona_id,
+                            ch,
+                            str(cm.get("text") or ""),
+                            tags_s,
+                            imp,
+                            conf,
+                            ep,
+                            ev_s,
+                            now,
+                            mid,
+                        ),
+                    )
+                else:
+                    self.conn.execute(
+                        """
+                        INSERT INTO memories (
+                            id, scope, persona_id, tier, channel, text, tags_json, importance,
+                            confidence, epistemic_type, evidence_json, emotion_tag, source,
+                            created_at, updated_at, archived
+                        ) VALUES (?, 'persona', ?, 'core', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                        """,
+                        (
+                            mid,
+                            persona_id,
+                            ch,
+                            str(cm.get("text") or ""),
+                            tags_s,
+                            imp,
+                            conf,
+                            ep,
+                            ev_s,
+                            cm.get("emotion_tag"),
+                            str(cm.get("source") or "rollback"),
+                            float(cm.get("created_at") or now),
+                            now,
+                        ),
+                    )
+            restored = self.get_persona(persona_id, include_archived=True)
+            assert restored is not None
+            return restored
 
     # ---------- Style Rules & Corpus Pins ----------
 
@@ -1171,7 +1563,13 @@ class AnimaStorage:
         now = time.time()
         clean_rule = rule.strip()
 
-        def _op() -> str:
+        with self.transaction():
+            if self.get_persona(persona_id, include_archived=True) is not None:
+                self._create_persona_revision_in_tx(
+                    persona_id,
+                    change_reason="pre_style_replace" if replace_id else "pre_style_add",
+                    source="style_rule",
+                )
             if replace_id:
                 self.conn.execute(
                     "UPDATE style_rules SET rule = ?, channel = ?, created_at = ? WHERE id = ?",
@@ -1184,8 +1582,6 @@ class AnimaStorage:
                 (rid, persona_id, clean_rule, channel, now),
             )
             return rid
-
-        return self._exec_write(_op)
 
     def list_corpus_pins(self, persona_id: str, limit: int = 12) -> list[dict[str, Any]]:
         def _op() -> list[dict[str, Any]]:
@@ -1216,9 +1612,17 @@ class AnimaStorage:
         return pid
 
     def delete_style_rule(self, rule_id: str) -> bool:
-        return self._exec_write(
-            lambda: self.conn.execute("DELETE FROM style_rules WHERE id = ?", (rule_id,)).rowcount > 0
-        )
+        with self.transaction():
+            row = self.conn.execute(
+                "SELECT persona_id FROM style_rules WHERE id = ?", (rule_id,)
+            ).fetchone()
+            if row and self.get_persona(str(row["persona_id"]), include_archived=True) is not None:
+                self._create_persona_revision_in_tx(
+                    str(row["persona_id"]),
+                    change_reason="pre_style_delete",
+                    source="style_rule",
+                )
+            return self.conn.execute("DELETE FROM style_rules WHERE id = ?", (rule_id,)).rowcount > 0
 
     def delete_corpus_pin(self, pin_id: str) -> bool:
         return self._exec_write(
@@ -1235,35 +1639,36 @@ class AnimaStorage:
         """
         删除人设卡（带保护）：
         - confirm=False 时仅软归档，保留全部关联数据；
-        - confirm=True 时删除 personas 行并解除活跃指针，默认保留 memories 与 diaries 不做级联抹除。
+        - confirm=True 时删除前拍照快照，然后删除 personas 行并解除活跃指针，默认保留 memories 与 diaries 不做级联抹除。
         """
         if not confirm:
             return self.archive_persona(persona_id)
 
-        def _op() -> bool:
-            with self.transaction():
-                cur = self.conn.execute(
-                    "DELETE FROM personas WHERE persona_id = ?", (persona_id,)
+        with self.transaction():
+            if self.get_persona(persona_id, include_archived=True) is not None:
+                self._create_persona_revision_in_tx(
+                    persona_id, change_reason="pre_delete", source="delete_persona"
                 )
-                if self.get_state("active_persona") == persona_id:
-                    self.set_state("active_persona", "none")
-                if self.get_state("previous_persona") == persona_id:
-                    self.set_state("previous_persona", "none")
-                self.conn.execute(
-                    "UPDATE session_states SET active_persona = 'none' WHERE active_persona = ?",
-                    (persona_id,),
-                )
-                self.conn.execute(
-                    "UPDATE session_states SET previous_persona = 'none' WHERE previous_persona = ?",
-                    (persona_id,),
-                )
-                if purge_style_and_affect:
-                    self.conn.execute("DELETE FROM style_rules WHERE persona_id = ?", (persona_id,))
-                    self.conn.execute("DELETE FROM corpus_pins WHERE persona_id = ?", (persona_id,))
-                    self.conn.execute("DELETE FROM affect_states WHERE persona_id = ?", (persona_id,))
-                return cur.rowcount > 0
-
-        return self._exec_read(_op)
+            cur = self.conn.execute(
+                "DELETE FROM personas WHERE persona_id = ?", (persona_id,)
+            )
+            if self.get_state("active_persona") == persona_id:
+                self.set_state("active_persona", "none")
+            if self.get_state("previous_persona") == persona_id:
+                self.set_state("previous_persona", "none")
+            self.conn.execute(
+                "UPDATE session_states SET active_persona = 'none' WHERE active_persona = ?",
+                (persona_id,),
+            )
+            self.conn.execute(
+                "UPDATE session_states SET previous_persona = 'none' WHERE previous_persona = ?",
+                (persona_id,),
+            )
+            if purge_style_and_affect:
+                self.conn.execute("DELETE FROM style_rules WHERE persona_id = ?", (persona_id,))
+                self.conn.execute("DELETE FROM corpus_pins WHERE persona_id = ?", (persona_id,))
+                self.conn.execute("DELETE FROM affect_states WHERE persona_id = ?", (persona_id,))
+            return cur.rowcount > 0
 
     def delete_affect_state(self, persona_id: str) -> bool:
         return self._exec_write(

@@ -22,6 +22,8 @@ def _serialize_memory(rec: MemoryRecord) -> dict[str, Any]:
         "tags": rec.tags,
         "importance": round(rec.importance, 3),
         "confidence": round(rec.confidence, 3),
+        "epistemic_type": rec.epistemic_type,
+        "evidence": rec.evidence,
         "emotion_tag": rec.emotion_tag,
         "source": rec.source,
         "created_at": rec.created_at,
@@ -51,11 +53,28 @@ def _serialize_diary(rec: DiaryRecord, engine: AnimaEngine) -> dict[str, Any]:
     }
 
 
+def _serialize_revision(rev: Any) -> dict[str, Any]:
+    snap = rev.snapshot or {}
+    p_data = snap.get("persona") or {}
+    return {
+        "rev_id": rev.rev_id,
+        "persona_id": rev.persona_id,
+        "version": rev.version,
+        "change_reason": rev.change_reason,
+        "source": rev.source,
+        "created_at": rev.created_at,
+        "display_name": p_data.get("display_name", ""),
+        "style_count": len(snap.get("style_rules") or []),
+        "core_count": len(snap.get("core_memories") or []),
+    }
+
+
 def _serialize_persona(p: PersonaProfile, engine: AnimaEngine) -> dict[str, Any]:
     snap = engine.affect.get_state(p.persona_id)
     base_dims = {k: round(float(p.affect_baseline.get(k, DEFAULT_BASELINE[k])), 3) for k in AFFECT_DIMS}
     base_dims["affection"] = round(float(p.affect_baseline.get("affection", 0.45)), 3)
     base_dims["guard"] = round(float(p.affect_baseline.get("guard", 0.35)), 3)
+    revs = engine.list_persona_revisions(p.persona_id, limit=25)
     return {
         "persona_id": p.persona_id,
         "display_name": p.display_name,
@@ -68,6 +87,7 @@ def _serialize_persona(p: PersonaProfile, engine: AnimaEngine) -> dict[str, Any]
         "related_counts": engine.storage.persona_related_counts(p.persona_id),
         "style_rules": engine.storage.list_style_rules(p.persona_id),
         "corpus_pins": engine.storage.list_corpus_pins(p.persona_id, limit=50),
+        "revisions": [_serialize_revision(r) for r in revs],
     }
 
 
@@ -144,11 +164,23 @@ def build_dashboard(engine: AnimaEngine, filters: dict[str, Any] | None = None) 
         limit=200,
     )
 
-    personas = [_serialize_persona(p, engine) for p in engine.storage.list_personas()]
+    all_persona_profiles = engine.storage.list_personas(include_archived=True)
+    personas = [_serialize_persona(p, engine) for p in all_persona_profiles if not p.archived]
+    archived_personas = [
+        {
+            "persona_id": p.persona_id,
+            "display_name": p.display_name,
+            "updated_at": p.updated_at,
+            "related_counts": engine.storage.persona_related_counts(p.persona_id),
+        }
+        for p in all_persona_profiles
+        if p.archived
+    ]
     return {
         "status": engine.status_summary(),
         "dim_labels": DIM_LABELS_ZH,
         "personas": personas,
+        "archived_personas": archived_personas,
         "memories": [_serialize_memory(m) for m in matched],
         "available_tags": available_tags,
         "total_memories": len(all_mems),
@@ -211,6 +243,10 @@ def handle_workbench_action(engine: AnimaEngine, action: str, payload: dict[str,
             channel=args.get("channel") or None,
             tags=args.get("tags") or [],
             importance=float(args.get("importance", 0.7)),
+            confidence=float(args["confidence"]) if args.get("confidence") is not None else None,
+            epistemic_type=args.get("epistemic_type") or "stated",
+            evidence=args.get("evidence"),
+            derived_from=args.get("derived_from"),
             source="workbench",
             allow_relational=bool(args.get("allow_relational", False)),
         )
@@ -228,6 +264,9 @@ def handle_workbench_action(engine: AnimaEngine, action: str, payload: dict[str,
             tier=args.get("tier"),
             channel=args.get("channel"),
             importance=args.get("importance"),
+            confidence=args.get("confidence"),
+            epistemic_type=args.get("epistemic_type"),
+            evidence=args.get("evidence"),
             tags=args.get("tags"),
             archived=args.get("archived"),
             embedding=emb,
@@ -265,6 +304,33 @@ def handle_workbench_action(engine: AnimaEngine, action: str, payload: dict[str,
     if action == "restore_persona":
         pid = args["persona_id"]
         return {"ok": engine.restore_persona(pid), "persona_id": pid}
+
+    if action == "rollback_persona":
+        prof = engine.rollback_persona(args["persona_id"], args["rev_id"])
+        return {"ok": True, "persona": _serialize_persona(prof, engine)}
+
+    if action == "consolidation_candidates":
+        return engine.find_consolidation_candidates(
+            scope=args.get("scope") or None,
+            persona_id=args.get("persona_id") or None,
+            min_cluster_size=int(args.get("min_cluster_size", 3)),
+        )
+
+    if action == "promote_to_belief":
+        rec = engine.promote_to_belief(
+            args["text"],
+            args.get("source_memory_ids") or [],
+            scope=args.get("scope", "shared_user"),
+            persona_id=args.get("persona_id"),
+            channel=args.get("channel") or None,
+            importance=float(args.get("importance", 0.78)),
+            confidence=float(args.get("confidence", 0.82)),
+            source="workbench",
+        )
+        return {"ok": True, "memory": _serialize_memory(rec)}
+
+    if action == "memory_lineage":
+        return engine.get_memory_lineage(args["id"])
 
     if action == "add_style_rule":
         rid, replaced = engine.personas.add_style_rule(

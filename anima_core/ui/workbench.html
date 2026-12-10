@@ -561,6 +561,19 @@
           <div id="pin-list"></div>
         </div>
       </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>版本快照与回滚 (persona_revisions)</h3>
+          <div class="muted" style="font-size: 12px; margin-bottom: 8px;">每次修改人设、风格规则或归档/删除前自动留存完整内容快照。</div>
+          <div id="revision-list"></div>
+        </div>
+
+        <div class="card">
+          <h3>已归档人设（保留记忆可恢复）</h3>
+          <div id="archived-persona-list"></div>
+        </div>
+      </div>
     </div>
 
     <!-- Tab 4: Affect -->
@@ -681,17 +694,37 @@
         </div>
       </div>
       <div class="grid-2">
+        <div class="card" style="padding: 0; border: 0; background: transparent;">
+          <div class="field">
+            <label>通道 (channel)</label>
+            <select id="edit-mem-channel">
+              <option value="default">default (通用背景)</option>
+              <option value="work_protocol">work_protocol (work 放行)</option>
+              <option value="private_relation">private_relation (私密关系)</option>
+            </select>
+          </div>
+        </div>
+        <div class="card" style="padding: 0; border: 0; background: transparent;">
+          <div class="field">
+            <label>标签 (逗号分隔)</label>
+            <input id="edit-mem-tags" type="text" placeholder="例如 Unity, 习惯" />
+          </div>
+        </div>
+      </div>
+      <div class="grid-2">
         <div class="field">
-          <label>通道 (channel)</label>
-          <select id="edit-mem-channel">
-            <option value="default">default (通用背景)</option>
-            <option value="work_protocol">work_protocol (work 放行)</option>
-            <option value="private_relation">private_relation (私密关系)</option>
+          <label>认知性质 (epistemic_type)</label>
+          <select id="edit-mem-epistemic">
+            <option value="stated">stated (用户明确陈述)</option>
+            <option value="agreement">agreement (明确约定)</option>
+            <option value="belief">belief (有据长期认知)</option>
+            <option value="inference">inference (Agent 推测·待核实)</option>
+            <option value="unknown">unknown (来源未知)</option>
           </select>
         </div>
         <div class="field">
-          <label>标签 (逗号分隔)</label>
-          <input id="edit-mem-tags" type="text" placeholder="例如 Unity, 习惯" />
+          <label>置信度 (0 ~ 1)</label>
+          <input id="edit-mem-conf" type="number" min="0" max="1" step="0.05" value="0.95" />
         </div>
       </div>
       <div class="row" style="justify-content: flex-end; margin-top: 12px;">
@@ -1171,6 +1204,26 @@
       bChan.textContent = m.channel || "default";
       meta.appendChild(bChan);
 
+      const epLabels = {
+        stated: "用户陈述",
+        agreement: "明确约定",
+        belief: "长期认知",
+        inference: "推测·待核实",
+        unknown: "来源未知",
+      };
+      const bEp = document.createElement("span");
+      bEp.className = "badge";
+      bEp.textContent = `${epLabels[m.epistemic_type] || m.epistemic_type || "unknown"} · ${Math.round((m.confidence ?? 1) * 100)}%`;
+      meta.appendChild(bEp);
+
+      if ((m.evidence || []).some((e) => e && e.type === "conflict_candidate")) {
+        const bConf = document.createElement("span");
+        bConf.className = "badge";
+        bConf.style.color = "var(--danger)";
+        bConf.textContent = "存在待解冲突";
+        meta.appendChild(bConf);
+      }
+
       const bImp = document.createElement("span");
       bImp.className = "badge";
       bImp.textContent = `重要度 ${m.importance}`;
@@ -1292,6 +1345,8 @@
       if (m && m.persona_id) perSel.value = m.persona_id;
       document.getElementById("edit-mem-tier").value = m ? m.tier : "long_term";
       document.getElementById("edit-mem-channel").value = m && m.channel ? m.channel : "default";
+      document.getElementById("edit-mem-epistemic").value = m && m.epistemic_type ? m.epistemic_type : "stated";
+      document.getElementById("edit-mem-conf").value = m && m.confidence !== undefined ? String(m.confidence) : "0.95";
       document.getElementById("edit-mem-imp").value = m ? String(m.importance) : "0.7";
       document.getElementById("edit-mem-tags").value = m && m.tags ? m.tags.join(", ") : "";
       document.getElementById("mem-modal-mask").style.display = "flex";
@@ -1349,6 +1404,64 @@
         };
         row.append(txt, del);
         pinEl.appendChild(row);
+      }
+
+      const revEl = document.getElementById("revision-list");
+      revEl.innerHTML = "";
+      if (!(p.revisions || []).length) {
+        const emptyRev = document.createElement("div");
+        emptyRev.className = "muted";
+        emptyRev.textContent = "暂无历史快照（下次更新、删改风格或归档人设时将自动生成）。";
+        revEl.appendChild(emptyRev);
+      } else {
+        for (const rev of p.revisions || []) {
+          const row = document.createElement("div");
+          row.className = "list-item";
+          const txt = document.createElement("span");
+          txt.textContent = `v${rev.version} · ${rev.change_reason || rev.source} · ${formatShortTime(rev.created_at)}（规则 ${rev.style_count} / 核心记忆 ${rev.core_count}）`;
+          const rbBtn = document.createElement("button");
+          rbBtn.textContent = "回滚";
+          rbBtn.onclick = async () => {
+            if (!window.confirm(`确定将 "${p.persona_id}" 回滚到 v${rev.version}（${rev.change_reason || rev.source}）吗？\n当前状态会先自动保存为一个可逆快照。`)) return;
+            try {
+              await callAction("rollback_persona", { persona_id: p.persona_id, rev_id: rev.rev_id });
+              showToast(`已回滚至 v${rev.version}`);
+              await refreshDashboard();
+            } catch (e) { showToast(e.message, true); }
+          };
+          row.append(txt, rbBtn);
+          revEl.appendChild(row);
+        }
+      }
+
+      const archEl = document.getElementById("archived-persona-list");
+      archEl.innerHTML = "";
+      const archList = state.dashboard?.archived_personas || [];
+      if (!archList.length) {
+        const emptyArch = document.createElement("div");
+        emptyArch.className = "muted";
+        emptyArch.textContent = "当前没有已归档人设。";
+        archEl.appendChild(emptyArch);
+      } else {
+        for (const ap of archList) {
+          const row = document.createElement("div");
+          row.className = "list-item";
+          const txt = document.createElement("span");
+          const cnt = ap.related_counts || {};
+          txt.textContent = `${ap.display_name} (${ap.persona_id}) · 记忆 ${cnt.total_memories || 0} / 日记 ${cnt.diaries || 0}`;
+          const resBtn = document.createElement("button");
+          resBtn.className = "primary";
+          resBtn.textContent = "恢复";
+          resBtn.onclick = async () => {
+            try {
+              await callAction("restore_persona", { persona_id: ap.persona_id });
+              showToast(`已恢复人设 ${ap.persona_id}`);
+              await refreshDashboard();
+            } catch (e) { showToast(e.message, true); }
+          };
+          row.append(txt, resBtn);
+          archEl.appendChild(row);
+        }
       }
     }
 
@@ -1533,15 +1646,17 @@
       const persona_id = scope === "persona" ? document.getElementById("edit-mem-persona").value : null;
       const tier = document.getElementById("edit-mem-tier").value;
       const channel = document.getElementById("edit-mem-channel").value;
+      const epistemic_type = document.getElementById("edit-mem-epistemic").value;
+      const confidence = Number(document.getElementById("edit-mem-conf").value || 0.95);
       const importance = Number(document.getElementById("edit-mem-imp").value || 0.7);
       const tags = document.getElementById("edit-mem-tags").value.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
 
       try {
         if (id) {
-          await callAction("update_memory", { id, text, scope, persona_id, tier, channel, importance, tags });
+          await callAction("update_memory", { id, text, scope, persona_id, tier, channel, epistemic_type, confidence, importance, tags });
           showToast("已更新记忆");
         } else {
-          await callAction("create_memory", { text, scope, persona_id, tier, channel, importance, tags, allow_relational: scope === "persona" });
+          await callAction("create_memory", { text, scope, persona_id, tier, channel, epistemic_type, confidence, importance, tags, allow_relational: scope === "persona" });
           showToast("已新增记忆");
         }
         document.getElementById("mem-modal-mask").style.display = "none";

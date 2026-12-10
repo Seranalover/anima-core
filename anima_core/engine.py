@@ -8,6 +8,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from .affect import AffectEngine, AffectSnapshot
 from .config import AnimaConfig
 from .diary import DiaryManager
@@ -16,6 +18,7 @@ from .persona import PersonaManager
 from .retrieval import ScoredMemory, hybrid_recall
 from .storage import (
     VALID_CHANNELS,
+    VALID_EPISTEMIC_TYPES,
     VALID_SCENARIOS,
     VALID_SCOPES,
     VALID_TIERS,
@@ -23,8 +26,9 @@ from .storage import (
     DiaryRecord,
     MemoryRecord,
     PersonaProfile,
+    PersonaRevision,
 )
-from .tokenizer import jaccard_similarity
+from .tokenizer import jaccard_similarity, tokenize
 
 # 场景默认注入哪些作用域的记忆：
 # - work + none: 仅 shared_work + shared_user
@@ -51,6 +55,74 @@ _SENTENCE_SPLIT_RE = re.compile(r"[^。！？!\n]+[。！？!\n]*")
 _QUESTION_HINT_RE = re.compile(
     r"[？?]|^(?:要不要|能不能|是不是|有没有|可不可以|怎么|为何|为什么|哪里|哪个|谁|什么|几)|(?:吗|呢|吧)$"
 )
+_CODE_BLOCK_RE = re.compile(r"```[\s\S]*?```|`[^`\n]+`")
+_QUOTE_LINE_RE = re.compile(r"(?m)^\s*>.*$")
+_HYPOTHETICAL_OR_NEGATED_RE = re.compile(
+    r"如果|假如|假设|万一|举例|比如|比方说|比方|难道|不是说|开玩笑|骗你的|只是说说|假设说"
+)
+_POLARITY_NEG_RE = re.compile(
+    r"不再|戒掉|改用|换成|改为|放弃|不用了|讨厌|不喜欢|不要|禁止|已经不是|其实不"
+)
+_STANDALONE_I_RE = re.compile(r"(?<![自忘无敌真非你他她我])我(?!们)")
+
+
+def _has_polarity_conflict(text_a: str, text_b: str) -> bool:
+    """判断两句高度相关的话是否存在肯定/否定或转折极性变化。"""
+    neg_a = bool(_POLARITY_NEG_RE.search(text_a))
+    neg_b = bool(_POLARITY_NEG_RE.search(text_b))
+    if neg_a != neg_b:
+        return True
+    # 一方含明确否定词而另一方不含
+    n_a = ("不" in text_a or "没" in text_a or "别" in text_a)
+    n_b = ("不" in text_b or "没" in text_b or "别" in text_b)
+    return n_a != n_b
+
+
+def _shared_bigram_ratio(text_a: str, text_b: str) -> tuple[int, float]:
+    bg_a = {t for t in tokenize(text_a) if not t.startswith("_") and len(t) >= 2}
+    bg_b = {t for t in tokenize(text_b) if not t.startswith("_") and len(t) >= 2}
+    if not bg_a or not bg_b:
+        return 0, 0.0
+    common = len(bg_a & bg_b)
+    return common, common / min(len(bg_a), len(bg_b))
+
+
+def _strip_code_and_quotes(text: str) -> str:
+    no_code = _CODE_BLOCK_RE.sub(" ", text)
+    no_quote = _QUOTE_LINE_RE.sub(" ", no_code)
+    return no_quote.strip()
+
+
+def _rewrite_first_person_to_user(clause: str) -> str:
+    clean = re.sub(r"^记住[，,：:\s]*", "", clause).strip()
+    clean = clean.replace("我的", "用户的")
+    clean = _STANDALONE_I_RE.sub("用户", clean)
+    return clean
+
+
+def _format_memory_for_prompt(rec: MemoryRecord) -> str:
+    """在上下文注入中保留清晰的认知性质与不确定性标签。"""
+    has_conflict = any(
+        isinstance(ev, dict) and ev.get("type") == "conflict_candidate"
+        for ev in (rec.evidence or [])
+    )
+    ep = rec.epistemic_type
+    tags: list[str] = []
+    if ep == "inference":
+        tags.append("推测·待核实")
+    elif ep == "belief":
+        tags.append("长期认知·有据")
+    elif ep == "agreement":
+        tags.append("约定")
+    elif ep == "unknown":
+        tags.append("早期记录·来源未知")
+    elif ep == "stated" and rec.confidence < 0.75:
+        tags.append("待复核陈述")
+    if has_conflict:
+        tags.append("存在待解冲突")
+    if tags:
+        return f"[{' | '.join(tags)}] {rec.text}"
+    return rec.text
 
 
 class AnimaEngine:
@@ -82,6 +154,10 @@ class AnimaEngine:
         conversation_id: str | None = None,
         tags: list[str] | None = None,
         importance: float = 0.65,
+        confidence: float | None = None,
+        epistemic_type: str | None = None,
+        evidence: list[dict[str, Any]] | None = None,
+        derived_from: list[str] | None = None,
         emotion_tag: str | None = None,
         source: str = "agent",
         supersede_id: str | None = None,
@@ -91,7 +167,7 @@ class AnimaEngine:
         allow_relational: bool = False,
     ) -> tuple[MemoryRecord, str]:
         """
-        写入一条记忆。
+        写入一条记忆（含可信度校验、推断禁止直接入 core 与冲突初筛）。
         返回 (record, status)，status 为 'created' | 'duplicate' | 'superseded'。
         """
         clean = text.strip()
@@ -101,6 +177,53 @@ class AnimaEngine:
             raise ValueError(f"Invalid scope '{scope}', expected {sorted(VALID_SCOPES)}")
         if tier not in VALID_TIERS:
             raise ValueError(f"Invalid tier '{tier}', expected {sorted(VALID_TIERS)}")
+
+        if epistemic_type is not None:
+            if epistemic_type not in VALID_EPISTEMIC_TYPES:
+                raise ValueError(
+                    f"Invalid epistemic_type '{epistemic_type}', expected {sorted(VALID_EPISTEMIC_TYPES)}"
+                )
+            resolved_ep = epistemic_type
+        elif source == "stop_hook":
+            resolved_ep = "stated"
+        elif source in ("user", "user_stated", "manual", "workbench"):
+            resolved_ep = "stated"
+        elif source == "agent" and tier == "core":
+            # 兼容既有直接写 core 的调用，同时保持诚实：未明示来源时不冒充 stated
+            resolved_ep = "unknown"
+        elif source == "agent":
+            resolved_ep = "inference"
+        else:
+            resolved_ep = "unknown"
+
+        if resolved_ep == "inference" and tier == "core":
+            raise ValueError("epistemic_type='inference'（未核实推断）禁止直接写入 tier='core'")
+        if resolved_ep == "unknown" and source == "agent" and epistemic_type == "unknown" and tier == "core":
+            raise ValueError("Agent 显式标记 unknown 的不确定信息禁止直接写入 tier='core'")
+
+        clean_ev: list[dict[str, Any]] = [dict(e) for e in (evidence or []) if isinstance(e, dict)]
+        if derived_from:
+            clean_ids = [str(mid).strip() for mid in derived_from if str(mid).strip()]
+            if clean_ids:
+                clean_ev.append({"type": "derived_from", "memory_ids": clean_ids})
+
+        if confidence is not None:
+            resolved_conf = max(0.0, min(1.0, float(confidence)))
+        elif resolved_ep == "inference":
+            resolved_conf = 0.60
+        elif source == "stop_hook":
+            resolved_conf = 0.70
+        elif resolved_ep == "belief":
+            resolved_conf = 0.82
+        elif resolved_ep in ("stated", "agreement"):
+            resolved_conf = 0.95 if (clean_ev or source in ("user", "user_stated", "manual", "workbench")) else 0.80
+        else:
+            resolved_conf = 0.75
+
+        if source == "stop_hook":
+            resolved_conf = min(resolved_conf, 0.75)
+        if resolved_ep == "inference":
+            resolved_conf = min(resolved_conf, 0.75)
 
         if channel is not None:
             if channel not in VALID_CHANNELS:
@@ -128,6 +251,8 @@ class AnimaEngine:
                 f"检测到第一人称或角色关系表述，禁止写入 {scope} 以防跨角色串台；请改用 scope='persona' 绑定当前角色。"
             )
 
+        emb = self.embedder.encode_one(clean, is_query=False) if compute_embedding else None
+
         if not skip_duplicate_check and not supersede_id:
             existing = self.storage.list_memories(
                 scopes=[scope],
@@ -136,10 +261,25 @@ class AnimaEngine:
                 limit=300,
             )
             for item in existing:
-                if item.text == clean or jaccard_similarity(item.text, clean) >= 0.78:
+                if item.text == clean:
                     return item, "duplicate"
+                sim_j = jaccard_similarity(item.text, clean)
+                sim_v = (
+                    float(np.dot(emb, item.embedding))
+                    if (emb is not None and item.embedding is not None and emb.size == item.embedding.size)
+                    else 0.0
+                )
+                if sim_j >= 0.78 and not _has_polarity_conflict(item.text, clean):
+                    return item, "duplicate"
+                if (sim_j >= 0.24 or sim_v >= 0.76) and _has_polarity_conflict(item.text, clean):
+                    clean_ev.append(
+                        {
+                            "type": "conflict_candidate",
+                            "with_memory_id": item.id,
+                            "with_text": item.text[:80],
+                        }
+                    )
 
-        emb = self.embedder.encode_one(clean, is_query=False) if compute_embedding else None
         expires_at = (time.time() + ttl_days * 86400.0) if ttl_days and ttl_days > 0 else None
 
         with self.storage.transaction():
@@ -151,6 +291,9 @@ class AnimaEngine:
                 channel=resolved_channel,
                 tags=tags,
                 importance=importance,
+                confidence=resolved_conf,
+                epistemic_type=resolved_ep,
+                evidence=clean_ev,
                 emotion_tag=emotion_tag,
                 source=source,
                 expires_at=expires_at,
@@ -363,6 +506,254 @@ class AnimaEngine:
             "preserved_counts": counts,
         }
 
+    def list_persona_revisions(self, persona_id: str, limit: int = 30) -> list[PersonaRevision]:
+        return self.storage.list_persona_revisions(persona_id, limit=limit)
+
+    def rollback_persona(self, persona_id: str, rev_id: str) -> PersonaProfile:
+        return self.storage.rollback_persona(persona_id, rev_id)
+
+    def find_consolidation_candidates(
+        self,
+        *,
+        scope: str | None = None,
+        persona_id: str | None = None,
+        min_cluster_size: int = 3,
+    ) -> dict[str, Any]:
+        """
+        本地 L2 辅助挖掘：不内置高幻觉全自动归纳，而是筛出可归纳的 episodic 聚集簇与潜在冲突对，
+        交给主对话 Agent 或工作台人类确认后再写入 belief / supersede。
+        """
+        scopes = [scope] if scope else None
+        all_active = self.storage.list_memories(
+            scopes=scopes,
+            persona_id=persona_id,
+            include_archived=False,
+            limit=500,
+        )
+
+        # 1. 聚类 episodic 记忆候选
+        episodics = [m for m in all_active if m.tier == "episodic"]
+        visited: set[str] = set()
+        clusters: list[dict[str, Any]] = []
+        for idx, seed in enumerate(episodics):
+            if seed.id in visited:
+                continue
+            group = [seed]
+            for other in episodics[idx + 1 :]:
+                if other.id in visited:
+                    continue
+                if other.scope != seed.scope or other.persona_id != seed.persona_id:
+                    continue
+                sim_j = jaccard_similarity(seed.text, other.text)
+                sim_v = (
+                    float(np.dot(seed.embedding, other.embedding))
+                    if (
+                        seed.embedding is not None
+                        and other.embedding is not None
+                        and seed.embedding.size == other.embedding.size
+                    )
+                    else 0.0
+                )
+                shared_tags = bool(set(seed.tags) & set(other.tags))
+                common_bg, bg_ratio = _shared_bigram_ratio(seed.text, other.text)
+                if (
+                    sim_v >= 0.74
+                    or sim_j >= 0.30
+                    or (common_bg >= 3 and bg_ratio >= 0.25)
+                    or (shared_tags and sim_j >= 0.16)
+                ):
+                    group.append(other)
+            if len(group) >= min_cluster_size:
+                for g in group:
+                    visited.add(g.id)
+                clusters.append(
+                    {
+                        "scope": seed.scope,
+                        "persona_id": seed.persona_id,
+                        "channel": seed.channel,
+                        "count": len(group),
+                        "memory_ids": [g.id for g in group],
+                        "items": [
+                            {"id": g.id, "text": g.text, "confidence": g.confidence, "created_at": g.created_at}
+                            for g in group
+                        ],
+                    }
+                )
+
+        # 2. 筛出潜在冲突对（显式标注 conflict_candidate 或高相似极性反转）
+        conflict_pairs: list[dict[str, Any]] = []
+        seen_pairs: set[tuple[str, str]] = set()
+        by_id = {m.id: m for m in all_active}
+        for m in all_active:
+            for ev in m.evidence:
+                if isinstance(ev, dict) and ev.get("type") == "conflict_candidate":
+                    other_id = str(ev.get("with_memory_id") or "")
+                    other = by_id.get(other_id)
+                    if other is not None:
+                        key = (min(m.id, other.id), max(m.id, other.id))
+                        if key not in seen_pairs:
+                            seen_pairs.add(key)
+                            conflict_pairs.append(
+                                {
+                                    "memory_a": {"id": other.id, "text": other.text, "epistemic_type": other.epistemic_type},
+                                    "memory_b": {"id": m.id, "text": m.text, "epistemic_type": m.epistemic_type},
+                                    "reason": "recorded_conflict_candidate",
+                                }
+                            )
+
+        for i, m1 in enumerate(all_active):
+            for m2 in all_active[i + 1 :]:
+                if m1.scope != m2.scope or m1.persona_id != m2.persona_id:
+                    continue
+                key = (min(m1.id, m2.id), max(m1.id, m2.id))
+                if key in seen_pairs:
+                    continue
+                sim_j = jaccard_similarity(m1.text, m2.text)
+                sim_v = (
+                    float(np.dot(m1.embedding, m2.embedding))
+                    if (
+                        m1.embedding is not None
+                        and m2.embedding is not None
+                        and m1.embedding.size == m2.embedding.size
+                    )
+                    else 0.0
+                )
+                common_bg, bg_ratio = _shared_bigram_ratio(m1.text, m2.text)
+                if (sim_j >= 0.24 or sim_v >= 0.76 or (common_bg >= 2 and bg_ratio >= 0.20)) and _has_polarity_conflict(m1.text, m2.text):
+                    seen_pairs.add(key)
+                    conflict_pairs.append(
+                        {
+                            "memory_a": {"id": m1.id, "text": m1.text, "epistemic_type": m1.epistemic_type},
+                            "memory_b": {"id": m2.id, "text": m2.text, "epistemic_type": m2.epistemic_type},
+                            "reason": "polarity_shift_high_overlap",
+                        }
+                    )
+
+        return {"episodic_clusters": clusters, "conflict_pairs": conflict_pairs}
+
+    def promote_to_belief(
+        self,
+        text: str,
+        source_memory_ids: list[str],
+        *,
+        scope: str = "shared_user",
+        persona_id: str | None = None,
+        channel: str | None = None,
+        importance: float = 0.78,
+        confidence: float = 0.82,
+        source: str = "agent",
+    ) -> MemoryRecord:
+        """从多条经历中归纳形成长期认知 (belief)，保留原始经历 ID 证据链。"""
+        clean_ids = []
+        snippets: list[str] = []
+        for mid in source_memory_ids:
+            m = self.storage.get_memory(mid)
+            if m is not None:
+                clean_ids.append(m.id)
+                snippets.append(m.text[:80])
+        if not clean_ids:
+            raise ValueError("promote_to_belief requires at least one valid existing source memory id")
+        rec, _ = self.remember(
+            text,
+            scope=scope,
+            persona_id=persona_id,
+            tier="long_term",
+            channel=channel,
+            importance=importance,
+            confidence=confidence,
+            epistemic_type="belief",
+            evidence=[
+                {
+                    "type": "derived_from",
+                    "memory_ids": clean_ids,
+                    "snippets": snippets,
+                }
+            ],
+            source=source,
+            allow_relational=(scope == "persona"),
+        )
+        return rec
+
+    def get_memory_lineage(self, memory_id: str) -> dict[str, Any]:
+        """追溯某条记忆的演进链（superseded_by 前驱/后继）、归纳来源经历与未决冲突。"""
+        target = self.storage.get_memory(memory_id)
+        if target is None:
+            raise ValueError(f"Memory not found: {memory_id}")
+
+        all_mems = self.storage.list_memories(include_archived=True, limit=2000)
+        by_id = {m.id: m for m in all_mems}
+        prev_of: dict[str, str] = {}
+        for m in all_mems:
+            if m.superseded_by:
+                prev_of[m.superseded_by] = m.id
+
+        # 找到演化起点
+        head = target.id
+        seen = {head}
+        while head in prev_of and prev_of[head] not in seen:
+            head = prev_of[head]
+            seen.add(head)
+
+        chain: list[dict[str, Any]] = []
+        cur_id: str | None = head
+        chain_seen: set[str] = set()
+        while cur_id and cur_id not in chain_seen:
+            chain_seen.add(cur_id)
+            m = by_id.get(cur_id) or self.storage.get_memory(cur_id)
+            if m is None:
+                break
+            chain.append(
+                {
+                    "id": m.id,
+                    "text": m.text,
+                    "epistemic_type": m.epistemic_type,
+                    "confidence": round(m.confidence, 3),
+                    "archived": m.archived,
+                    "superseded_by": m.superseded_by,
+                    "created_at": m.created_at,
+                }
+            )
+            cur_id = m.superseded_by
+
+        derived: list[dict[str, Any]] = []
+        conflicts: list[dict[str, Any]] = []
+        for ev in target.evidence:
+            if not isinstance(ev, dict):
+                continue
+            if ev.get("type") == "derived_from":
+                for sid in ev.get("memory_ids") or []:
+                    sm = by_id.get(str(sid)) or self.storage.get_memory(str(sid))
+                    if sm is not None:
+                        derived.append(
+                            {
+                                "id": sm.id,
+                                "text": sm.text,
+                                "epistemic_type": sm.epistemic_type,
+                                "confidence": round(sm.confidence, 3),
+                            }
+                        )
+            elif ev.get("type") == "conflict_candidate":
+                cid = str(ev.get("with_memory_id") or "")
+                cm = by_id.get(cid) or (self.storage.get_memory(cid) if cid else None)
+                if cm is not None:
+                    conflicts.append(
+                        {
+                            "id": cm.id,
+                            "text": cm.text,
+                            "epistemic_type": cm.epistemic_type,
+                            "archived": cm.archived,
+                        }
+                    )
+
+        return {
+            "memory_id": target.id,
+            "epistemic_type": target.epistemic_type,
+            "confidence": round(target.confidence, 3),
+            "chain": chain,
+            "derived_from": derived,
+            "conflicts": conflicts,
+        }
+
     def upsert_persona(
         self,
         *,
@@ -494,7 +885,7 @@ class AnimaEngine:
         )
         core_items: list[MemoryRecord] = res["core"]
         if core_items:
-            lines = "\n".join(f"- [{m.scope}] {m.text}" for m in core_items)
+            lines = "\n".join(f"- [{m.scope}] {_format_memory_for_prompt(m)}" for m in core_items)
             sections.append(f"【核心长期档案】\n{lines}")
 
         return "\n\n".join(sections)
@@ -534,7 +925,9 @@ class AnimaEngine:
         parts: list[str] = [header]
 
         if hits:
-            mem_lines = "\n".join(f"- ({h.record.scope}) {h.record.text}" for h in hits)
+            mem_lines = "\n".join(
+                f"- ({h.record.scope}) {_format_memory_for_prompt(h.record)}" for h in hits
+            )
             parts.append(f"【相关记忆召回】\n{mem_lines}")
 
         if persona is not None:
@@ -566,21 +959,26 @@ class AnimaEngine:
         return "\n\n".join(parts)
 
     def _auto_capture_turn_memories(self, user_input: str, scenario: str, persona_id: str) -> list[str]:
-        """Stop 钩子用：零 LLM 成本启发式捕获高置信度陈述句，减少对主对话工具弹窗的依赖。"""
+        """Stop 钩子用：L0 轻量规则门控（过滤代码/引用/假设句，默认降级入 episodic 降污染）。"""
         if not self.config.auto_capture_memories:
             return []
-        text = user_input.strip()
-        if not text or text.startswith(("/", "#")) or len(text) < 8 or len(text) > 220:
+        raw_text = user_input.strip()
+        if not raw_text or raw_text.startswith(("/", "#")) or len(raw_text) < 8 or len(raw_text) > 400:
+            return []
+        cleaned_text = _strip_code_and_quotes(raw_text)
+        if not cleaned_text or len(cleaned_text) < 6:
             return []
 
         captured_ids: list[str] = []
-        for raw_clause in _SENTENCE_SPLIT_RE.findall(text):
+        for raw_clause in _SENTENCE_SPLIT_RE.findall(cleaned_text):
             stripped = raw_clause.strip()
-            if _QUESTION_HINT_RE.search(stripped):
+            if _QUESTION_HINT_RE.search(stripped) or _HYPOTHETICAL_OR_NEGATED_RE.search(stripped):
                 continue
             clause = stripped.strip(" ，,、；;。！？!")
             if len(clause) < 6 or len(clause) > 100:
                 continue
+
+            ev_quote = [{"type": "stop_hook_quote", "quote": clause}]
 
             if scenario == "work":
                 if _WORK_CAPTURE_RE.search(clause) and not _SHARED_RELATIONAL_GUARD_RE.search(clause):
@@ -588,9 +986,12 @@ class AnimaEngine:
                         rec, st = self.remember(
                             clause,
                             scope="shared_work",
-                            tier="long_term",
+                            tier="episodic",
                             channel="work_protocol",
-                            importance=0.65,
+                            importance=0.62,
+                            confidence=0.70,
+                            epistemic_type="stated",
+                            evidence=ev_quote,
                             source="stop_hook",
                         )
                         if st == "created":
@@ -611,18 +1012,18 @@ class AnimaEngine:
                 else:
                     target_scope = "shared_user"
                     target_channel = "default"
-                    # 第三人称化以符合 shared_user 规范
-                    fact_text = re.sub(r"^记住[，,：:\s]*", "", clause)
-                    if fact_text.startswith("我"):
-                        fact_text = "用户" + fact_text[1:]
+                    fact_text = _rewrite_first_person_to_user(clause)
                 try:
                     rec, st = self.remember(
                         fact_text,
                         scope=target_scope,
                         persona_id=persona_id if target_scope == "persona" else None,
-                        tier="long_term",
+                        tier="episodic",
                         channel=target_channel,
-                        importance=0.65,
+                        importance=0.62,
+                        confidence=0.70,
+                        epistemic_type="stated",
+                        evidence=ev_quote,
                         source="stop_hook",
                     )
                     if st == "created":
