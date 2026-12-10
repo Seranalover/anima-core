@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import re
+import shutil
 import time
+from pathlib import Path
 from typing import Any
 
 from .affect import AffectEngine, AffectSnapshot
@@ -122,23 +124,24 @@ class AnimaEngine:
         emb = self.embedder.encode_one(clean, is_query=False) if compute_embedding else None
         expires_at = (time.time() + ttl_days * 86400.0) if ttl_days and ttl_days > 0 else None
 
-        rec = self.storage.insert_memory(
-            text=clean,
-            scope=scope,
-            persona_id=active_pid if scope == "persona" else None,
-            tier=tier,
-            tags=tags,
-            importance=importance,
-            emotion_tag=emotion_tag,
-            source=source,
-            expires_at=expires_at,
-            embedding=emb,
-        )
+        with self.storage.transaction():
+            rec = self.storage.insert_memory(
+                text=clean,
+                scope=scope,
+                persona_id=active_pid if scope == "persona" else None,
+                tier=tier,
+                tags=tags,
+                importance=importance,
+                emotion_tag=emotion_tag,
+                source=source,
+                expires_at=expires_at,
+                embedding=emb,
+            )
 
-        if supersede_id:
-            self.storage.archive_memory(supersede_id, superseded_by=rec.id)
-            return rec, "superseded"
-        return rec, "created"
+            if supersede_id:
+                self.storage.archive_memory(supersede_id, superseded_by=rec.id)
+                return rec, "superseded"
+            return rec, "created"
 
     def recall(
         self,
@@ -226,11 +229,75 @@ class AnimaEngine:
     # ---------- 场景 / 人设 / 情绪 ----------
 
     def switch_scenario(self, scenario: str, persona_id: str | None = None) -> dict[str, Any]:
-        sc = self.personas.set_active_scenario(scenario)
-        if persona_id is not None:
-            self.personas.set_active_persona_id(persona_id)
-        pid = self.personas.get_active_persona_id(self.config.default_persona)
+        with self.storage.transaction():
+            sc = self.personas.set_active_scenario(scenario)
+            if persona_id is not None:
+                self.personas.set_active_persona_id(persona_id)
+            pid = self.personas.get_active_persona_id(self.config.default_persona)
         return {"scenario": sc, "persona_id": pid}
+
+    def backup_data(self, *, label: str = "manual", include_diaries: bool = True) -> dict[str, Any]:
+        """创建 SQLite 一致性热备，并可选备份 diaries Markdown 目录。"""
+        db_backup = self.storage.backup_to(label=label)
+        diaries_backup: str | None = None
+        diaries_root = self.config.data_dir / "diaries"
+        if include_diaries and diaries_root.exists():
+            md_files = list(diaries_root.rglob("*.md"))
+            if md_files:
+                dest_dir = db_backup.parent / f"{db_backup.stem}.diaries"
+                shutil.copytree(diaries_root, dest_dir, dirs_exist_ok=True)
+                diaries_backup = str(dest_dir)
+        return {"ok": True, "db_backup": str(db_backup), "diaries_backup": diaries_backup}
+
+    def restore_database(self, backup_path: str | Path) -> dict[str, Any]:
+        """从经过完整性校验的备份文件恢复 SQLite 数据库。"""
+        return self.storage.restore_from_backup(Path(backup_path))
+
+    def archive_persona(self, persona_id: str) -> bool:
+        return self.storage.archive_persona(persona_id)
+
+    def restore_persona(self, persona_id: str) -> bool:
+        return self.storage.restore_persona(persona_id)
+
+    def delete_or_archive_persona(
+        self,
+        persona_id: str,
+        *,
+        hard_delete: bool = False,
+        confirm_persona_id: str | None = None,
+        purge_style_and_affect: bool = False,
+    ) -> dict[str, Any]:
+        """带安全保护的人设删除/归档：默认软归档，硬删除必须二次确认匹配 persona_id 且保留记忆与日记。"""
+        pid = persona_id.strip()
+        if not pid:
+            raise ValueError("persona_id cannot be empty")
+        counts = self.storage.persona_related_counts(pid)
+        was_active = self.personas.get_active_persona_id(self.config.default_persona) == pid
+        if not hard_delete:
+            ok = self.storage.archive_persona(pid)
+            return {
+                "ok": ok,
+                "mode": "archived",
+                "persona_id": pid,
+                "was_active": was_active,
+                "preserved_counts": counts,
+            }
+        if confirm_persona_id != pid:
+            raise ValueError(
+                f"Hard delete requires confirm_persona_id == '{pid}' to prevent accidental deletion"
+            )
+        ok = self.storage.delete_persona(
+            pid,
+            confirm=True,
+            purge_style_and_affect=purge_style_and_affect,
+        )
+        return {
+            "ok": ok,
+            "mode": "hard_deleted",
+            "persona_id": pid,
+            "was_active": was_active,
+            "preserved_counts": counts,
+        }
 
     def upsert_persona(
         self,

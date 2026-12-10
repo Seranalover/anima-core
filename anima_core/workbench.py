@@ -63,6 +63,8 @@ def _serialize_persona(p: PersonaProfile, engine: AnimaEngine) -> dict[str, Any]
         "corpus": p.corpus,
         "affect_baseline": base_dims,
         "affect": snap.to_dict(),
+        "archived": p.archived,
+        "related_counts": engine.storage.persona_related_counts(p.persona_id),
         "style_rules": engine.storage.list_style_rules(p.persona_id),
         "corpus_pins": engine.storage.list_corpus_pins(p.persona_id, limit=50),
     }
@@ -241,10 +243,16 @@ def handle_workbench_action(engine: AnimaEngine, action: str, payload: dict[str,
 
     if action == "delete_persona":
         pid = args["persona_id"]
-        if engine.personas.get_active_persona_id() == pid:
-            engine.personas.set_active_persona_id("none")
-        ok = engine.storage.delete_persona(pid)
-        return {"ok": ok, "persona_id": pid}
+        return engine.delete_or_archive_persona(
+            pid,
+            hard_delete=bool(args.get("hard_delete", False)),
+            confirm_persona_id=args.get("confirm_persona_id"),
+            purge_style_and_affect=bool(args.get("purge_style_and_affect", False)),
+        )
+
+    if action == "restore_persona":
+        pid = args["persona_id"]
+        return {"ok": engine.restore_persona(pid), "persona_id": pid}
 
     if action == "add_style_rule":
         rid, replaced = engine.personas.add_style_rule(args["persona_id"], args["rule"])
@@ -312,5 +320,9 @@ def handle_workbench_action(engine: AnimaEngine, action: str, payload: dict[str,
     if action == "delete_diary":
         ok = engine.diaries.delete_entry(args["id"])
         return {"ok": ok, "id": args["id"]}
+
+    if action == "backup_database":
+        label = str(args.get("label") or "workbench").strip() or "workbench"
+        return engine.backup_data(label=label, include_diaries=bool(args.get("include_diaries", True)))
 
     raise ValueError(f"Unknown workbench action: {action}")

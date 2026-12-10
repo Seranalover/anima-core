@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+import threading
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Iterator, TypeVar
 
 import numpy as np
 
@@ -16,6 +19,9 @@ import numpy as np
 VALID_SCOPES = frozenset({"shared_user", "shared_work", "persona"})
 VALID_TIERS = frozenset({"core", "long_term", "episodic", "temporary"})
 VALID_SCENARIOS = frozenset({"daily", "rp", "work"})
+SCHEMA_VERSION = 2
+
+_T = TypeVar("_T")
 
 
 @dataclass
@@ -50,6 +56,7 @@ class PersonaProfile:
     affect_baseline: dict[str, float] = field(default_factory=dict)
     created_at: float = 0.0
     updated_at: float = 0.0
+    archived: bool = False
 
 
 @dataclass
@@ -67,19 +74,104 @@ class DiaryRecord:
 
 
 class AnimaStorage:
-    """线程安全的本地 SQLite 存储封装（WAL 模式）。"""
+    """线程安全的本地 SQLite 存储封装（WAL 模式 + RLock + 原生热备）。"""
 
     def __init__(self, db_path: Path) -> None:
         self.db_path = Path(db_path)
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
+        self._lock = threading.RLock()
+        self._tx_depth = 0
+        self.conn = sqlite3.connect(
+            str(self.db_path),
+            timeout=15.0,
+            check_same_thread=False,
+        )
         self.conn.row_factory = sqlite3.Row
-        self.conn.execute("PRAGMA journal_mode=WAL;")
-        self.conn.execute("PRAGMA synchronous=NORMAL;")
-        self._init_schema()
+        try:
+            self._configure_connection()
+            self._init_schema()
+            self._migrate_schema_if_needed()
+        except Exception:
+            self.close()
+            raise
+
+    @staticmethod
+    def _is_locked_error(exc: sqlite3.Error) -> bool:
+        msg = str(exc).lower()
+        return "locked" in msg or "busy" in msg
+
+    def _run_with_retry(self, fn: Callable[[], _T], retries: int = 4) -> _T:
+        delays = (0.04, 0.10, 0.22, 0.45)
+        attempt = 0
+        while True:
+            try:
+                return fn()
+            except sqlite3.OperationalError as exc:
+                if self._tx_depth > 0 or not self._is_locked_error(exc) or attempt >= retries:
+                    raise
+                try:
+                    self.conn.rollback()
+                except sqlite3.Error:
+                    pass
+                time.sleep(delays[min(attempt, len(delays) - 1)])
+                attempt += 1
+
+    def _configure_connection(self) -> None:
+        def _apply() -> None:
+            self.conn.execute("PRAGMA busy_timeout=15000;")
+            self.conn.execute("PRAGMA foreign_keys=ON;")
+            self.conn.execute("PRAGMA journal_mode=WAL;")
+            self.conn.execute("PRAGMA synchronous=NORMAL;")
+
+        with self._lock:
+            self._run_with_retry(_apply)
+
+    @contextmanager
+    def transaction(self) -> Iterator[sqlite3.Connection]:
+        """原子事务上下文：最外层开启 BEGIN IMMEDIATE，内部嵌套自动合入同一事务。"""
+        with self._lock:
+            started_outer = self._tx_depth == 0
+            if started_outer:
+                self._run_with_retry(lambda: self.conn.execute("BEGIN IMMEDIATE"))
+            self._tx_depth += 1
+            try:
+                yield self.conn
+            except Exception:
+                self._tx_depth -= 1
+                if started_outer:
+                    try:
+                        self.conn.rollback()
+                    except sqlite3.Error:
+                        pass
+                raise
+            else:
+                self._tx_depth -= 1
+                if started_outer:
+                    self._run_with_retry(lambda: self.conn.commit())
+
+    def _commit_if_needed(self) -> None:
+        if self._tx_depth == 0:
+            self.conn.commit()
+
+    def _exec_write(self, fn: Callable[[], _T]) -> _T:
+        with self._lock:
+            if self._tx_depth > 0:
+                return fn()
+
+            def _op() -> _T:
+                res = fn()
+                self.conn.commit()
+                return res
+
+            return self._run_with_retry(_op)
+
+    def _exec_read(self, fn: Callable[[], _T]) -> _T:
+        with self._lock:
+            return self._run_with_retry(fn)
 
     def close(self) -> None:
-        self.conn.close()
+        with self._lock:
+            self.conn.close()
 
     def _init_schema(self) -> None:
         self.conn.executescript(
@@ -116,7 +208,8 @@ class AnimaStorage:
                 corpus_json TEXT NOT NULL DEFAULT '[]',
                 affect_baseline_json TEXT NOT NULL DEFAULT '{}',
                 created_at REAL NOT NULL,
-                updated_at REAL NOT NULL
+                updated_at REAL NOT NULL,
+                archived INTEGER NOT NULL DEFAULT 0
             );
 
             CREATE TABLE IF NOT EXISTS style_rules (
@@ -172,30 +265,151 @@ class AnimaStorage:
         )
         self.conn.commit()
 
+    def _table_columns(self, table: str) -> set[str]:
+        rows = self.conn.execute(f"PRAGMA table_info({table})").fetchall()
+        return {str(r["name"]) for r in rows}
+
+    def _migrate_schema_if_needed(self) -> None:
+        with self._lock:
+            cur_ver = int(self.conn.execute("PRAGMA user_version").fetchone()[0])
+            persona_cols = self._table_columns("personas")
+            needs_v2 = "archived" not in persona_cols
+            if not needs_v2 and cur_ver >= SCHEMA_VERSION:
+                return
+
+            has_existing_data = False
+            for tbl in ("memories", "personas", "diaries", "runtime_state"):
+                if self.conn.execute(f"SELECT 1 FROM {tbl} LIMIT 1").fetchone():
+                    has_existing_data = True
+                    break
+
+            if needs_v2:
+                if has_existing_data:
+                    try:
+                        self.backup_to(label=f"pre_v{SCHEMA_VERSION}")
+                    except Exception as exc:
+                        raise RuntimeError(
+                            f"Pre-migration backup failed; aborting schema migration: {exc}"
+                        ) from exc
+                with self.transaction():
+                    if "archived" not in self._table_columns("personas"):
+                        self.conn.execute(
+                            "ALTER TABLE personas ADD COLUMN archived INTEGER NOT NULL DEFAULT 0"
+                        )
+                    self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            else:
+                with self.transaction():
+                    self.conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+    def backup_to(self, dest_path: Path | None = None, *, label: str = "manual") -> Path:
+        """使用 SQLite 原生 backup API 生成一致性热备并做完整性校验。"""
+        with self._lock:
+            backups_dir = self.db_path.parent / "backups"
+            if dest_path is None:
+                stamp = time.strftime("%Y%m%d-%H%M%S")
+                dest = backups_dir / f"anima.{label}.{stamp}-{uuid.uuid4().hex[:6]}.db"
+            else:
+                dest = Path(dest_path)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            tmp_dest = dest.with_name(f".{dest.name}.{uuid.uuid4().hex[:6]}.tmp")
+
+            if self._tx_depth == 0:
+                self.conn.commit()
+            dst_conn = sqlite3.connect(str(tmp_dest), timeout=15.0)
+            try:
+                self.conn.backup(dst_conn)
+                dst_conn.commit()
+                chk = dst_conn.execute("PRAGMA integrity_check").fetchone()
+                if not chk or str(chk[0]).lower() != "ok":
+                    raise RuntimeError(f"Backup integrity_check failed: {chk}")
+            except Exception:
+                try:
+                    dst_conn.close()
+                except Exception:
+                    pass
+                if tmp_dest.exists():
+                    try:
+                        tmp_dest.unlink()
+                    except OSError:
+                        pass
+                raise
+            dst_conn.close()
+            os.replace(str(tmp_dest), str(dest))
+            return dest
+
+    def restore_from_backup(self, backup_path: Path, *, create_safety_backup: bool = True) -> dict[str, Any]:
+        """校验备份文件完整性后，原子恢复到当前数据库。"""
+        src_path = Path(backup_path)
+        if not src_path.exists():
+            raise FileNotFoundError(f"Backup file not found: {src_path}")
+
+        src_conn = sqlite3.connect(str(src_path), timeout=15.0)
+        try:
+            chk = src_conn.execute("PRAGMA integrity_check").fetchone()
+            if not chk or str(chk[0]).lower() != "ok":
+                raise RuntimeError(f"Backup file failed integrity_check: {chk}")
+            tables = {
+                str(r[0])
+                for r in src_conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+            }
+            required = {"memories", "personas", "runtime_state", "diaries"}
+            missing = sorted(required - tables)
+            if missing:
+                raise RuntimeError(f"Backup missing required tables: {missing}")
+
+            with self._lock:
+                if self._tx_depth > 0:
+                    raise RuntimeError("Cannot restore backup inside an active transaction")
+                safety_path: Path | None = None
+                if create_safety_backup:
+                    safety_path = self.backup_to(label="pre_restore")
+                src_conn.backup(self.conn)
+                self.conn.commit()
+                self._configure_connection()
+                self._migrate_schema_if_needed()
+                mem_cnt = int(self.conn.execute("SELECT COUNT(*) FROM memories").fetchone()[0])
+                per_cnt = int(self.conn.execute("SELECT COUNT(*) FROM personas").fetchone()[0])
+                dia_cnt = int(self.conn.execute("SELECT COUNT(*) FROM diaries").fetchone()[0])
+                return {
+                    "ok": True,
+                    "restored_from": str(src_path),
+                    "safety_backup": str(safety_path) if safety_path else None,
+                    "counts": {"memories": mem_cnt, "personas": per_cnt, "diaries": dia_cnt},
+                }
+        finally:
+            src_conn.close()
+
     # ---------- Runtime Key-Value ----------
 
     def get_state(self, key: str, default: Any = None) -> Any:
-        row = self.conn.execute(
-            "SELECT value_json FROM runtime_state WHERE key = ?", (key,)
-        ).fetchone()
-        if not row:
-            return default
-        try:
-            return json.loads(row["value_json"])
-        except Exception:
-            return default
+        def _op() -> Any:
+            row = self.conn.execute(
+                "SELECT value_json FROM runtime_state WHERE key = ?", (key,)
+            ).fetchone()
+            if not row:
+                return default
+            try:
+                return json.loads(row["value_json"])
+            except Exception:
+                return default
+
+        return self._exec_read(_op)
 
     def set_state(self, key: str, value: Any) -> None:
         now = time.time()
-        self.conn.execute(
-            """
-            INSERT INTO runtime_state(key, value_json, updated_at)
-            VALUES (?, ?, ?)
-            ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at
-            """,
-            (key, json.dumps(value, ensure_ascii=False), now),
-        )
-        self.conn.commit()
+        payload = json.dumps(value, ensure_ascii=False)
+
+        def _op() -> None:
+            self.conn.execute(
+                """
+                INSERT INTO runtime_state(key, value_json, updated_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at
+                """,
+                (key, payload, now),
+            )
+
+        self._exec_write(_op)
 
     # ---------- Memories ----------
 
@@ -256,39 +470,44 @@ class AnimaStorage:
         imp = max(0.0, min(1.0, float(importance)))
         conf = max(0.0, min(1.0, float(confidence)))
 
-        self.conn.execute(
-            """
-            INSERT INTO memories (
-                id, scope, persona_id, tier, text, tags_json, importance,
-                confidence, emotion_tag, source, created_at, updated_at,
-                expires_at, archived, embedding
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
-            """,
-            (
-                mid,
-                scope,
-                persona_id if scope == "persona" else None,
-                tier,
-                text.strip(),
-                json.dumps(clean_tags, ensure_ascii=False),
-                imp,
-                conf,
-                emotion_tag,
-                source,
-                ts,
-                now,
-                expires_at,
-                emb_blob,
-            ),
-        )
-        self.conn.commit()
-        rec = self.get_memory(mid)
-        assert rec is not None
-        return rec
+        def _op() -> MemoryRecord:
+            self.conn.execute(
+                """
+                INSERT INTO memories (
+                    id, scope, persona_id, tier, text, tags_json, importance,
+                    confidence, emotion_tag, source, created_at, updated_at,
+                    expires_at, archived, embedding
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                """,
+                (
+                    mid,
+                    scope,
+                    persona_id if scope == "persona" else None,
+                    tier,
+                    text.strip(),
+                    json.dumps(clean_tags, ensure_ascii=False),
+                    imp,
+                    conf,
+                    emotion_tag,
+                    source,
+                    ts,
+                    now,
+                    expires_at,
+                    emb_blob,
+                ),
+            )
+            row = self.conn.execute("SELECT * FROM memories WHERE id = ?", (mid,)).fetchone()
+            assert row is not None
+            return self._row_to_memory(row)
+
+        return self._exec_write(_op)
 
     def get_memory(self, memory_id: str) -> MemoryRecord | None:
-        row = self.conn.execute("SELECT * FROM memories WHERE id = ?", (memory_id,)).fetchone()
-        return self._row_to_memory(row) if row else None
+        def _op() -> MemoryRecord | None:
+            row = self.conn.execute("SELECT * FROM memories WHERE id = ?", (memory_id,)).fetchone()
+            return self._row_to_memory(row) if row else None
+
+        return self._exec_read(_op)
 
     def list_memories(
         self,
@@ -329,34 +548,35 @@ class AnimaStorage:
         where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
         sql = f"SELECT * FROM memories {where_sql} ORDER BY updated_at DESC LIMIT ?"
         params.append(limit)
-        rows = self.conn.execute(sql, params).fetchall()
-        return [self._row_to_memory(r) for r in rows]
+        return self._exec_read(lambda: [self._row_to_memory(r) for r in self.conn.execute(sql, params).fetchall()])
 
     def update_embedding(self, memory_id: str, embedding: np.ndarray) -> None:
-        self.conn.execute(
-            "UPDATE memories SET embedding = ? WHERE id = ?",
-            (embedding.astype(np.float32).tobytes(), memory_id),
+        blob = embedding.astype(np.float32).tobytes()
+        self._exec_write(
+            lambda: self.conn.execute("UPDATE memories SET embedding = ? WHERE id = ?", (blob, memory_id))
         )
-        self.conn.commit()
 
     def mark_recalled(self, memory_ids: list[str]) -> None:
         if not memory_ids:
             return
         now = time.time()
         placeholders = ",".join("?" for _ in memory_ids)
-        self.conn.execute(
-            f"UPDATE memories SET last_recalled_at = ?, recall_count = recall_count + 1 WHERE id IN ({placeholders})",
-            [now, *memory_ids],
+        self._exec_write(
+            lambda: self.conn.execute(
+                f"UPDATE memories SET last_recalled_at = ?, recall_count = recall_count + 1 WHERE id IN ({placeholders})",
+                [now, *memory_ids],
+            )
         )
-        self.conn.commit()
 
     def archive_memory(self, memory_id: str, superseded_by: str | None = None) -> bool:
-        cur = self.conn.execute(
-            "UPDATE memories SET archived = 1, superseded_by = ?, updated_at = ? WHERE id = ?",
-            (superseded_by, time.time(), memory_id),
-        )
-        self.conn.commit()
-        return cur.rowcount > 0
+        def _op() -> bool:
+            cur = self.conn.execute(
+                "UPDATE memories SET archived = 1, superseded_by = ?, updated_at = ? WHERE id = ?",
+                (superseded_by, time.time(), memory_id),
+            )
+            return cur.rowcount > 0
+
+        return self._exec_write(_op)
 
     def update_memory_scope(
         self, memory_id: str, scope: str, persona_id: str | None = None
@@ -365,12 +585,15 @@ class AnimaStorage:
             raise ValueError(f"Invalid scope: {scope}")
         if scope == "persona" and not persona_id:
             raise ValueError("persona_id is required when scope == 'persona'")
-        cur = self.conn.execute(
-            "UPDATE memories SET scope = ?, persona_id = ?, updated_at = ? WHERE id = ?",
-            (scope, persona_id if scope == "persona" else None, time.time(), memory_id),
-        )
-        self.conn.commit()
-        return cur.rowcount > 0
+
+        def _op() -> bool:
+            cur = self.conn.execute(
+                "UPDATE memories SET scope = ?, persona_id = ?, updated_at = ? WHERE id = ?",
+                (scope, persona_id if scope == "persona" else None, time.time(), memory_id),
+            )
+            return cur.rowcount > 0
+
+        return self._exec_write(_op)
 
     def update_memory_fields(
         self,
@@ -385,102 +608,75 @@ class AnimaStorage:
         archived: bool | None = None,
         embedding: np.ndarray | None = None,
     ) -> MemoryRecord | None:
-        existing = self.get_memory(memory_id)
-        if not existing:
-            return None
-        new_text = text.strip() if text is not None else existing.text
-        if not new_text:
-            raise ValueError("Memory text cannot be empty")
-        new_scope = scope if scope is not None else existing.scope
-        if new_scope not in VALID_SCOPES:
-            raise ValueError(f"Invalid scope: {new_scope}")
-        new_pid = (persona_id if persona_id is not None else existing.persona_id) if new_scope == "persona" else None
-        if new_scope == "persona" and not new_pid:
-            raise ValueError("persona_id is required when scope == 'persona'")
-        new_tier = tier if tier is not None else existing.tier
-        if new_tier not in VALID_TIERS:
-            raise ValueError(f"Invalid tier: {new_tier}")
-        new_imp = max(0.0, min(1.0, float(importance))) if importance is not None else existing.importance
-        new_tags = [str(t).strip() for t in tags if str(t).strip()] if tags is not None else existing.tags
-        new_arch = int(bool(archived)) if archived is not None else int(existing.archived)
-        emb_blob = (
-            embedding.astype(np.float32).tobytes()
-            if embedding is not None
-            else (existing.embedding.astype(np.float32).tobytes() if existing.embedding is not None else None)
-        )
-        self.conn.execute(
-            """
-            UPDATE memories
-            SET text = ?, scope = ?, persona_id = ?, tier = ?, importance = ?,
-                tags_json = ?, archived = ?, updated_at = ?, embedding = ?
-            WHERE id = ?
-            """,
-            (
-                new_text,
-                new_scope,
-                new_pid,
-                new_tier,
-                new_imp,
-                json.dumps(new_tags, ensure_ascii=False),
-                new_arch,
-                time.time(),
-                emb_blob,
-                memory_id,
-            ),
-        )
-        self.conn.commit()
-        return self.get_memory(memory_id)
+        def _op() -> MemoryRecord | None:
+            existing = self.get_memory(memory_id)
+            if not existing:
+                return None
+            new_text = text.strip() if text is not None else existing.text
+            if not new_text:
+                raise ValueError("Memory text cannot be empty")
+            new_scope = scope if scope is not None else existing.scope
+            if new_scope not in VALID_SCOPES:
+                raise ValueError(f"Invalid scope: {new_scope}")
+            new_pid = (persona_id if persona_id is not None else existing.persona_id) if new_scope == "persona" else None
+            if new_scope == "persona" and not new_pid:
+                raise ValueError("persona_id is required when scope == 'persona'")
+            new_tier = tier if tier is not None else existing.tier
+            if new_tier not in VALID_TIERS:
+                raise ValueError(f"Invalid tier: {new_tier}")
+            new_imp = max(0.0, min(1.0, float(importance))) if importance is not None else existing.importance
+            new_tags = [str(t).strip() for t in tags if str(t).strip()] if tags is not None else existing.tags
+            new_arch = int(bool(archived)) if archived is not None else int(existing.archived)
+            emb_blob = (
+                embedding.astype(np.float32).tobytes()
+                if embedding is not None
+                else (existing.embedding.astype(np.float32).tobytes() if existing.embedding is not None else None)
+            )
+            self.conn.execute(
+                """
+                UPDATE memories
+                SET text = ?, scope = ?, persona_id = ?, tier = ?, importance = ?,
+                    tags_json = ?, archived = ?, updated_at = ?, embedding = ?
+                WHERE id = ?
+                """,
+                (
+                    new_text,
+                    new_scope,
+                    new_pid,
+                    new_tier,
+                    new_imp,
+                    json.dumps(new_tags, ensure_ascii=False),
+                    new_arch,
+                    time.time(),
+                    emb_blob,
+                    memory_id,
+                ),
+            )
+            return self.get_memory(memory_id)
+
+        return self._exec_write(_op)
 
     def delete_memory(self, memory_id: str) -> bool:
-        cur = self.conn.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
-        self.conn.commit()
-        return cur.rowcount > 0
+        return self._exec_write(
+            lambda: self.conn.execute("DELETE FROM memories WHERE id = ?", (memory_id,)).rowcount > 0
+        )
 
     def count_memories(self, include_archived: bool = False) -> dict[str, int]:
         where = "" if include_archived else "WHERE archived = 0"
-        rows = self.conn.execute(
-            f"SELECT scope, COUNT(*) as cnt FROM memories {where} GROUP BY scope"
-        ).fetchall()
-        return {r["scope"]: int(r["cnt"]) for r in rows}
+
+        def _op() -> dict[str, int]:
+            rows = self.conn.execute(
+                f"SELECT scope, COUNT(*) as cnt FROM memories {where} GROUP BY scope"
+            ).fetchall()
+            return {r["scope"]: int(r["cnt"]) for r in rows}
+
+        return self._exec_read(_op)
 
     # ---------- Personas ----------
 
-    def upsert_persona(self, persona: PersonaProfile) -> None:
-        now = time.time()
-        created = persona.created_at or now
-        self.conn.execute(
-            """
-            INSERT INTO personas (
-                persona_id, display_name, description, prompt_text,
-                corpus_json, affect_baseline_json, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT(persona_id) DO UPDATE SET
-                display_name = excluded.display_name,
-                description = excluded.description,
-                prompt_text = excluded.prompt_text,
-                corpus_json = excluded.corpus_json,
-                affect_baseline_json = excluded.affect_baseline_json,
-                updated_at = excluded.updated_at
-            """,
-            (
-                persona.persona_id,
-                persona.display_name,
-                persona.description,
-                persona.prompt_text,
-                json.dumps(persona.corpus, ensure_ascii=False),
-                json.dumps(persona.affect_baseline, ensure_ascii=False),
-                created,
-                now,
-            ),
-        )
-        self.conn.commit()
-
-    def get_persona(self, persona_id: str) -> PersonaProfile | None:
-        row = self.conn.execute(
-            "SELECT * FROM personas WHERE persona_id = ?", (persona_id,)
-        ).fetchone()
-        if not row:
-            return None
+    @staticmethod
+    def _row_to_persona(row: sqlite3.Row) -> PersonaProfile:
+        archived_val = row["archived"] if "archived" in row.keys() else 0
         return PersonaProfile(
             persona_id=row["persona_id"],
             display_name=row["display_name"],
@@ -490,110 +686,269 @@ class AnimaStorage:
             affect_baseline=json.loads(row["affect_baseline_json"] or "{}"),
             created_at=float(row["created_at"]),
             updated_at=float(row["updated_at"]),
+            archived=bool(archived_val),
         )
 
-    def list_personas(self) -> list[PersonaProfile]:
-        rows = self.conn.execute("SELECT * FROM personas ORDER BY persona_id").fetchall()
-        return [
-            PersonaProfile(
-                persona_id=r["persona_id"],
-                display_name=r["display_name"],
-                description=r["description"],
-                prompt_text=r["prompt_text"],
-                corpus=json.loads(r["corpus_json"] or "[]"),
-                affect_baseline=json.loads(r["affect_baseline_json"] or "{}"),
-                created_at=float(r["created_at"]),
-                updated_at=float(r["updated_at"]),
+    def upsert_persona(self, persona: PersonaProfile) -> None:
+        now = time.time()
+        created = persona.created_at or now
+        archived_int = int(bool(persona.archived))
+        corpus_s = json.dumps(persona.corpus, ensure_ascii=False)
+        baseline_s = json.dumps(persona.affect_baseline, ensure_ascii=False)
+
+        def _op() -> None:
+            self.conn.execute(
+                """
+                INSERT INTO personas (
+                    persona_id, display_name, description, prompt_text,
+                    corpus_json, affect_baseline_json, created_at, updated_at, archived
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(persona_id) DO UPDATE SET
+                    display_name = excluded.display_name,
+                    description = excluded.description,
+                    prompt_text = excluded.prompt_text,
+                    corpus_json = excluded.corpus_json,
+                    affect_baseline_json = excluded.affect_baseline_json,
+                    updated_at = excluded.updated_at,
+                    archived = excluded.archived
+                """,
+                (
+                    persona.persona_id,
+                    persona.display_name,
+                    persona.description,
+                    persona.prompt_text,
+                    corpus_s,
+                    baseline_s,
+                    created,
+                    now,
+                    archived_int,
+                ),
             )
-            for r in rows
-        ]
+
+        self._exec_write(_op)
+
+    def get_persona(self, persona_id: str, *, include_archived: bool = True) -> PersonaProfile | None:
+        def _op() -> PersonaProfile | None:
+            row = self.conn.execute(
+                "SELECT * FROM personas WHERE persona_id = ?", (persona_id,)
+            ).fetchone()
+            if not row:
+                return None
+            prof = self._row_to_persona(row)
+            if not include_archived and prof.archived:
+                return None
+            return prof
+
+        return self._exec_read(_op)
+
+    def list_personas(self, *, include_archived: bool = False) -> list[PersonaProfile]:
+        where = "" if include_archived else "WHERE archived = 0"
+
+        def _op() -> list[PersonaProfile]:
+            rows = self.conn.execute(
+                f"SELECT * FROM personas {where} ORDER BY persona_id"
+            ).fetchall()
+            return [self._row_to_persona(r) for r in rows]
+
+        return self._exec_read(_op)
+
+    def persona_related_counts(self, persona_id: str) -> dict[str, int]:
+        def _op() -> dict[str, int]:
+            mem_cnt = int(
+                self.conn.execute(
+                    "SELECT COUNT(*) FROM memories WHERE scope = 'persona' AND persona_id = ? AND archived = 0",
+                    (persona_id,),
+                ).fetchone()[0]
+            )
+            mem_all = int(
+                self.conn.execute(
+                    "SELECT COUNT(*) FROM memories WHERE scope = 'persona' AND persona_id = ?",
+                    (persona_id,),
+                ).fetchone()[0]
+            )
+            style_cnt = int(
+                self.conn.execute(
+                    "SELECT COUNT(*) FROM style_rules WHERE persona_id = ?", (persona_id,)
+                ).fetchone()[0]
+            )
+            pin_cnt = int(
+                self.conn.execute(
+                    "SELECT COUNT(*) FROM corpus_pins WHERE persona_id = ?", (persona_id,)
+                ).fetchone()[0]
+            )
+            affect_cnt = int(
+                self.conn.execute(
+                    "SELECT COUNT(*) FROM affect_states WHERE persona_id = ?", (persona_id,)
+                ).fetchone()[0]
+            )
+            diary_cnt = int(
+                self.conn.execute(
+                    "SELECT COUNT(*) FROM diaries WHERE owner_key = ?", (persona_id,)
+                ).fetchone()[0]
+            )
+            return {
+                "active_memories": mem_cnt,
+                "total_memories": mem_all,
+                "style_rules": style_cnt,
+                "corpus_pins": pin_cnt,
+                "affect_states": affect_cnt,
+                "diaries": diary_cnt,
+            }
+
+        return self._exec_read(_op)
+
+    def archive_persona(self, persona_id: str) -> bool:
+        """软归档人设：保留关联记忆、日记与规则，仅将人设标记为 archived=1 并解除全局活跃引用。"""
+        def _op() -> bool:
+            with self.transaction():
+                cur = self.conn.execute(
+                    "UPDATE personas SET archived = 1, updated_at = ? WHERE persona_id = ?",
+                    (time.time(), persona_id),
+                )
+                if self.get_state("active_persona") == persona_id:
+                    self.set_state("active_persona", "none")
+                if self.get_state("previous_persona") == persona_id:
+                    self.set_state("previous_persona", "none")
+                return cur.rowcount > 0
+
+        return self._exec_read(_op)
+
+    def restore_persona(self, persona_id: str) -> bool:
+        return self._exec_write(
+            lambda: self.conn.execute(
+                "UPDATE personas SET archived = 0, updated_at = ? WHERE persona_id = ?",
+                (time.time(), persona_id),
+            ).rowcount
+            > 0
+        )
 
     # ---------- Style Rules & Corpus Pins ----------
 
     def list_style_rules(self, persona_id: str) -> list[dict[str, Any]]:
-        rows = self.conn.execute(
-            "SELECT id, rule, created_at FROM style_rules WHERE persona_id = ? ORDER BY created_at ASC",
-            (persona_id,),
-        ).fetchall()
-        return [dict(r) for r in rows]
+        return self._exec_read(
+            lambda: [
+                dict(r)
+                for r in self.conn.execute(
+                    "SELECT id, rule, created_at FROM style_rules WHERE persona_id = ? ORDER BY created_at ASC",
+                    (persona_id,),
+                ).fetchall()
+            ]
+        )
 
     def add_style_rule(self, persona_id: str, rule: str, replace_id: str | None = None) -> str:
         now = time.time()
-        if replace_id:
+        clean_rule = rule.strip()
+
+        def _op() -> str:
+            if replace_id:
+                self.conn.execute(
+                    "UPDATE style_rules SET rule = ?, created_at = ? WHERE id = ?",
+                    (clean_rule, now, replace_id),
+                )
+                return replace_id
+            rid = f"sty_{uuid.uuid4().hex[:10]}"
             self.conn.execute(
-                "UPDATE style_rules SET rule = ?, created_at = ? WHERE id = ?",
-                (rule.strip(), now, replace_id),
+                "INSERT INTO style_rules(id, persona_id, rule, created_at) VALUES (?, ?, ?, ?)",
+                (rid, persona_id, clean_rule, now),
             )
-            self.conn.commit()
-            return replace_id
-        rid = f"sty_{uuid.uuid4().hex[:10]}"
-        self.conn.execute(
-            "INSERT INTO style_rules(id, persona_id, rule, created_at) VALUES (?, ?, ?, ?)",
-            (rid, persona_id, rule.strip(), now),
-        )
-        self.conn.commit()
-        return rid
+            return rid
+
+        return self._exec_write(_op)
 
     def list_corpus_pins(self, persona_id: str, limit: int = 12) -> list[dict[str, Any]]:
-        rows = self.conn.execute(
-            "SELECT id, user_text, assistant_text, created_at FROM corpus_pins WHERE persona_id = ? ORDER BY created_at DESC LIMIT ?",
-            (persona_id, limit),
-        ).fetchall()
-        return [
-            {
-                "id": r["id"],
-                "user": r["user_text"],
-                "assistant": r["assistant_text"],
-                "created_at": float(r["created_at"]),
-            }
-            for r in rows
-        ]
+        def _op() -> list[dict[str, Any]]:
+            rows = self.conn.execute(
+                "SELECT id, user_text, assistant_text, created_at FROM corpus_pins WHERE persona_id = ? ORDER BY created_at DESC LIMIT ?",
+                (persona_id, limit),
+            ).fetchall()
+            return [
+                {
+                    "id": r["id"],
+                    "user": r["user_text"],
+                    "assistant": r["assistant_text"],
+                    "created_at": float(r["created_at"]),
+                }
+                for r in rows
+            ]
+
+        return self._exec_read(_op)
 
     def add_corpus_pin(self, persona_id: str, user_text: str, assistant_text: str) -> str:
         pid = f"pin_{uuid.uuid4().hex[:10]}"
-        self.conn.execute(
-            "INSERT INTO corpus_pins(id, persona_id, user_text, assistant_text, created_at) VALUES (?, ?, ?, ?, ?)",
-            (pid, persona_id, user_text.strip(), assistant_text.strip(), time.time()),
+        self._exec_write(
+            lambda: self.conn.execute(
+                "INSERT INTO corpus_pins(id, persona_id, user_text, assistant_text, created_at) VALUES (?, ?, ?, ?, ?)",
+                (pid, persona_id, user_text.strip(), assistant_text.strip(), time.time()),
+            )
         )
-        self.conn.commit()
         return pid
 
     def delete_style_rule(self, rule_id: str) -> bool:
-        cur = self.conn.execute("DELETE FROM style_rules WHERE id = ?", (rule_id,))
-        self.conn.commit()
-        return cur.rowcount > 0
+        return self._exec_write(
+            lambda: self.conn.execute("DELETE FROM style_rules WHERE id = ?", (rule_id,)).rowcount > 0
+        )
 
     def delete_corpus_pin(self, pin_id: str) -> bool:
-        cur = self.conn.execute("DELETE FROM corpus_pins WHERE id = ?", (pin_id,))
-        self.conn.commit()
-        return cur.rowcount > 0
+        return self._exec_write(
+            lambda: self.conn.execute("DELETE FROM corpus_pins WHERE id = ?", (pin_id,)).rowcount > 0
+        )
 
-    def delete_persona(self, persona_id: str) -> bool:
-        cur = self.conn.execute("DELETE FROM personas WHERE persona_id = ?", (persona_id,))
-        self.conn.commit()
-        return cur.rowcount > 0
+    def delete_persona(
+        self,
+        persona_id: str,
+        *,
+        confirm: bool = False,
+        purge_style_and_affect: bool = False,
+    ) -> bool:
+        """
+        删除人设卡（带保护）：
+        - confirm=False 时仅软归档，保留全部关联数据；
+        - confirm=True 时删除 personas 行并解除活跃指针，默认保留 memories 与 diaries 不做级联抹除。
+        """
+        if not confirm:
+            return self.archive_persona(persona_id)
+
+        def _op() -> bool:
+            with self.transaction():
+                cur = self.conn.execute(
+                    "DELETE FROM personas WHERE persona_id = ?", (persona_id,)
+                )
+                if self.get_state("active_persona") == persona_id:
+                    self.set_state("active_persona", "none")
+                if self.get_state("previous_persona") == persona_id:
+                    self.set_state("previous_persona", "none")
+                if purge_style_and_affect:
+                    self.conn.execute("DELETE FROM style_rules WHERE persona_id = ?", (persona_id,))
+                    self.conn.execute("DELETE FROM corpus_pins WHERE persona_id = ?", (persona_id,))
+                    self.conn.execute("DELETE FROM affect_states WHERE persona_id = ?", (persona_id,))
+                return cur.rowcount > 0
+
+        return self._exec_read(_op)
 
     def delete_affect_state(self, persona_id: str) -> bool:
-        cur = self.conn.execute("DELETE FROM affect_states WHERE persona_id = ?", (persona_id,))
-        self.conn.commit()
-        return cur.rowcount > 0
+        return self._exec_write(
+            lambda: self.conn.execute("DELETE FROM affect_states WHERE persona_id = ?", (persona_id,)).rowcount > 0
+        )
 
     # ---------- Affect States ----------
 
     def get_affect_raw(self, persona_id: str) -> dict[str, Any] | None:
-        row = self.conn.execute(
-            "SELECT * FROM affect_states WHERE persona_id = ?", (persona_id,)
-        ).fetchone()
-        if not row:
-            return None
-        return {
-            "persona_id": row["persona_id"],
-            "dims": json.loads(row["dims_json"]),
-            "affection": float(row["affection"]),
-            "guard": float(row["guard"]),
-            "last_reason": row["last_reason"],
-            "updated_at": float(row["updated_at"]),
-        }
+        def _op() -> dict[str, Any] | None:
+            row = self.conn.execute(
+                "SELECT * FROM affect_states WHERE persona_id = ?", (persona_id,)
+            ).fetchone()
+            if not row:
+                return None
+            return {
+                "persona_id": row["persona_id"],
+                "dims": json.loads(row["dims_json"]),
+                "affection": float(row["affection"]),
+                "guard": float(row["guard"]),
+                "last_reason": row["last_reason"],
+                "updated_at": float(row["updated_at"]),
+            }
+
+        return self._exec_read(_op)
 
     def save_affect_raw(
         self,
@@ -605,27 +960,22 @@ class AnimaStorage:
         updated_at: float | None = None,
     ) -> None:
         ts = updated_at if updated_at is not None else time.time()
-        self.conn.execute(
-            """
-            INSERT INTO affect_states(persona_id, dims_json, affection, guard, last_reason, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(persona_id) DO UPDATE SET
-                dims_json = excluded.dims_json,
-                affection = excluded.affection,
-                guard = excluded.guard,
-                last_reason = excluded.last_reason,
-                updated_at = excluded.updated_at
-            """,
-            (
-                persona_id,
-                json.dumps(dims, ensure_ascii=False),
-                affection,
-                guard,
-                last_reason,
-                ts,
-            ),
+        dims_s = json.dumps(dims, ensure_ascii=False)
+        self._exec_write(
+            lambda: self.conn.execute(
+                """
+                INSERT INTO affect_states(persona_id, dims_json, affection, guard, last_reason, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(persona_id) DO UPDATE SET
+                    dims_json = excluded.dims_json,
+                    affection = excluded.affection,
+                    guard = excluded.guard,
+                    last_reason = excluded.last_reason,
+                    updated_at = excluded.updated_at
+                """,
+                (persona_id, dims_s, affection, guard, last_reason, ts),
+            )
         )
-        self.conn.commit()
 
     # ---------- Diaries ----------
 
@@ -665,34 +1015,42 @@ class AnimaStorage:
         ts = float(created_at) if created_at is not None else now
         did = f"dia_{uuid.uuid4().hex[:12]}"
         clean_tags = [str(t).strip() for t in (tags or []) if str(t).strip()]
-        self.conn.execute(
-            """
-            INSERT INTO diaries (
-                id, owner_key, scenario, entry_date, title, content,
-                mood_snapshot_json, tags_json, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                did,
-                clean_owner,
-                scenario,
-                entry_date.strip(),
-                title.strip(),
-                clean_content,
-                json.dumps(mood_snapshot or {}, ensure_ascii=False),
-                json.dumps(clean_tags, ensure_ascii=False),
-                ts,
-                now,
-            ),
-        )
-        self.conn.commit()
-        rec = self.get_diary(did)
-        assert rec is not None
-        return rec
+        mood_s = json.dumps(mood_snapshot or {}, ensure_ascii=False)
+        tags_s = json.dumps(clean_tags, ensure_ascii=False)
+
+        def _op() -> DiaryRecord:
+            self.conn.execute(
+                """
+                INSERT INTO diaries (
+                    id, owner_key, scenario, entry_date, title, content,
+                    mood_snapshot_json, tags_json, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    did,
+                    clean_owner,
+                    scenario,
+                    entry_date.strip(),
+                    title.strip(),
+                    clean_content,
+                    mood_s,
+                    tags_s,
+                    ts,
+                    now,
+                ),
+            )
+            row = self.conn.execute("SELECT * FROM diaries WHERE id = ?", (did,)).fetchone()
+            assert row is not None
+            return self._row_to_diary(row)
+
+        return self._exec_write(_op)
 
     def get_diary(self, diary_id: str) -> DiaryRecord | None:
-        row = self.conn.execute("SELECT * FROM diaries WHERE id = ?", (diary_id,)).fetchone()
-        return self._row_to_diary(row) if row else None
+        def _op() -> DiaryRecord | None:
+            row = self.conn.execute("SELECT * FROM diaries WHERE id = ?", (diary_id,)).fetchone()
+            return self._row_to_diary(row) if row else None
+
+        return self._exec_read(_op)
 
     def list_diaries(
         self,
@@ -721,8 +1079,7 @@ class AnimaStorage:
         where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
         sql = f"SELECT * FROM diaries {where_sql} ORDER BY entry_date DESC, created_at DESC LIMIT ?"
         params.append(limit)
-        rows = self.conn.execute(sql, params).fetchall()
-        return [self._row_to_diary(r) for r in rows]
+        return self._exec_read(lambda: [self._row_to_diary(r) for r in self.conn.execute(sql, params).fetchall()])
 
     def update_diary(
         self,
@@ -733,40 +1090,45 @@ class AnimaStorage:
         tags: list[str] | None = None,
         entry_date: str | None = None,
     ) -> DiaryRecord | None:
-        existing = self.get_diary(diary_id)
-        if not existing:
-            return None
-        new_title = title.strip() if title is not None else existing.title
-        new_content = content.strip() if content is not None else existing.content
-        if not new_content:
-            raise ValueError("Diary content cannot be empty")
-        new_date = entry_date.strip() if entry_date is not None else existing.entry_date
-        new_tags = [str(t).strip() for t in tags if str(t).strip()] if tags is not None else existing.tags
-        self.conn.execute(
-            """
-            UPDATE diaries
-            SET title = ?, content = ?, tags_json = ?, entry_date = ?, updated_at = ?
-            WHERE id = ?
-            """,
-            (
-                new_title,
-                new_content,
-                json.dumps(new_tags, ensure_ascii=False),
-                new_date,
-                time.time(),
-                diary_id,
-            ),
-        )
-        self.conn.commit()
-        return self.get_diary(diary_id)
+        def _op() -> DiaryRecord | None:
+            existing = self.get_diary(diary_id)
+            if not existing:
+                return None
+            new_title = title.strip() if title is not None else existing.title
+            new_content = content.strip() if content is not None else existing.content
+            if not new_content:
+                raise ValueError("Diary content cannot be empty")
+            new_date = entry_date.strip() if entry_date is not None else existing.entry_date
+            new_tags = [str(t).strip() for t in tags if str(t).strip()] if tags is not None else existing.tags
+            self.conn.execute(
+                """
+                UPDATE diaries
+                SET title = ?, content = ?, tags_json = ?, entry_date = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    new_title,
+                    new_content,
+                    json.dumps(new_tags, ensure_ascii=False),
+                    new_date,
+                    time.time(),
+                    diary_id,
+                ),
+            )
+            return self.get_diary(diary_id)
+
+        return self._exec_write(_op)
 
     def delete_diary(self, diary_id: str) -> bool:
-        cur = self.conn.execute("DELETE FROM diaries WHERE id = ?", (diary_id,))
-        self.conn.commit()
-        return cur.rowcount > 0
+        return self._exec_write(
+            lambda: self.conn.execute("DELETE FROM diaries WHERE id = ?", (diary_id,)).rowcount > 0
+        )
 
     def count_diaries(self) -> dict[str, int]:
-        rows = self.conn.execute(
-            "SELECT owner_key, COUNT(*) as cnt FROM diaries GROUP BY owner_key"
-        ).fetchall()
-        return {r["owner_key"]: int(r["cnt"]) for r in rows}
+        def _op() -> dict[str, int]:
+            rows = self.conn.execute(
+                "SELECT owner_key, COUNT(*) as cnt FROM diaries GROUP BY owner_key"
+            ).fetchall()
+            return {r["owner_key"]: int(r["cnt"]) for r in rows}
+
+        return self._exec_read(_op)

@@ -349,12 +349,14 @@ class AnimaCoreTests(unittest.TestCase):
         self.assertEqual(upd_res["result"]["structuredContent"]["memory"]["tier"], "core")
 
     def test_http_web_ui_server(self) -> None:
+        import re
         import threading
+        import urllib.error
         import urllib.request
         from anima_core.web_ui import create_http_server
 
         self.engine.remember("Web UI 本地 HTTP 服务测试", scope="shared_work")
-        server = create_http_server(host="127.0.0.1", port=0, engine=self.engine)
+        server = create_http_server(host="127.0.0.1", port=0, engine=self.engine, max_body_bytes=4096)
         port = server.server_address[1]
         t = threading.Thread(target=server.serve_forever, daemon=True)
         t.start()
@@ -363,11 +365,61 @@ class AnimaCoreTests(unittest.TestCase):
                 self.assertEqual(resp.status, 200)
                 html = resp.read().decode("utf-8")
                 self.assertIn("Anima Core 工作台", html)
+                m = re.search(r'<meta name="anima-token" content="([^"]+)"', html)
+                self.assertIsNotNone(m)
+                assert m is not None
+                token = m.group(1)
 
+            # 1. 缺失或错误 Token 必须返回 403
+            for bad_headers in [
+                {"Content-Type": "application/json"},
+                {"Content-Type": "application/json", "X-Anima-Token": "wrong-token"},
+                {
+                    "Content-Type": "application/json",
+                    "X-Anima-Token": token,
+                    "Origin": "https://evil.example",
+                },
+                {
+                    "Content-Type": "application/json",
+                    "X-Anima-Token": token,
+                    "Origin": "null",
+                },
+                {
+                    "Content-Type": "application/json",
+                    "X-Anima-Token": token,
+                    "Host": "evil.example:8765",
+                },
+            ]:
+                bad_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/call",
+                    data=json.dumps({"action": "recall_test", "payload": {"query": "HTTP 服务"}}).encode("utf-8"),
+                    headers=bad_headers,
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(bad_req)
+                self.assertEqual(ctx.exception.code, 403)
+
+            # 2. 超大请求体返回 413
+            oversize_req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/call",
+                data=json.dumps({"action": "recall_test", "payload": {"query": "x" * 5000}}).encode("utf-8"),
+                headers={"Content-Type": "application/json", "X-Anima-Token": token},
+                method="POST",
+            )
+            with self.assertRaises(urllib.error.HTTPError) as ctx_big:
+                urllib.request.urlopen(oversize_req)
+            self.assertEqual(ctx_big.exception.code, 413)
+
+            # 3. 合法同源 + 正确 Token 正常放行
             req = urllib.request.Request(
                 f"http://127.0.0.1:{port}/api/call",
                 data=json.dumps({"action": "recall_test", "payload": {"query": "HTTP 服务"}}).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
+                headers={
+                    "Content-Type": "application/json",
+                    "X-Anima-Token": token,
+                    "Origin": f"http://127.0.0.1:{port}",
+                },
                 method="POST",
             )
             with urllib.request.urlopen(req) as resp:
@@ -623,6 +675,217 @@ class AnimaCoreTests(unittest.TestCase):
             check=True,
         )
         self.assertEqual(json.loads(p_stop.stdout), {})
+
+    def test_sqlite_concurrency_multithread_and_multiprocess(self) -> None:
+        import threading
+
+        # 1. 多线程共享同一 AnimaEngine 并发读写
+        errors: list[Exception] = []
+
+        def worker(tid: int) -> None:
+            try:
+                for i in range(10):
+                    self.engine.remember(
+                        f"多线程测试记忆-{tid}-{i}",
+                        scope="shared_work",
+                        skip_duplicate_check=True,
+                        compute_embedding=False,
+                    )
+                    if i % 3 == 0:
+                        self.engine.storage.list_memories(scopes=["shared_work"], limit=20)
+            except Exception as exc:
+                errors.append(exc)
+
+        threads = [threading.Thread(target=worker, args=(idx,)) for idx in range(4)]
+        for th in threads:
+            th.start()
+        for th in threads:
+            th.join()
+        self.assertEqual(errors, [])
+        mems = self.engine.storage.list_memories(scopes=["shared_work"], limit=200)
+        self.assertEqual(sum(1 for m in mems if m.text.startswith("多线程测试记忆-")), 40)
+
+        # 2. 多进程同时写入同一个 SQLite 数据库
+        child_script = (
+            "import os, sys\n"
+            "sys.path.insert(0, os.environ['PROJ_ROOT'])\n"
+            "from anima_core.engine import AnimaEngine\n"
+            "from anima_core.config import AnimaConfig\n"
+            "cfg = AnimaConfig(data_dir=os.environ['ANIMA_DATA_DIR'], embedding_enabled=False)\n"
+            "eng = AnimaEngine(cfg)\n"
+            "pid = os.environ['WORKER_TAG']\n"
+            "for i in range(12):\n"
+            "    eng.remember(f'多进程记录-{pid}-{i}', scope='shared_work', skip_duplicate_check=True, compute_embedding=False)\n"
+            "eng.close()\n"
+        )
+        procs = []
+        for tag in ("p1", "p2"):
+            env = dict(os.environ)
+            env["PROJ_ROOT"] = str(PROJECT_ROOT)
+            env["ANIMA_DATA_DIR"] = str(self.data_dir)
+            env["WORKER_TAG"] = tag
+            env["PYTHONUTF8"] = "1"
+            procs.append(
+                subprocess.Popen(
+                    [sys.executable, "-c", child_script],
+                    env=env,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                )
+            )
+        for p in procs:
+            _, stderr = p.communicate(timeout=20)
+            self.assertEqual(p.returncode, 0, msg=stderr)
+
+        mems_after = self.engine.storage.list_memories(scopes=["shared_work"], limit=200)
+        self.assertEqual(sum(1 for m in mems_after if m.text.startswith("多进程记录-")), 24)
+
+    def test_transaction_rollback_on_failure(self) -> None:
+        class BoomError(RuntimeError):
+            pass
+
+        self.engine.remember("事务前初始记录", scope="shared_user", compute_embedding=False)
+        with self.assertRaises(BoomError):
+            with self.engine.storage.transaction():
+                self.engine.storage.insert_memory(
+                    text="半截不应落库的记录",
+                    scope="shared_user",
+                    source="test",
+                )
+                raise BoomError("Simulated mid-transaction failure")
+
+        mems = self.engine.storage.list_memories(scopes=["shared_user"], limit=50)
+        self.assertTrue(any(m.text == "事务前初始记录" for m in mems))
+        self.assertFalse(any(m.text == "半截不应落库的记录" for m in mems))
+
+    def test_database_backup_restore_and_migration_guard(self) -> None:
+        import sqlite3
+        from anima_core.storage import AnimaStorage, SCHEMA_VERSION
+
+        self.engine.upsert_persona(persona_id="bak-p", display_name="备份角色", prompt_text="测试人设")
+        self.engine.remember("必须能恢复的记忆", scope="persona", persona_id="bak-p", compute_embedding=False)
+        self.engine.switch_scenario("daily", "bak-p")
+        self.engine.write_diary("今天做了备份演练", title="备份日志")
+
+        bak_info = self.engine.backup_data(label="test")
+        bak_path = Path(bak_info["db_backup"])
+        self.assertTrue(bak_path.exists())
+        self.assertIsNotNone(bak_info["diaries_backup"])
+        self.assertTrue(Path(bak_info["diaries_backup"]).exists())
+
+        # 破坏性篡改当前库
+        for m in self.engine.storage.list_memories(include_archived=True, limit=100):
+            self.engine.storage.delete_memory(m.id)
+        for d in self.engine.storage.list_diaries(limit=100):
+            self.engine.storage.delete_diary(d.id)
+        self.assertEqual(self.engine.storage.list_memories(limit=100), [])
+
+        # 从备份恢复并验证数据完整性
+        res = self.engine.restore_database(bak_path)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["counts"]["memories"], 1)
+        self.assertEqual(res["counts"]["personas"], 1)
+        self.assertEqual(res["counts"]["diaries"], 1)
+        restored_mems = self.engine.storage.list_memories(scopes=["persona"], persona_id="bak-p")
+        self.assertEqual(restored_mems[0].text, "必须能恢复的记忆")
+
+        # 测试 Schema 迁移前自动备份，且备份失败时禁止迁移
+        legacy_db = Path(self.tmp.name) / "legacy_v1.db"
+        raw_conn = sqlite3.connect(str(legacy_db))
+        raw_conn.executescript(
+            """
+            CREATE TABLE memories (
+                id TEXT PRIMARY KEY, scope TEXT NOT NULL, persona_id TEXT, tier TEXT NOT NULL DEFAULT 'long_term',
+                text TEXT NOT NULL, tags_json TEXT NOT NULL DEFAULT '[]', importance REAL NOT NULL DEFAULT 0.6,
+                confidence REAL NOT NULL DEFAULT 1.0, emotion_tag TEXT, source TEXT NOT NULL DEFAULT 'manual',
+                created_at REAL NOT NULL, updated_at REAL NOT NULL, last_recalled_at REAL,
+                recall_count INTEGER NOT NULL DEFAULT 0, expires_at REAL, archived INTEGER NOT NULL DEFAULT 0,
+                superseded_by TEXT, embedding BLOB
+            );
+            CREATE TABLE personas (
+                persona_id TEXT PRIMARY KEY, display_name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '',
+                prompt_text TEXT NOT NULL DEFAULT '', corpus_json TEXT NOT NULL DEFAULT '[]',
+                affect_baseline_json TEXT NOT NULL DEFAULT '{}', created_at REAL NOT NULL, updated_at REAL NOT NULL
+            );
+            CREATE TABLE style_rules (id TEXT PRIMARY KEY, persona_id TEXT NOT NULL, rule TEXT NOT NULL, created_at REAL NOT NULL);
+            CREATE TABLE corpus_pins (id TEXT PRIMARY KEY, persona_id TEXT NOT NULL, user_text TEXT NOT NULL, assistant_text TEXT NOT NULL, created_at REAL NOT NULL);
+            CREATE TABLE affect_states (persona_id TEXT PRIMARY KEY, dims_json TEXT NOT NULL, affection REAL NOT NULL DEFAULT 0.45, guard REAL NOT NULL DEFAULT 0.35, last_reason TEXT NOT NULL DEFAULT '', updated_at REAL NOT NULL);
+            CREATE TABLE runtime_state (key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at REAL NOT NULL);
+            CREATE TABLE diaries (id TEXT PRIMARY KEY, owner_key TEXT NOT NULL, scenario TEXT NOT NULL, entry_date TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', content TEXT NOT NULL, mood_snapshot_json TEXT NOT NULL DEFAULT '{}', tags_json TEXT NOT NULL DEFAULT '[]', created_at REAL NOT NULL, updated_at REAL NOT NULL);
+            INSERT INTO personas VALUES ('old-p', '老角色', '', '设定', '[]', '{}', 1.0, 1.0);
+            INSERT INTO memories(id, scope, persona_id, tier, text, created_at, updated_at) VALUES ('m1', 'shared_user', NULL, 'long_term', '老记忆不许丢', 1.0, 1.0);
+            """
+        )
+        raw_conn.commit()
+        raw_conn.close()
+
+        with patch.object(AnimaStorage, "backup_to", side_effect=OSError("disk full")):
+            with self.assertRaises(RuntimeError):
+                AnimaStorage(legacy_db)
+
+        # 失败后库未被改动，依然保持 user_version == 0 且无 archived 列
+        chk_conn = sqlite3.connect(str(legacy_db))
+        cols_before = {r[1] for r in chk_conn.execute("PRAGMA table_info(personas)").fetchall()}
+        self.assertNotIn("archived", cols_before)
+        chk_conn.close()
+
+        # 恢复备份能力后正常迁移，自动生成 pre_v2 备份且老数据完整保留
+        migrated = AnimaStorage(legacy_db)
+        try:
+            ver = int(migrated.conn.execute("PRAGMA user_version").fetchone()[0])
+            self.assertEqual(ver, SCHEMA_VERSION)
+            self.assertIsNotNone(migrated.get_persona("old-p"))
+            self.assertEqual(migrated.get_memory("m1").text, "老记忆不许丢")
+            pre_baks = list((legacy_db.parent / "backups").glob("anima.pre_v2.*.db"))
+            self.assertGreaterEqual(len(pre_baks), 1)
+        finally:
+            migrated.close()
+
+    def test_persona_delete_protection_and_archive(self) -> None:
+        from anima_core.workbench import handle_workbench_action
+
+        self.engine.upsert_persona(persona_id="guard-p", display_name="受保护角色", prompt_text="测试")
+        self.engine.switch_scenario("daily", "guard-p")
+        self.engine.remember("重要记忆不可误删", scope="persona", persona_id="guard-p", compute_embedding=False)
+        self.engine.personas.add_style_rule("guard-p", "保持克制冷静")
+        self.engine.write_diary("不能被级联删掉的日记", title="重要日记")
+
+        # 1. 默认 delete_persona 走软归档，保留记忆与日记，解除活跃引用
+        arch_res = handle_workbench_action(self.engine, "delete_persona", {"persona_id": "guard-p"})
+        self.assertTrue(arch_res["ok"])
+        self.assertEqual(arch_res["mode"], "archived")
+        self.assertTrue(arch_res["was_active"])
+        self.assertEqual(self.engine.personas.get_active_persona_id(), "none")
+        self.assertEqual([p.persona_id for p in self.engine.storage.list_personas()], [])
+        self.assertEqual(len(self.engine.storage.list_memories(scopes=["persona"], persona_id="guard-p")), 1)
+        self.assertEqual(len(self.engine.storage.list_diaries(owner_key="guard-p")), 1)
+
+        # 2. 支持从归档恢复
+        rest_res = handle_workbench_action(self.engine, "restore_persona", {"persona_id": "guard-p"})
+        self.assertTrue(rest_res["ok"])
+        self.assertEqual([p.persona_id for p in self.engine.storage.list_personas()], ["guard-p"])
+
+        # 3. hard_delete 缺乏 confirm_persona_id 二次确认时必须拒绝
+        with self.assertRaises(ValueError):
+            handle_workbench_action(
+                self.engine,
+                "delete_persona",
+                {"persona_id": "guard-p", "hard_delete": True, "confirm_persona_id": "wrong-id"},
+            )
+        self.assertIsNotNone(self.engine.storage.get_persona("guard-p"))
+
+        # 4. 正确二次确认后删除人设卡，但仍保留关联记忆与日记不被级联误删
+        hard_res = handle_workbench_action(
+            self.engine,
+            "delete_persona",
+            {"persona_id": "guard-p", "hard_delete": True, "confirm_persona_id": "guard-p"},
+        )
+        self.assertTrue(hard_res["ok"])
+        self.assertEqual(hard_res["mode"], "hard_deleted")
+        self.assertIsNone(self.engine.storage.get_persona("guard-p"))
+        self.assertEqual(len(self.engine.storage.list_memories(scopes=["persona"], persona_id="guard-p")), 1)
+        self.assertEqual(len(self.engine.storage.list_diaries(owner_key="guard-p")), 1)
 
 
 if __name__ == "__main__":

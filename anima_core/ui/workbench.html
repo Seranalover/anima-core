@@ -795,9 +795,14 @@
         const txt = res && res.content && res.content[0] && res.content[0].text;
         return txt ? JSON.parse(txt) : {};
       } else {
+        const tokenMeta = document.querySelector('meta[name="anima-token"]');
+        const headers = { "Content-Type": "application/json" };
+        if (tokenMeta && tokenMeta.content) {
+          headers["X-Anima-Token"] = tokenMeta.content;
+        }
         const resp = await fetch("/api/call", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers,
           body: JSON.stringify({ action, payload }),
         });
         const json = await resp.json();
@@ -1534,9 +1539,13 @@
     document.getElementById("btn-del-persona").onclick = async () => {
       const pid = document.getElementById("per-select").value;
       if (!pid) return;
+      const p = (state.dashboard?.personas || []).find((x) => x.persona_id === pid);
+      const cnt = p?.related_counts || {};
+      const msg = `确定归档人设 "${pid}" 吗？\n（将保留其关联的 ${cnt.total_memories || 0} 条记忆、${cnt.diaries || 0} 篇日记与风格规则，仅隐藏人设卡并解除激活，之后仍可恢复）`;
+      if (!window.confirm(msg)) return;
       try {
-        await callAction("delete_persona", { persona_id: pid });
-        showToast(`已删除人设 ${pid}`);
+        await callAction("delete_persona", { persona_id: pid, hard_delete: false });
+        showToast(`已归档人设 ${pid}（记忆与日记已完整保留）`);
         await refreshDashboard();
       } catch (e) { showToast(e.message, true); }
     };

@@ -3,18 +3,24 @@
 from __future__ import annotations
 
 import argparse
+import hmac
+import html as html_lib
 import json
 import os
+import secrets
 import webbrowser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from .engine import AnimaEngine
 from .workbench import handle_workbench_action
 
 UI_HTML_PATH = Path(__file__).resolve().parent / "ui" / "workbench.html"
+MAX_BODY_BYTES = 2 * 1024 * 1024  # 2 MiB
+_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
 def get_workbench_html() -> str:
@@ -23,16 +29,65 @@ def get_workbench_html() -> str:
     return target.read_text(encoding="utf-8")
 
 
+def _extract_hostname(host_header: str) -> str:
+    raw = host_header.strip()
+    if not raw:
+        return ""
+    if raw.startswith("["):
+        end = raw.find("]")
+        return raw[1:end].lower() if end != -1 else ""
+    return raw.rsplit(":", 1)[0].lower()
+
+
+def _inject_meta_token(html_text: str, token: str) -> str:
+    meta = f'<meta name="anima-token" content="{html_lib.escape(token, quote=True)}">'
+    if "</head>" in html_text:
+        return html_text.replace("</head>", f"  {meta}\n</head>", 1)
+    return meta + "\n" + html_text
+
+
 def create_http_server(
     host: str = "127.0.0.1",
     port: int = 8765,
     engine: AnimaEngine | None = None,
+    *,
+    max_body_bytes: int = MAX_BODY_BYTES,
 ) -> ThreadingHTTPServer:
     shared_engine = engine or AnimaEngine()
+    auth_token = secrets.token_urlsafe(24)
+    bind_host_norm = host.strip().lower()
+    allowed_hosts = set(_LOOPBACK_HOSTS) if bind_host_norm in _LOOPBACK_HOSTS else {bind_host_norm, *_LOOPBACK_HOSTS}
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             return
+
+        def _is_valid_host(self) -> bool:
+            host_hdr = self.headers.get("Host") or ""
+            hostname = _extract_hostname(host_hdr)
+            return bool(hostname) and hostname in allowed_hosts
+
+        def _is_valid_origin(self) -> bool:
+            server_port = self.server.server_address[1]  # type: ignore[index]
+            for hdr_name in ("Origin", "Referer"):
+                raw = (self.headers.get(hdr_name) or "").strip()
+                if not raw:
+                    continue
+                if raw.lower() == "null":
+                    return False
+                parsed = urlparse(raw)
+                if parsed.scheme not in ("http", "https"):
+                    return False
+                hostname = (parsed.hostname or "").lower()
+                if hostname not in allowed_hosts:
+                    return False
+                if parsed.port is not None and parsed.port != server_port:
+                    return False
+            return True
+
+        def _has_valid_token(self) -> bool:
+            provided = (self.headers.get("X-Anima-Token") or "").strip()
+            return bool(provided) and hmac.compare_digest(provided, auth_token)
 
         def _send_json(self, status: int, data: Any) -> None:
             raw = json.dumps(data, ensure_ascii=False).encode("utf-8")
@@ -40,17 +95,24 @@ def create_http_server(
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             self.wfile.write(raw)
 
         def do_GET(self) -> None:  # noqa: N802
+            if not self._is_valid_host():
+                self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "Forbidden host"})
+                return
             path = self.path.split("?", 1)[0]
             if path in ("/", "/index.html"):
-                html = get_workbench_html().encode("utf-8")
+                html = _inject_meta_token(get_workbench_html(), auth_token).encode("utf-8")
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(html)))
                 self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("X-Frame-Options", "SAMEORIGIN")
+                self.send_header("Cross-Origin-Resource-Policy", "same-origin")
                 self.end_headers()
                 self.wfile.write(html)
                 return
@@ -60,12 +122,35 @@ def create_http_server(
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
         def do_POST(self) -> None:  # noqa: N802
+            if not self._is_valid_host():
+                self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "Forbidden host"})
+                return
+            if not self._is_valid_origin():
+                self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "Cross-origin request rejected"})
+                return
+            if not self._has_valid_token():
+                self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "Missing or invalid X-Anima-Token"})
+                return
             path = self.path.split("?", 1)[0]
             if path != "/api/call":
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
                 return
+            raw_len = (self.headers.get("Content-Length") or "0").strip()
             try:
-                length = int(self.headers.get("Content-Length", "0"))
+                length = int(raw_len)
+            except ValueError:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Invalid Content-Length"})
+                return
+            if length < 0:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Negative Content-Length"})
+                return
+            if length > max_body_bytes:
+                self._send_json(
+                    HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                    {"ok": False, "error": f"Payload exceeds {max_body_bytes} bytes limit"},
+                )
+                return
+            try:
                 body = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
                 req = json.loads(body)
                 action = req.get("action") or ""
@@ -77,6 +162,7 @@ def create_http_server(
 
     server = ThreadingHTTPServer((host, port), Handler)
     server.anima_engine = shared_engine  # type: ignore[attr-defined]
+    server.auth_token = auth_token  # type: ignore[attr-defined]
     return server
 
 
