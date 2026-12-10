@@ -1,0 +1,24 @@
+# Virtual environments & Python caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+
+# Local runtime data, SQLite databases, diaries & downloaded ONNX models
+.anima-core/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.log
+
+# IDE / OS junk
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

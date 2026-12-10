@@ -1,0 +1,134 @@
+"""场景模式（daily / rp / work）与人设管理引擎。"""
+
+from __future__ import annotations
+
+import hashlib
+
+from .storage import VALID_SCENARIOS, AnimaStorage, PersonaProfile
+from .tokenizer import bm25_rank, jaccard_similarity
+
+WORK_DISCIPLINE = (
+    "[工作学习模式] 当前处于工作与学习场景：保持冷静、严谨、直接的工程/学术交流风格，"
+    "屏蔽角色扮演口癖、括号动作与情绪化修饰；优先参考工作学习记忆（shared_work）与技术事实。"
+)
+
+WORK_ON_DUTY_DISCIPLINE = (
+    "〔工作态收束〕现在是同一个你在处理工作与学习正事，不是换了个人："
+    "收起括号动作、撒娇和无意义的闲聊起哄，把重心放在准确判断与高效推进上；"
+    "保留你原本的性格底色、判断原则和你们之间关于工作/沟通的约定，用平实自然的口吻把道理和结论讲清楚。"
+)
+
+PERSONA_DISCIPLINES = (
+    "〔说话人契约〕处于日常/角色场景时，第一句即进入人设口吻，不用通用客服套话。"
+    "若讨论具体代码或技术报错，思考和代码块内容保持准确朴素，仅自然语言保留语气。"
+)
+
+
+def _stable_sample_corpus(
+    corpus: list[dict[str, str]], count: int, seed: str
+) -> list[dict[str, str]]:
+    if count <= 0 or not corpus:
+        return []
+    if len(corpus) <= count:
+        return list(corpus)
+    scored = []
+    for idx, item in enumerate(corpus):
+        digest = hashlib.sha256(f"{seed}:{idx}:{item.get('assistant', '')}".encode("utf-8")).hexdigest()
+        scored.append((digest, item))
+    scored.sort(key=lambda x: x[0])
+    return [item for _, item in scored[:count]]
+
+
+class PersonaManager:
+    """管理场景切换、人设激活、风格规则去重与少样本衰减采样。"""
+
+    def __init__(self, storage: AnimaStorage) -> None:
+        self.storage = storage
+
+    def get_active_scenario(self, default: str = "work") -> str:
+        val = self.storage.get_state("active_scenario", default)
+        return val if val in VALID_SCENARIOS else default
+
+    def set_active_scenario(self, scenario: str) -> str:
+        if scenario not in VALID_SCENARIOS:
+            raise ValueError(f"scenario must be one of {sorted(VALID_SCENARIOS)}")
+        self.storage.set_state("active_scenario", scenario)
+        return scenario
+
+    def get_active_persona_id(self, default: str = "none") -> str:
+        val = self.storage.get_state("active_persona", default)
+        return str(val) if val else default
+
+    def set_active_persona_id(self, persona_id: str) -> str:
+        prev = self.get_active_persona_id()
+        if prev != persona_id:
+            self.storage.set_state("previous_persona", prev)
+        self.storage.set_state("active_persona", persona_id)
+        return persona_id
+
+    def add_style_rule(self, persona_id: str, rule: str) -> tuple[str, bool]:
+        """写入风格规则；语义近似时替换旧条而不是堆叠。返回 (id, replaced)。"""
+        clean = rule.strip()
+        if not clean:
+            raise ValueError("rule cannot be empty")
+        existing = self.storage.list_style_rules(persona_id)
+        for item in existing:
+            if jaccard_similarity(item["rule"], clean) >= 0.55 or clean in item["rule"] or item["rule"] in clean:
+                rid = self.storage.add_style_rule(persona_id, clean, replace_id=item["id"])
+                return rid, True
+        rid = self.storage.add_style_rule(persona_id, clean)
+        return rid, False
+
+    def build_contract_prompt(self, scenario: str, persona: PersonaProfile | None) -> str:
+        """构建会话初始化时的稳定契约段。"""
+        if persona is None or persona.persona_id == "none":
+            return WORK_DISCIPLINE if scenario == "work" else ""
+
+        if scenario == "work":
+            parts = [
+                f"【当前激活人设：{persona.display_name}（{persona.persona_id}）· 工作态】",
+                persona.prompt_text.strip(),
+                WORK_ON_DUTY_DISCIPLINE,
+            ]
+            return "\n\n".join(p for p in parts if p)
+
+        parts = [
+            f"【当前激活人设：{persona.display_name}（{persona.persona_id}）】",
+            persona.prompt_text.strip(),
+            PERSONA_DISCIPLINES,
+        ]
+        return "\n\n".join(p for p in parts if p)
+
+    def select_style_and_samples(
+        self,
+        *,
+        persona: PersonaProfile | None,
+        query: str,
+        turn_index: int = 0,
+        style_limit: int = 5,
+        sample_base: int = 4,
+        sample_min: int = 1,
+        session_seed: str = "default",
+    ) -> tuple[list[str], list[dict[str, str]]]:
+        if persona is None or persona.persona_id == "none":
+            return [], []
+
+        rules = self.storage.list_style_rules(persona.persona_id)
+        chosen_rules: list[str] = []
+        if rules:
+            if query.strip():
+                ranked = bm25_rank(query, rules, lambda r: r["rule"])
+                chosen_rules = [r["rule"] for r, _ in ranked[:style_limit]]
+            if len(chosen_rules) < min(2, len(rules)):
+                for r in rules[-style_limit:]:
+                    if r["rule"] not in chosen_rules:
+                        chosen_rules.append(r["rule"])
+                    if len(chosen_rules) >= style_limit:
+                        break
+
+        # 少样本随对话轮次衰减，降低长会话 Token 开销
+        target_samples = max(sample_min, sample_base - max(0, turn_index))
+        pins = self.storage.list_corpus_pins(persona.persona_id, limit=target_samples)
+        remain = max(0, target_samples - len(pins))
+        base_samples = _stable_sample_corpus(persona.corpus, remain, f"{session_seed}:{persona.persona_id}")
+        return chosen_rules, [*pins, *base_samples]

@@ -1,0 +1,296 @@
+# Anima Core 系统架构与技术文档
+
+> 版本：`0.1.0`  
+> 项目目录：`<WORKSPACE_ROOT>/anima-core`  
+> 运行数据目录：`<WORKSPACE_ROOT>/.anima-core`（可通过 `ANIMA_DATA_DIR` 覆盖）
+
+---
+
+## 1. 系统定位与设计原则
+
+**Anima Core** 是一套平台无关的 AI 记忆、混合检索、多维情感与场景隔离人设引擎。当前通过 **MCP Server + 生命周期 Hooks + Rules** 接入 **Antigravity** 试跑，后续可直接包裹一层 Cordis 适配器移植回 **DeepSeek Harness (`dsh`)**。
+
+核心设计原则：
+1. **内核与宿主解耦**：业务逻辑全部收口在 `anima_core/`，不耦合 Antigravity 或 DSH 的具体运行时 API；`hooks/` 与 `mcp_server.py` 只是薄适配层。
+2. **工作与陪伴彻底隔离**：将记忆与行为拆为 `work`（工作学习）、`daily`（日常对话）、`rp`（角色扮演）三类场景，工作模式下强制剥离角色口癖、括号动作和情绪波动。
+3. **无上限演进与防丢机制**：打破传统插件 30 条记忆上限与 FIFO 硬挤出机制，支持 `supersede_id` 新旧覆盖归档与过期软归档。
+4. **本地离线与可降级检索**：采用“标准 BM25 + 本地轻量 ONNX 句向量”混合检索；即使未下载或禁用了向量模型，也能毫秒级无缝退回纯 BM25，绝不阻塞对话。
+
+---
+
+## 2. 整体架构与运行流
+
+```mermaid
+flowchart TB
+    subgraph AGY["Antigravity 宿主层"]
+        SS["SessionStart Hook"]
+        PI["PreInvocation Hook (invocationNum == 0)"]
+        ST["Stop Hook"]
+        MCP["Stdio MCP Client"]
+    end
+
+    subgraph ADAPT["适配层"]
+        HSS["hooks/session_start.py"]
+        HPI["hooks/pre_invocation.py"]
+        HST["hooks/stop.py"]
+        MCPS["anima_core/mcp_server.py"]
+    end
+
+    subgraph CORE["Anima Core 引擎 (engine.py)"]
+        PM["PersonaManager\n(场景/人设/风格/语料)"]
+        AE["AffectEngine\n(10维情感状态机)"]
+        HR["Hybrid Recall\n(BM25 + ONNX + RRF)"]
+        IMP["DSH Read-Only Importer"]
+    end
+
+    subgraph DATA["本地持久化 (<WORKSPACE_ROOT>/.anima-core)"]
+        DB[("SQLite WAL\nanima.db")]
+        ONNX["Xenova/bge-small-zh-v1.5\n(model_quantized.onnx)"]
+    end
+
+    SS --> HSS --> PM
+    PI --> HPI --> HR & AE & PM
+    ST --> HST --> AE
+    MCP --> MCPS --> CORE
+
+    PM & AE & HR & IMP --> DB
+    HR --> ONNX
+```
+
+### 单轮对话生命周期
+
+```mermaid
+sequenceDiagram
+    participant U as 用户
+    participant Hook as PreInvocation / Stop
+    participant Core as AnimaEngine
+    participant LLM as 模型 (Agent)
+    participant MCP as Anima MCP Server
+
+    Note over Hook,Core: 会话开始时 SessionStart 注入契约与 core 档案
+    U->>Hook: 发送消息 (invocationNum = 0)
+    Hook->>Core: build_turn_context(userInput, turnIndex)
+    Core->>Core: 场景路由 + BM25/ONNX RRF 检索 + 情绪半衰期计算
+    Core-->>Hook: 精简快照 (Top-5 记忆 + 心理底色 + 风格约定)
+    Hook-->>LLM: injectSteps (systemMessage)
+    LLM->>MCP: (按需) anima_remember / anima_update_affect / anima_switch_mode
+    MCP-->>LLM: 执行结果 JSON
+    LLM-->>U: 输出回复
+    Note over Hook,Core: 轮次正常结束 (NO_TOOL_CALL)
+    Hook->>Core: Stop Hook 调用 process_turn_end(userInput)
+    Core->>Core: 快速正则感知明显情绪触发并落盘
+```
+
+---
+
+## 3. 目录结构与模块职责
+
+```text
+<WORKSPACE_ROOT>/anima-core/
+├── anima_core/
+│   ├── __init__.py       # 对外导出 AnimaEngine, AnimaConfig
+│   ├── config.py         # 路径解析、环境变量与 config.json 加载
+│   ├── storage.py        # SQLite WAL 持久化层与 6 张核心表封装
+│   ├── tokenizer.py      # 中英文混合分词、Jaccard 去重、标准 BM25 打分
+│   ├── embeddings.py     # 本地 ONNX 句向量推理 (Xenova/bge-small-zh-v1.5)
+│   ├── retrieval.py      # BM25 + 向量 RRF 融合、时间鲜活度与重要度加权
+│   ├── affect.py         # Plutchik 8 维情绪 + 好感/架子状态机
+│   ├── persona.py        # work/daily/rp 场景隔离、风格去重、语料衰减采样
+│   ├── diary.py          # 日记管理与 SQLite/Markdown 双写同步
+│   ├── importer.py       # DSH 只读迁移器 (Lume / 鱼的记忆 / 飞鱼情绪)
+│   ├── engine.py         # 统一门面 AnimaEngine
+│   ├── workbench.py      # 前端工作台共享动作分发器
+│   ├── web_ui.py         # 独立本地 HTTP Web 服务
+│   ├── ui/workbench.html # 双端复用零构建管理前端 (MCP App + HTTP)
+│   └── mcp_server.py     # 零外部依赖 JSON-RPC 2.0 Stdio MCP Server (含 ui:// 资源)
+├── hooks/
+│   ├── session_start.py  # SessionStart 钩子：注入激活人设契约与 core 档案
+│   ├── pre_invocation.py # PreInvocation 钩子：首步防抖注入记忆与情绪快照
+│   └── stop.py           # Stop 钩子：轮次结束非阻塞快速情绪感知
+├── plugin/               # Antigravity 插件模板源文件
+│   ├── plugin.json
+│   └── rules/AGENTS.md   # 约束模型何时切换场景、主动记忆与微调情绪
+├── scripts/
+│   ├── download_model.py     # 下载并校验 ONNX 量化模型
+│   ├── import_dsh_readonly.py# 执行只读复制导入 ~/.dsh 测试数据
+│   └── install_agy_plugin.py # 生成并安装插件到 ~/.gemini/config/plugins/anima-core
+├── docs/
+│   └── SYSTEM.md         # 本文档
+├── tests/
+│   └── test_anima_core.py# 单元测试与端到端集成测试
+├── .venv/                # 独立 Python 虚拟环境 (含 onnxruntime==1.20.1)
+└── pyproject.toml
+```
+
+运行时数据目录 `<WORKSPACE_ROOT>/.anima-core/` 结构：
+
+```text
+<WORKSPACE_ROOT>/.anima-core/
+├── anima.db                          # SQLite 主数据库 (含 WAL 日志)
+├── config.json                       # 可选配置文件
+└── models/
+    └── Xenova--bge-small-zh-v1.5/    # 本地缓存的 ONNX 量化模型与分词器
+        ├── tokenizer.json
+        └── onnx/model_quantized.onnx
+```
+
+---
+
+## 4. 核心子系统详解
+
+### 4.1 双作用域与分层存储（`storage.py`）
+
+数据库开启 `PRAGMA journal_mode=WAL` 与 `PRAGMA synchronous=NORMAL`，包含 6 张表：
+
+| 表名 | 作用 | 关键字段 |
+| :--- | :--- | :--- |
+| `memories` | 记忆条目与向量 | `id`, `scope`, `persona_id`, `tier`, `text`, `tags_json`, `importance`, `expires_at`, `archived`, `superseded_by`, `embedding` (`float32` BLOB) |
+| `personas` | 角色卡与情绪基线 | `persona_id`, `display_name`, `description`, `prompt_text`, `corpus_json`, `affect_baseline_json` |
+| `style_rules` | 习得风格约定 | `id`, `persona_id`, `rule`, `created_at` |
+| `corpus_pins` | 用户认可的高质量回复样本 | `id`, `persona_id`, `user_text`, `assistant_text`, `created_at` |
+| `affect_states` | 当前多维情绪快照 | `persona_id`, `dims_json`, `affection`, `guard`, `last_reason`, `updated_at` |
+| `runtime_state` | 全局运行状态 KV | `key`（如 `active_scenario`, `active_persona`, `previous_persona`）, `value_json` |
+| `diaries` | 角色日记与工作日志 | `id`, `owner_key`, `scenario`, `entry_date`, `title`, `content`, `mood_snapshot_json`, `tags_json` |
+
+**作用域（`scope`）划分**：
+- `shared_user`：用户个人情况、习惯、长期背景（跨人设共享）。
+- `shared_work`：项目架构、代码踩坑、学习笔记（`work` 模式高优检索）。
+- `persona`：仅属于某个 `persona_id` 的双方关系、专属称呼与剧情约定（严格隔离）。
+
+**生命周期分层（`tier`）**：
+- `core`：核心身份与底线约定，在 `SessionStart` 恒定加载，不因时间衰减。
+- `long_term`：长期事实，写入时经 `jaccard_similarity >= 0.78` 去重，更新时用 `supersede_id` 将旧条置为 `archived = 1` 并记录 `superseded_by`。
+- `episodic`：情景事件，默认保留在库中参与检索，仅在排序因子中按 45 天半衰期做温和衰减。
+- `temporary`：带 `ttl_days` 过期时间的临时信息，到期后在查询中被过滤，但不物理销毁。
+
+### 4.2 混合检索引擎（`tokenizer.py` / `embeddings.py` / `retrieval.py`）
+
+针对不同场景按以下作用域过滤候选池（最多 800 条）：
+- `work` + `none`：`["shared_work", "shared_user"]`（屏蔽 `persona`）
+- `work` + 激活人设：`["shared_work", "shared_user", "persona"]`（`shared_work` 权重 `1.25`，保留工作/沟通约定，收起动作和情绪闲聊）
+- `daily`：`["persona", "shared_user"]`（仅附加客观三次元背景，屏蔽 `shared_work` 与其他角色记忆）
+- `rp`：`["persona"]`（纯角色扮演严格只读当前角色的私有记忆，实现跨角色零污染）
+
+检索双通道与融合流程：
+1. **分词与 BM25 通道（`tokenizer.py`）**：
+   - 保留完整英文单词/数字/下划线标识符（如 `unity`、`python`、`rrf`），对中文连续串切分 CJK 二元组（权重 `1.0`）并补充单字（权重 `0.35`），过滤极高频停用词。
+   - 计算标准 BM25（$k_1 = 1.5, b = 0.75$），自动适配长短记忆差异。
+2. **本地 ONNX 向量通道（`embeddings.py`）**：
+   - 使用 `Xenova/bge-small-zh-v1.5` 的量化版 `model_quantized.onnx`（CPU `CPUExecutionProvider`，线程数 `intra_op=2, inter_op=1`）。
+   - 查询侧自动拼接 BGE 标准中文检索指令前缀 `"为这个句子生成表示以用于检索相关文章："`，取输出向量做 L2 归一化，输出 **512 维 `float32`** 向量；余弦相似度阈值默认 `0.34`。
+3. **RRF 融合与鲜活度微调（`retrieval.py`）**：
+   - 倒数排名融合（$k = 40$）：
+     $$\text{RRF} = \frac{1_{\text{bm25}}}{40 + r_{\text{bm25}}} + \frac{1.15 \cdot 1_{\text{vec}}}{40 + r_{\text{vec}}}$$
+   - 乘以鲜活度与重要度因子：
+     $$\text{boost} = 0.85 + 0.25 \cdot \text{importance} + 0.15 \cdot \text{decay}$$
+   - 最终默认取 Top-5 注入本轮上下文，控制 Token 增长。
+
+### 4.3 多维情感状态机（`affect.py`）
+
+每个角色维护 10 个 `[0.0, 1.0]` 连续值维度：
+- **8 维基础情绪**（附带独立半衰期）：
+  - `joy`（8h）、`trust`（36h）、`anticipation`（16h）、`surprise`（2h）、`sadness`（18h）、`fear`（4h）、`anger`（6h）、`disgust`（10h）。
+- **2 维关系底色**：
+  - `affection`（好感/亲密，336h 慢回落）、`guard`（防备/架子，72h 回落）。
+
+核心运算机制：
+1. **向基线指数回落**：每次读取都基于当前时间差 $\Delta t$（小时）计算向人设性格基线 $b$ 的自然回归：
+   $$v(t) = b + (v_0 - b) \cdot 0.5^{\Delta t / h}$$
+   从而使性格鲜明的角色（如高架子傲娇设定预设 `guard=0.68, affection=0.52`）在长时间不聊天后回到自身固有底色，而非退化成千篇一律的中性数值。
+2. **跨维度对冲抑制**：正向提升某情绪会按 `CROSS_INHIBITION` 矩阵抑制冲突维度（如 `joy` 上升会抑制 `sadness`/`anger`/`disgust`；`trust` 上升会抑制 `fear`/`disgust`）。
+3. **双通道更新**：
+   - `Stop` Hook（默认主力）：调用 `quick_sense_turn` 对明显夸奖、挑衅/打趣、关心/告别、冒犯做毫秒级规则微调，避免每轮弹窗授权；
+   - MCP `anima_update_affect`（低频补充）：仅在发生重大关系转折或复杂隐含情绪时由模型按需微调并写明 `reason`。
+4. **无数字心境便签转译**：`format_prompt_line()` 彻底不向模型暴露数值或半衰期术语，只拼装纯自然语言心境与近期触发原因（若触发事件已随时间消化回落，则自动不再挂在嘴边），并附加“不要念出便签、别刻意表演”约束；数值仅保留给工作台可视化查看。
+
+### 4.4 场景与人设管理（`persona.py`）
+
+- **`work` 模式双态**：
+  - `persona == "none"`：注入纯粹客观的 `WORK_DISCIPLINE`，不注入任何风格与情感。
+  - `persona != "none"`（同人在上班）：注入人设卡与 `WORK_ON_DUTY_DISCIPLINE`，收起括号动作、撒娇和日常闲聊情绪，同时保留该角色判断底色、工作风格约定与双方沟通约定。
+- **`daily` / `rp` 模式**：
+  - `SessionStart` 注入人设卡完整契约与说话人纪律；
+  - `PreInvocation` 动态按相关性选出风格规则（新规则写入时若与旧规则 `jaccard >= 0.55` 或存在包含关系，则原地替换旧规则避免堆叠）；
+  - 少样本对话语料（`corpus_pins` 优先，其次确定性采样 `persona.corpus`）按对话轮次 `turn_index` 从 3 条线性衰减至 1 条，并在前 4 轮内提供参考，防止长对话上下文膨胀。
+
+---
+
+## 5. MCP 工具与 Hooks 接口
+
+### 5.1 MCP 工具（`anima_core/mcp_server.py`）
+
+为减少新用户授权弹窗，对外模型可见工具精简为 6 个高内聚入口（底层同时兼容旧版独立工具名调用）：
+
+| 工具名 | 用途 | 关键参数 |
+| :--- | :--- | :--- |
+| `anima_query` | 统一只读查询（记忆召回/翻日记/状态/人设列表） | `mode` (`recall`/`diary`/`status`/`personas`), `query`, `scope`, `date_from`, `date_to`, `limit` |
+| `anima_save` | 统一非破坏性写入（记忆/日记/风格规则/情绪微调） | `kind` (`memory`/`diary`/`style`/`affect`), `text`, `scope`, `tier`, `supersede_id`, `deltas`, `reason` |
+| `anima_switch_mode` | 切换场景与激活人设 | `scenario` (`work`/`daily`/`rp`), `persona_id` |
+| `anima_open_workbench` | 打开双端图形工作台 | `tab` (`overview`/`memories`/`diaries`/`personas`/`affect`) |
+| `anima_upsert_persona` | 创建或更新独立人设卡（受权限保护） | `persona_id`, `display_name`, `prompt_text`, `description`, `corpus`, `affect_baseline`, `activate` |
+| `anima_forget` | 归档或物理删除记忆/日记（受权限保护） | `memory_id`, `target` (`memory`/`diary`), `hard_delete` |
+
+### 5.2 生命周期 Hooks（`hooks/`）
+
+- **`SessionStart`**（[session_start.py](file:///D:/Documents/Antigravity/anima-core/hooks/session_start.py)）：新会话启动时注入当前场景契约、人设卡与 `core` 记忆。
+- **`PreInvocation`**（[pre_invocation.py](file:///D:/Documents/Antigravity/anima-core/hooks/pre_invocation.py)）：
+  - 严格检查 `invocationNum == 0`，同一轮次内多次工具调用不重复注入；
+  - 支持消息前缀免授权切换模式：`/animacore work|daily|rp`（或 `#animacore ...`，可选附带 `persona_id` 与正文），在切换至 `daily`/`rp` 且当前人设为 `none`、库内仅存在单一人设时自动激活该人设；
+  - 在 `artifactDirectoryPath/scratch/.anima_hook_state.json` 按 `conversationId` 递增记录 `turn_index`；
+  - 输出 `injectSteps`（`systemMessage`）。
+- **`Stop`**（[stop.py](file:///D:/Documents/Antigravity/anima-core/hooks/stop.py)）：仅在 `terminationReason == "NO_TOOL_CALL"` 且 `not continuationActive` 时执行快速情绪感知，输出 `{}` 允许正常结束。
+
+---
+
+## 6. 配置项与环境变量
+
+可通过 `<WORKSPACE_ROOT>/.anima-core/config.json` 或环境变量配置（环境变量优先级高于默认值）：
+
+| 环境变量 / 配置键 | 默认值 | 说明 |
+| :--- | :--- | :--- |
+| `ANIMA_DATA_DIR` / `data_dir` | `<WORKSPACE_ROOT>/.anima-core` | 数据库、日记与模型缓存根目录 |
+| `ANIMA_AUTO_CAPTURE` / `auto_capture_memories` | `1` (`true`) | 是否在 `Stop` 钩子启用零成本启发式记忆捕获 |
+| `ANIMA_EMBEDDING_REPO` / `embedding_repo` | `Xenova/bge-small-zh-v1.5` | HuggingFace 向量模型仓库 |
+| `ANIMA_EMBEDDING_FILE` / `embedding_file` | `onnx/model_quantized.onnx` | ONNX 模型相对路径 |
+| `ANIMA_EMBEDDING_DISABLED` / `embedding_enabled` | `0` (`true`) | 设为 `1` 可强制关闭向量检索，仅使用 BM25 |
+| `ANIMA_AUTO_DOWNLOAD` / `auto_download_model` | `0` (`false`) | 是否允许运行时自动联网下载缺失模型 |
+| `recall_limit` | `5` | 每轮自动注入的记忆条数上限 |
+| `core_limit` | `4` | 会话启动时注入的核心档案条数上限 |
+
+---
+
+## 7. 运维命令、环境注意事项与测试
+
+### 7.1 常用运维命令
+
+```powershell
+# 0. 一键初始化环境与插件
+python scripts/setup.py
+
+# 1. 预下载/校验本地 ONNX 模型
+.venv/Scripts/python.exe scripts/download_model.py
+
+# 2. 只读导入 DSH 现有数据（不修改 ~/.dsh）
+.venv/Scripts/python.exe scripts/import_dsh_readonly.py
+
+# 3. 重新生成/更新 Antigravity 插件配置
+.venv/Scripts/python.exe scripts/install_agy_plugin.py
+
+# 4. 运行自动化测试套件
+.venv/Scripts/python.exe -m unittest discover -s tests -v
+```
+
+### 7.2 Windows 运行环境注意事项
+
+1. **隔离 `.venv` 与 `onnxruntime==1.20.1`**：全局 Python 中的 `onnxruntime 1.32.0` 在当前环境导入 `onnxruntime_pybind11_state.pyd` 时会触发访问冲突异常；因此插件与 Hook 统一绑定项目内的 `.venv`（`onnxruntime==1.20.1`），既稳定又不会影响全局环境给 `faster-whisper` 等工具使用的依赖。
+2. **UTF-8 编码**：Windows 默认控制台编码可能为 GBK，MCP Server 与所有 Hook 脚本均在入口主动执行 `reconfigure(encoding="utf-8")`，且 `mcp_config.json` 中显式设置了 `PYTHONUTF8=1`。
+3. **Windows `cmd /c` 引号规避**：Antigravity 在 Windows 上通过 `cmd /c` 拉起 Hook，如果命令行首尾各带一组双引号会触发 `cmd /c` 剥除最外层引号的问题；因此 `install_agy_plugin.py` 仅在路径包含空格时才添加引号。
+
+---
+
+## 8. 后续迁移回 DeepSeek Harness (`dsh`) 的思路
+
+当需要在 `dsh` 中正式替换 `lume` + `dsh-fish-memory` + `dsh-feiyu-mood` 时，不需要重写任何核心算法，只需新增一个极薄的 **DSH Cordis 插件壳**：
+1. 在 DSH 插件启动时以子进程（Stdio MCP / JSON-RPC）或本地 HTTP daemon 拉起 `anima_core`；
+2. 利用 DSH 原生分层能力：`build_session_start_context()` 挂入 `systemPrompt.section`（保住前缀缓存），`build_turn_context()` 挂入 `systemPrompt.context`（尾部快照不破坏前缀缓存）；
+3. 停用原 `lume-dsh-plugin`、`dsh-fish-memory`、`dsh-feiyu-mood`，直接复用同一份 `<WORKSPACE_ROOT>/.anima-core/anima.db` 数据即可实现两端的记忆与情绪互通。

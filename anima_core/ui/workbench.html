@@ -1,0 +1,1648 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Anima Core 工作台</title>
+  <style>
+    :root {
+      --bg-1: var(--color-background-primary, #f7f8fa);
+      --bg-2: var(--color-background-secondary, #ffffff);
+      --bg-3: var(--color-background-tertiary, #eef0f4);
+      --fg-1: var(--color-text-primary, #171923);
+      --fg-2: var(--color-text-secondary, #5a6270);
+      --bd-1: var(--color-border-primary, #dde1e8);
+      --accent: #3b82f6;
+      --accent-soft: rgba(59, 130, 246, 0.12);
+      --ok: #10b981;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+      --font: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif);
+      --radius: 10px;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not([data-theme="light"]) {
+        --bg-1: var(--color-background-primary, #13151a);
+        --bg-2: var(--color-background-secondary, #1b1e25);
+        --bg-3: var(--color-background-tertiary, #252933);
+        --fg-1: var(--color-text-primary, #eceff4);
+        --fg-2: var(--color-text-secondary, #9aa3b2);
+        --bd-1: var(--color-border-primary, #2e3440);
+        --accent-soft: rgba(59, 130, 246, 0.2);
+      }
+    }
+
+    [data-theme="dark"] {
+      --bg-1: var(--color-background-primary, #13151a);
+      --bg-2: var(--color-background-secondary, #1b1e25);
+      --bg-3: var(--color-background-tertiary, #252933);
+      --fg-1: var(--color-text-primary, #eceff4);
+      --fg-2: var(--color-text-secondary, #9aa3b2);
+      --bd-1: var(--color-border-primary, #2e3440);
+      --accent-soft: rgba(59, 130, 246, 0.2);
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg-1);
+      color: var(--fg-1);
+      font-family: var(--font);
+      font-size: 13px;
+      line-height: 1.5;
+    }
+
+    .app {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 14px 16px 32px;
+    }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1px solid var(--bd-1);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      font-size: 15px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      background: var(--bg-3);
+      color: var(--fg-2);
+      border: 1px solid var(--bd-1);
+    }
+
+    .pill.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: rgba(59, 130, 246, 0.35);
+    }
+
+    .tabs {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-bottom: 14px;
+    }
+
+    .tab-btn {
+      padding: 6px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--bd-1);
+      background: var(--bg-2);
+      color: var(--fg-2);
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 500;
+    }
+
+    .tab-btn.active {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+
+    .panel { display: none; }
+    .panel.active { display: block; }
+
+    .grid-3 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 12px;
+    }
+
+    .card {
+      background: var(--bg-2);
+      border: 1px solid var(--bd-1);
+      border-radius: var(--radius);
+      padding: 12px 14px;
+      margin-bottom: 12px;
+    }
+
+    .card h3 {
+      margin: 0 0 10px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--fg-1);
+    }
+
+    .stat-num {
+      font-size: 22px;
+      font-weight: 700;
+      margin-top: 4px;
+    }
+
+    .muted { color: var(--fg-2); font-size: 12px; }
+
+    .row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+
+    input, select, textarea {
+      background: var(--bg-1);
+      color: var(--fg-1);
+      border: 1px solid var(--bd-1);
+      border-radius: 7px;
+      padding: 6px 9px;
+      font-family: inherit;
+      font-size: 13px;
+    }
+
+    input[type="text"], input[type="search"], textarea, select {
+      max-width: 100%;
+    }
+
+    textarea { width: 100%; min-height: 110px; resize: vertical; }
+
+    button {
+      padding: 6px 11px;
+      border-radius: 7px;
+      border: 1px solid var(--bd-1);
+      background: var(--bg-3);
+      color: var(--fg-1);
+      cursor: pointer;
+      font-size: 12px;
+      font-family: inherit;
+    }
+
+    button.primary {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+
+    button.danger {
+      color: var(--danger);
+      border-color: rgba(239, 68, 68, 0.35);
+      background: transparent;
+    }
+
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+
+    .mem-item {
+      border: 1px solid var(--bd-1);
+      border-radius: 8px;
+      padding: 9px 11px;
+      margin-bottom: 8px;
+      background: var(--bg-1);
+    }
+
+    .mem-item.archived { opacity: 0.58; }
+
+    .mem-meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      margin-bottom: 5px;
+      font-size: 11px;
+    }
+
+    .badge {
+      padding: 1px 6px;
+      border-radius: 5px;
+      background: var(--bg-3);
+      color: var(--fg-2);
+      border: 1px solid var(--bd-1);
+    }
+
+    .badge.scope-persona { color: #a855f7; border-color: rgba(168, 85, 247, 0.35); }
+    .badge.scope-shared_work { color: #3b82f6; border-color: rgba(59, 130, 246, 0.35); }
+    .badge.scope-shared_user { color: #10b981; border-color: rgba(16, 185, 129, 0.35); }
+
+    .mem-text {
+      margin: 4px 0 6px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    .bar-row {
+      display: grid;
+      grid-template-columns: 95px 1fr 48px;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 7px;
+    }
+
+    .bar-track {
+      height: 8px;
+      background: var(--bg-3);
+      border-radius: 999px;
+      overflow: hidden;
+      position: relative;
+    }
+
+    .bar-fill {
+      height: 100%;
+      background: var(--accent);
+      border-radius: 999px;
+      transition: width 0.2s ease;
+    }
+
+    .toast {
+      position: fixed;
+      right: 16px;
+      bottom: 16px;
+      background: var(--bg-2);
+      color: var(--fg-1);
+      border: 1px solid var(--bd-1);
+      border-left: 3px solid var(--accent);
+      padding: 8px 12px;
+      border-radius: 8px;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
+      font-size: 12px;
+      z-index: 999;
+      display: none;
+    }
+
+    .modal-mask {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.45);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 998;
+    }
+
+    .modal {
+      width: 100%;
+      max-width: 540px;
+      background: var(--bg-2);
+      border: 1px solid var(--bd-1);
+      border-radius: var(--radius);
+      padding: 16px;
+    }
+
+    .field { margin-bottom: 10px; }
+    .field label { display: block; font-size: 12px; color: var(--fg-2); margin-bottom: 4px; }
+    .field input, .field select, .field textarea { width: 100%; }
+
+    .list-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 8px;
+      padding: 6px 8px;
+      border: 1px solid var(--bd-1);
+      border-radius: 7px;
+      background: var(--bg-1);
+      margin-bottom: 6px;
+    }
+
+    .tag-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+
+    .tag-chip {
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 11px;
+      border: 1px solid var(--bd-1);
+      background: var(--bg-1);
+      color: var(--fg-2);
+      cursor: pointer;
+    }
+
+    .tag-chip.active {
+      background: var(--accent-soft);
+      color: var(--accent);
+      border-color: var(--accent);
+    }
+
+    .badge.tag-badge {
+      cursor: pointer;
+      color: var(--accent);
+      border-color: rgba(59, 130, 246, 0.3);
+    }
+
+    details.mem-group {
+      border: 1px solid var(--bd-1);
+      border-radius: 8px;
+      padding: 8px 10px;
+      margin-bottom: 10px;
+      background: var(--bg-2);
+    }
+
+    details.mem-group > summary {
+      cursor: pointer;
+      font-weight: 600;
+      font-size: 12px;
+      color: var(--fg-1);
+      margin-bottom: 8px;
+      user-select: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="topbar">
+      <div class="brand">
+        <span>Anima Core 工作台</span>
+        <span id="pill-mode" class="pill active">...</span>
+        <span id="pill-persona" class="pill">...</span>
+      </div>
+      <div class="row">
+        <span id="pill-transport" class="pill">连接中...</span>
+        <button id="btn-refresh">刷新</button>
+      </div>
+    </div>
+
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="overview">总览与模式</button>
+      <button class="tab-btn" data-tab="memories">记忆管理与召回测试</button>
+      <button class="tab-btn" data-tab="diaries">日记本</button>
+      <button class="tab-btn" data-tab="personas">人设与风格/语料</button>
+      <button class="tab-btn" data-tab="affect">多维情感面板</button>
+    </div>
+
+    <!-- Tab 1: Overview -->
+    <div id="tab-overview" class="panel active">
+      <div class="card">
+        <h3>场景模式与激活人设</h3>
+        <div class="row">
+          <label class="muted">场景：</label>
+          <select id="ov-scenario">
+            <option value="work">work（工作学习：可纯工具人，或保留当前人设工作态与工作约定）</option>
+            <option value="daily">daily（日常对话：当前人设 + 客观个人背景）</option>
+            <option value="rp">rp（角色扮演：严格隔离，仅当前人设记忆）</option>
+          </select>
+          <label class="muted">人设：</label>
+          <select id="ov-persona"></select>
+          <button id="btn-apply-mode" class="primary">应用切换</button>
+        </div>
+      </div>
+
+      <div class="grid-3" id="ov-stats"></div>
+
+      <div class="card">
+        <h3>运行时信息与维护</h3>
+        <div id="ov-runtime" class="muted" style="margin-bottom: 10px;"></div>
+        <div class="row">
+          <button id="btn-backfill">补全缺失向量 (ONNX)</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 2: Memories -->
+    <div id="tab-memories" class="panel">
+      <div class="card">
+        <h3>混合召回测试（BM25 + ONNX 语义向量 RRF）</h3>
+        <div class="row">
+          <input id="recall-query" type="search" placeholder="输入测试句子，如：他在学什么游戏引擎 / 我们之间的约定" style="flex: 1; min-width: 220px;" />
+          <select id="recall-scenario">
+            <option value="">跟随当前场景</option>
+            <option value="work">按 work 场景测试</option>
+            <option value="daily">按 daily 场景测试</option>
+            <option value="rp">按 rp 场景测试</option>
+          </select>
+          <select id="recall-persona"></select>
+          <button id="btn-recall-test" class="primary">测试召回</button>
+        </div>
+        <div id="recall-results" style="margin-top: 10px;"></div>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+          <div class="row">
+            <h3 style="margin: 0;">记忆列表</h3>
+            <span id="mem-count" class="pill">0 条</span>
+          </div>
+          <div class="row">
+            <button id="btn-clear-filters">清空筛选</button>
+            <button id="btn-new-mem" class="primary">+ 新增记忆</button>
+          </div>
+        </div>
+        <div class="row" style="margin-bottom: 8px;">
+          <input id="mem-search" type="search" placeholder="实时关键词筛选（内容 / 标签 / 来源）..." style="flex: 1; min-width: 180px;" />
+          <select id="mem-scope">
+            <option value="all">全部作用域</option>
+            <option value="persona">persona (角色私有)</option>
+            <option value="shared_user">shared_user (客观个人)</option>
+            <option value="shared_work">shared_work (工作学习)</option>
+          </select>
+          <select id="mem-persona"></select>
+          <select id="mem-tier">
+            <option value="all">全部层级</option>
+            <option value="core">core</option>
+            <option value="long_term">long_term</option>
+            <option value="episodic">episodic</option>
+            <option value="temporary">temporary</option>
+          </select>
+        </div>
+        <div class="row" style="margin-bottom: 10px;">
+          <select id="mem-sort">
+            <option value="updated_desc">按最近更新 ↓</option>
+            <option value="created_desc">按创建时间 新→旧</option>
+            <option value="created_asc">按创建时间 旧→新</option>
+            <option value="importance_desc">按重要度 高→低</option>
+            <option value="recall_desc">按召回次数 多→少</option>
+          </select>
+          <select id="mem-source">
+            <option value="all">全部来源</option>
+            <option value="agent">对话主动保存 (agent)</option>
+            <option value="stop_hook">Stop 钩子静默捕获 (stop_hook)</option>
+            <option value="workbench">工作台手动 (workbench)</option>
+            <option value="import:lume">DSH 导入 (Lume)</option>
+            <option value="import:fish">DSH 导入 (鱼的记忆)</option>
+          </select>
+          <select id="mem-view">
+            <option value="flat">平铺列表</option>
+            <option value="grouped">按作用域分组折叠</option>
+          </select>
+          <label class="row muted" style="gap: 4px; cursor: pointer;">
+            <input id="mem-archived" type="checkbox" /> 显示已归档
+          </label>
+        </div>
+        <div id="mem-tag-bar" class="tag-bar"></div>
+        <div id="mem-list"></div>
+      </div>
+    </div>
+
+    <!-- Tab 3: Personas -->
+    <div id="tab-personas" class="panel">
+      <div class="card">
+        <div class="row" style="justify-content: space-between;">
+          <div class="row">
+            <label class="muted">选择人设：</label>
+            <select id="per-select"></select>
+            <button id="btn-new-persona">+ 新建人设</button>
+          </div>
+          <button id="btn-del-persona" class="danger">删除当前人设</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>人设基础资料与 Prompt 契约</h3>
+        <div class="grid-2">
+          <div class="field">
+            <label>人设 ID（英文/短横线）</label>
+            <input id="per-id" type="text" placeholder="例如 companion-alpha" />
+          </div>
+          <div class="field">
+            <label>显示名称</label>
+            <input id="per-name" type="text" placeholder="例如 小助手" />
+          </div>
+        </div>
+        <div class="field">
+          <label>一句话简介</label>
+          <input id="per-desc" type="text" />
+        </div>
+        <div class="field">
+          <label>人设卡正文 (promptText)</label>
+          <textarea id="per-prompt" style="min-height: 180px;"></textarea>
+        </div>
+        <button id="btn-save-persona" class="primary">保存人设资料</button>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <h3>习得风格约定 (style_rules)</h3>
+          <div class="row" style="margin-bottom: 8px;">
+            <input id="new-style-input" type="text" placeholder="新增一条语气/表达规则..." style="flex: 1;" />
+            <button id="btn-add-style" class="primary">添加</button>
+          </div>
+          <div id="style-list"></div>
+        </div>
+
+        <div class="card">
+          <h3>高赞语料摘录 (corpus_pins)</h3>
+          <div class="field">
+            <input id="new-pin-user" type="text" placeholder="用户说..." />
+          </div>
+          <div class="row" style="margin-bottom: 8px;">
+            <input id="new-pin-assistant" type="text" placeholder="角色示范回复..." style="flex: 1;" />
+            <button id="btn-add-pin" class="primary">添加</button>
+          </div>
+          <div id="pin-list"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 4: Affect -->
+    <div id="tab-affect" class="panel">
+      <div class="card">
+        <div class="row" style="justify-content: space-between;">
+          <div class="row">
+            <label class="muted">查看角色：</label>
+            <select id="aff-persona"></select>
+          </div>
+          <div class="row">
+            <button id="btn-reset-affect" class="danger">重置回性格基线</button>
+            <button id="btn-save-affect" class="primary">保存微调</button>
+          </div>
+        </div>
+        <div id="aff-reason" class="muted" style="margin-top: 8px;"></div>
+      </div>
+
+      <div class="card">
+        <h3>10 维实时情感状态与关系底色</h3>
+        <div id="aff-bars"></div>
+        <div class="field" style="margin-top: 12px;">
+          <label>本次调整备注 (reason)</label>
+          <input id="aff-edit-reason" type="text" placeholder="可选：记录微调原因" />
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 5: Diaries -->
+    <div id="tab-diaries" class="panel">
+      <div class="card">
+        <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+          <div class="row">
+            <h3 style="margin: 0;">日记本与工作日志</h3>
+            <span id="dia-count" class="pill">0 篇</span>
+          </div>
+          <button id="btn-new-diary" class="primary">+ 写一篇日记</button>
+        </div>
+        <div class="row">
+          <input id="dia-search" type="search" placeholder="搜索日记标题、正文或标签..." style="flex: 1; min-width: 180px;" />
+          <select id="dia-owner"></select>
+        </div>
+      </div>
+      <div id="dia-list"></div>
+    </div>
+  </div>
+
+  <!-- Edit / Create Diary Modal -->
+  <div id="dia-modal-mask" class="modal-mask">
+    <div class="modal">
+      <h3 id="dia-modal-title" style="margin-top: 0;">写一篇日记</h3>
+      <input id="edit-dia-id" type="hidden" />
+      <div class="grid-2">
+        <div class="field">
+          <label>归属主体 (严格隔离)</label>
+          <select id="edit-dia-owner"></select>
+        </div>
+        <div class="field">
+          <label>日期 (YYYY-MM-DD)</label>
+          <input id="edit-dia-date" type="text" />
+        </div>
+      </div>
+      <div class="field">
+        <label>标题（可选）</label>
+        <input id="edit-dia-title" type="text" placeholder="例如：第一次把日记系统搭起来" />
+      </div>
+      <div class="field">
+        <label>正文</label>
+        <textarea id="edit-dia-content" style="min-height: 140px;"></textarea>
+      </div>
+      <div class="field">
+        <label>标签 (逗号分隔)</label>
+        <input id="edit-dia-tags" type="text" placeholder="例如 里程碑, 心情" />
+      </div>
+      <div class="row" style="justify-content: flex-end; margin-top: 12px;">
+        <button id="btn-cancel-dia">取消</button>
+        <button id="btn-save-dia" class="primary">保存并同步 Markdown</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Edit / Create Memory Modal -->
+  <div id="mem-modal-mask" class="modal-mask">
+    <div class="modal">
+      <h3 id="mem-modal-title" style="margin-top: 0;">编辑记忆</h3>
+      <input id="edit-mem-id" type="hidden" />
+      <div class="field">
+        <label>记忆内容</label>
+        <textarea id="edit-mem-text" style="min-height: 84px;"></textarea>
+      </div>
+      <div class="grid-2">
+        <div class="field">
+          <label>作用域 (scope)</label>
+          <select id="edit-mem-scope">
+            <option value="shared_user">shared_user (客观个人)</option>
+            <option value="shared_work">shared_work (工作学习)</option>
+            <option value="persona">persona (角色私有)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>绑定角色 (仅 persona 有效)</label>
+          <select id="edit-mem-persona"></select>
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="field">
+          <label>层级 (tier)</label>
+          <select id="edit-mem-tier">
+            <option value="core">core</option>
+            <option value="long_term">long_term</option>
+            <option value="episodic">episodic</option>
+            <option value="temporary">temporary</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>重要度 (0 ~ 1)</label>
+          <input id="edit-mem-imp" type="number" min="0" max="1" step="0.05" value="0.7" />
+        </div>
+      </div>
+      <div class="field">
+        <label>标签 (逗号分隔)</label>
+        <input id="edit-mem-tags" type="text" placeholder="例如 Unity, 习惯" />
+      </div>
+      <div class="row" style="justify-content: flex-end; margin-top: 12px;">
+        <button id="btn-cancel-mem">取消</button>
+        <button id="btn-save-mem" class="primary">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const state = {
+      dashboard: null,
+      transport: "http",
+      rpcSeq: 1,
+      pendingRpc: new Map(),
+      editingPersonaNew: false,
+      activeTag: "",
+      searchTimer: null,
+    };
+
+    function showToast(msg, isError = false) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.style.borderLeftColor = isError ? "var(--danger)" : "var(--accent)";
+      el.style.display = "block";
+      clearTimeout(el._timer);
+      el._timer = setTimeout(() => { el.style.display = "none"; }, 2600);
+    }
+
+    function applyHostContext(ctx) {
+      if (!ctx) return;
+      if (ctx.theme === "dark" || ctx.theme === "light") {
+        document.documentElement.setAttribute("data-theme", ctx.theme);
+      }
+      if (ctx.styles && ctx.styles.variables) {
+        const root = document.documentElement.style;
+        for (const [k, v] of Object.entries(ctx.styles.variables)) {
+          if (typeof v === "string") root.setProperty(k, v);
+        }
+      }
+    }
+
+    // ---------- Dual Transport: Antigravity MCP App postMessage + Local HTTP ----------
+    function sendPostMessageRpc(method, params) {
+      const id = state.rpcSeq++;
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          state.pendingRpc.delete(id);
+          reject(new Error("RPC timeout: " + method));
+        }, 12000);
+        state.pendingRpc.set(id, { resolve, reject, timer });
+        window.parent.postMessage({ jsonrpc: "2.0", id, method, params: params || {} }, "*");
+      });
+    }
+
+    function sendPostMessageNotif(method, params) {
+      window.parent.postMessage({ jsonrpc: "2.0", method, params: params || {} }, "*");
+    }
+
+    window.addEventListener("message", (event) => {
+      const msg = event.data;
+      if (!msg || typeof msg !== "object") return;
+      if (msg.id !== undefined && state.pendingRpc.has(msg.id)) {
+        const entry = state.pendingRpc.get(msg.id);
+        state.pendingRpc.delete(msg.id);
+        clearTimeout(entry.timer);
+        if (msg.error) entry.reject(new Error(msg.error.message || "RPC error"));
+        else entry.resolve(msg.result);
+        return;
+      }
+      if (msg.method === "ui/notifications/host-context-changed") {
+        applyHostContext(msg.params);
+      } else if (msg.method === "ui/notifications/tool-result") {
+        const res = msg.params || {};
+        if (res.structuredContent && res.structuredContent.status) {
+          state.dashboard = res.structuredContent;
+          if (res.structuredContent.initial_tab) activateTab(res.structuredContent.initial_tab);
+          renderAll();
+        }
+      }
+    });
+
+    async function initTransport() {
+      const inFrame = window.parent && window.parent !== window;
+      if (inFrame) {
+        try {
+          const initRes = await Promise.race([
+            sendPostMessageRpc("ui/initialize", {
+              protocolVersion: "2026-01-26",
+              appInfo: { name: "Anima Core", version: "0.1.0" },
+              appCapabilities: { availableDisplayModes: ["inline"] },
+            }),
+            new Promise((_, rej) => setTimeout(() => rej(new Error("init-timeout")), 900)),
+          ]);
+          if (initRes && initRes.hostContext) applyHostContext(initRes.hostContext);
+          sendPostMessageNotif("ui/notifications/initialized", {});
+          state.transport = "mcp-app";
+          document.getElementById("pill-transport").textContent = "MCP App";
+          return;
+        } catch (_err) {
+          // 回落到本地 HTTP 模式
+        }
+      }
+      state.transport = "http";
+      document.getElementById("pill-transport").textContent = "Local HTTP";
+    }
+
+    async function callAction(action, payload = {}) {
+      if (state.transport === "mcp-app") {
+        const res = await sendPostMessageRpc("tools/call", {
+          name: "anima_app_action",
+          arguments: { action, payload },
+        });
+        if (res && res.isError) {
+          const msg = (res.content && res.content[0] && res.content[0].text) || "Tool call error";
+          throw new Error(msg);
+        }
+        if (res && res.structuredContent) return res.structuredContent;
+        const txt = res && res.content && res.content[0] && res.content[0].text;
+        return txt ? JSON.parse(txt) : {};
+      } else {
+        const resp = await fetch("/api/call", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action, payload }),
+        });
+        const json = await resp.json();
+        if (!resp.ok || !json.ok) throw new Error(json.error || "Request failed");
+        return json.data;
+      }
+    }
+
+    // ---------- Rendering ----------
+    function activateTab(tabName) {
+      document.querySelectorAll(".tab-btn").forEach((b) => {
+        b.classList.toggle("active", b.dataset.tab === tabName);
+      });
+      document.querySelectorAll(".panel").forEach((p) => {
+        p.classList.toggle("active", p.id === "tab-" + tabName);
+      });
+    }
+
+    function fillPersonaSelect(selectEl, personas, opts = {}) {
+      const prev = selectEl.value;
+      selectEl.innerHTML = "";
+      if (opts.includeAll) {
+        const o = document.createElement("option");
+        o.value = "all";
+        o.textContent = opts.allLabel || "全部角色";
+        selectEl.appendChild(o);
+      }
+      if (opts.includeShared) {
+        const o = document.createElement("option");
+        o.value = "__shared__";
+        o.textContent = "仅共享域 (无角色绑定)";
+        selectEl.appendChild(o);
+      }
+      if (opts.includeNone) {
+        const o = document.createElement("option");
+        o.value = "none";
+        o.textContent = "none（不使用人设）";
+        selectEl.appendChild(o);
+      }
+      for (const p of personas) {
+        const o = document.createElement("option");
+        o.value = p.persona_id;
+        o.textContent = `${p.display_name} (${p.persona_id})`;
+        selectEl.appendChild(o);
+      }
+      if (prev && [...selectEl.options].some((o) => o.value === prev)) {
+        selectEl.value = prev;
+      }
+    }
+
+    function renderAll() {
+      const d = state.dashboard;
+      if (!d) return;
+      const st = d.status;
+      document.getElementById("pill-mode").textContent = `场景: ${st.scenario}`;
+      document.getElementById("pill-persona").textContent = `人设: ${st.active_persona}`;
+
+      // Overview
+      document.getElementById("ov-scenario").value = st.scenario;
+      fillPersonaSelect(document.getElementById("ov-persona"), d.personas, { includeNone: true });
+      document.getElementById("ov-persona").value = st.active_persona;
+
+      const mc = st.memory_counts || {};
+      const totalActive = (mc.persona || 0) + (mc.shared_user || 0) + (mc.shared_work || 0);
+      const statsEl = document.getElementById("ov-stats");
+      statsEl.innerHTML = "";
+      const dc = st.diary_counts || {};
+      const totalDiaries = Object.values(dc).reduce((a, b) => a + b, 0);
+      const cards = [
+        ["活跃记忆总数", totalActive, "跨作用域合计"],
+        ["角色私有 (persona)", mc.persona || 0, "按角色严格隔离"],
+        ["客观个人 (shared_user)", mc.shared_user || 0, "daily / work 可见"],
+        ["工作学习 (shared_work)", mc.shared_work || 0, "仅 work 模式优先召回"],
+        ["日记与日志总数", totalDiaries, "SQLite + Markdown 双写"],
+        ["已注册人设", d.personas.length, d.personas.map((p) => p.persona_id).join(", ") || "无"],
+        ["本地 ONNX 向量", st.embedding_model_cached ? "已就绪" : "未缓存", st.embedding_enabled ? "512维混合检索启用" : "仅 BM25"],
+      ];
+      for (const [title, val, sub] of cards) {
+        const c = document.createElement("div");
+        c.className = "card";
+        const h = document.createElement("div");
+        h.className = "muted";
+        h.textContent = title;
+        const n = document.createElement("div");
+        n.className = "stat-num";
+        n.textContent = String(val);
+        const s = document.createElement("div");
+        s.className = "muted";
+        s.textContent = sub;
+        c.append(h, n, s);
+        statsEl.appendChild(c);
+      }
+      document.getElementById("ov-runtime").textContent = `数据库路径: ${st.db_path}`;
+
+      // Memories selects
+      fillPersonaSelect(document.getElementById("recall-persona"), d.personas, { includeAll: true, allLabel: "跟随当前激活人设", includeNone: true });
+      fillPersonaSelect(document.getElementById("mem-persona"), d.personas, { includeAll: true, includeShared: true });
+      fillPersonaSelect(document.getElementById("edit-mem-persona"), d.personas, {});
+      renderTagBar(d.available_tags || []);
+      renderMemoryList(d.memories || [], d.total_memories || 0);
+
+      // Personas tab
+      fillPersonaSelect(document.getElementById("per-select"), d.personas, {});
+      if (!state.editingPersonaNew) {
+        if (!document.getElementById("per-select").value && d.personas.length > 0) {
+          document.getElementById("per-select").value = st.active_persona !== "none" ? st.active_persona : d.personas[0].persona_id;
+        }
+        renderSelectedPersona();
+      }
+
+      // Affect tab
+      fillPersonaSelect(document.getElementById("aff-persona"), d.personas, {});
+      if (!document.getElementById("aff-persona").value && d.personas.length > 0) {
+        document.getElementById("aff-persona").value = st.active_persona !== "none" ? st.active_persona : d.personas[0].persona_id;
+      }
+      renderAffectPanel();
+
+      // Diaries tab
+      fillDiaryOwnerSelect(document.getElementById("dia-owner"), d.personas, true);
+      fillDiaryOwnerSelect(document.getElementById("edit-dia-owner"), d.personas, false);
+      renderDiaryList(d.diaries || []);
+    }
+
+    function fillDiaryOwnerSelect(selectEl, personas, includeAll) {
+      const prev = selectEl.value;
+      selectEl.innerHTML = "";
+      if (includeAll) {
+        const oAll = document.createElement("option");
+        oAll.value = "all";
+        oAll.textContent = "全部主体";
+        selectEl.appendChild(oAll);
+      }
+      const oWork = document.createElement("option");
+      oWork.value = "work";
+      oWork.textContent = "work (工作学习日志)";
+      selectEl.appendChild(oWork);
+      for (const p of personas) {
+        const o = document.createElement("option");
+        o.value = p.persona_id;
+        o.textContent = `${p.display_name} (${p.persona_id})`;
+        selectEl.appendChild(o);
+      }
+      if (prev && [...selectEl.options].some((o) => o.value === prev)) {
+        selectEl.value = prev;
+      }
+    }
+
+    function renderDiaryList(diaries) {
+      document.getElementById("dia-count").textContent = `${diaries.length} 篇`;
+      const container = document.getElementById("dia-list");
+      container.innerHTML = "";
+      if (diaries.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "card muted";
+        empty.textContent = "还没有符合条件的日记，点击右上角即可写下第一篇。";
+        container.appendChild(empty);
+        return;
+      }
+
+      for (const d of diaries) {
+        const card = document.createElement("div");
+        card.className = "card";
+
+        const meta = document.createElement("div");
+        meta.className = "mem-meta";
+        const bDate = document.createElement("span");
+        bDate.className = "badge";
+        bDate.textContent = `${d.entry_date} ${formatShortTime(d.created_at).slice(11)}`;
+        meta.appendChild(bDate);
+
+        const bOwner = document.createElement("span");
+        bOwner.className = d.owner_key === "work" ? "badge scope-shared_work" : "badge scope-persona";
+        bOwner.textContent = d.owner_key === "work" ? "work 日志" : d.owner_key;
+        meta.appendChild(bOwner);
+
+        for (const tag of d.tags || []) {
+          const bt = document.createElement("span");
+          bt.className = "badge tag-badge";
+          bt.textContent = `#${tag}`;
+          meta.appendChild(bt);
+        }
+
+        if (d.title) {
+          const h = document.createElement("h3");
+          h.style.margin = "4px 0 6px";
+          h.textContent = d.title;
+          card.append(meta, h);
+        } else {
+          card.append(meta);
+        }
+
+        if (d.mood_summary) {
+          const mood = document.createElement("div");
+          mood.className = "muted";
+          mood.style.marginBottom = "6px";
+          mood.textContent = `心境快照：${d.mood_summary}`;
+          card.appendChild(mood);
+        }
+
+        const body = document.createElement("div");
+        body.className = "mem-text";
+        body.textContent = d.content;
+        card.appendChild(body);
+
+        const foot = document.createElement("div");
+        foot.className = "row";
+        foot.style.justifyContent = "space-between";
+        foot.style.marginTop = "8px";
+
+        const pathEl = document.createElement("span");
+        pathEl.className = "muted";
+        pathEl.textContent = `Markdown: ${d.md_path}`;
+
+        const btns = document.createElement("div");
+        btns.className = "row";
+        const btnEdit = document.createElement("button");
+        btnEdit.textContent = "编辑";
+        btnEdit.onclick = () => openDiaryModal(d);
+
+        const btnDel = document.createElement("button");
+        btnDel.className = "danger";
+        btnDel.textContent = "删除";
+        btnDel.onclick = async () => {
+          if (d.owner_key !== "work" && !confirm(`确定要删除属于「${d.owner_key}」的这篇日记吗？删除后会同步更新 Markdown 文件。`)) {
+            return;
+          }
+          try {
+            await callAction("delete_diary", { id: d.id });
+            showToast("已删除日记并同步 Markdown");
+            await refreshDashboard();
+          } catch (e) { showToast(e.message, true); }
+        };
+
+        btns.append(btnEdit, btnDel);
+        foot.append(pathEl, btns);
+        card.appendChild(foot);
+        container.appendChild(card);
+      }
+    }
+
+    function openDiaryModal(d) {
+      const today = new Date().toISOString().slice(0, 10);
+      document.getElementById("dia-modal-title").textContent = d ? "编辑日记" : "写一篇日记";
+      document.getElementById("edit-dia-id").value = d ? d.id : "";
+      const ownerSel = document.getElementById("edit-dia-owner");
+      ownerSel.disabled = Boolean(d);
+      if (d) {
+        ownerSel.value = d.owner_key;
+      } else {
+        const st = state.dashboard?.status;
+        ownerSel.value = (st && st.scenario !== "work" && st.active_persona !== "none") ? st.active_persona : "work";
+      }
+      document.getElementById("edit-dia-date").value = d ? d.entry_date : today;
+      document.getElementById("edit-dia-title").value = d ? (d.title || "") : "";
+      document.getElementById("edit-dia-content").value = d ? d.content : "";
+      document.getElementById("edit-dia-tags").value = d && d.tags ? d.tags.join(", ") : "";
+      document.getElementById("dia-modal-mask").style.display = "flex";
+    }
+
+    function formatShortTime(ts) {
+      if (!ts) return "";
+      const d = new Date(ts * 1000);
+      const pad = (n) => String(n).padStart(2, "0");
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    function renderTagBar(tags) {
+      const bar = document.getElementById("mem-tag-bar");
+      bar.innerHTML = "";
+      if (!tags.length && !state.activeTag) return;
+
+      const label = document.createElement("span");
+      label.className = "muted";
+      label.textContent = "标签快筛：";
+      bar.appendChild(label);
+
+      if (state.activeTag) {
+        const clearBtn = document.createElement("button");
+        clearBtn.className = "tag-chip active";
+        clearBtn.textContent = `#${state.activeTag} ✕`;
+        clearBtn.onclick = () => {
+          state.activeTag = "";
+          refreshDashboard().catch((e) => showToast(e.message, true));
+        };
+        bar.appendChild(clearBtn);
+      }
+
+      for (const item of tags) {
+        if (item.tag === state.activeTag) continue;
+        const chip = document.createElement("button");
+        chip.className = "tag-chip";
+        chip.textContent = `#${item.tag} (${item.count})`;
+        chip.onclick = () => {
+          state.activeTag = item.tag;
+          refreshDashboard().catch((e) => showToast(e.message, true));
+        };
+        bar.appendChild(chip);
+      }
+    }
+
+    function buildMemoryCard(m) {
+      const box = document.createElement("div");
+      box.className = "mem-item" + (m.archived ? " archived" : "");
+
+      const meta = document.createElement("div");
+      meta.className = "mem-meta";
+
+      const bScope = document.createElement("span");
+      bScope.className = `badge scope-${m.scope}`;
+      bScope.textContent = m.persona_id ? `${m.scope} · ${m.persona_id}` : m.scope;
+      meta.appendChild(bScope);
+
+      const bTier = document.createElement("span");
+      bTier.className = "badge";
+      bTier.textContent = m.tier;
+      meta.appendChild(bTier);
+
+      const bImp = document.createElement("span");
+      bImp.className = "badge";
+      bImp.textContent = `重要度 ${m.importance}`;
+      meta.appendChild(bImp);
+
+      if (m.has_embedding) {
+        const bVec = document.createElement("span");
+        bVec.className = "badge";
+        bVec.textContent = "ONNX向量";
+        meta.appendChild(bVec);
+      }
+      if (m.archived) {
+        const bArch = document.createElement("span");
+        bArch.className = "badge";
+        bArch.textContent = "已归档";
+        meta.appendChild(bArch);
+      }
+      for (const tag of m.tags || []) {
+        const bTag = document.createElement("span");
+        bTag.className = "badge tag-badge";
+        bTag.textContent = `#${tag}`;
+        bTag.title = "点击按此标签筛选";
+        bTag.onclick = () => {
+          state.activeTag = state.activeTag === tag ? "" : tag;
+          refreshDashboard().catch((e) => showToast(e.message, true));
+        };
+        meta.appendChild(bTag);
+      }
+
+      const txt = document.createElement("div");
+      txt.className = "mem-text";
+      txt.textContent = m.text;
+
+      const foot = document.createElement("div");
+      foot.className = "row";
+      foot.style.justifyContent = "space-between";
+
+      const info = document.createElement("span");
+      info.className = "muted";
+      info.textContent = `${m.id} · ${formatShortTime(m.updated_at)} · 召回 ${m.recall_count} 次 · 来源 ${m.source}`;
+
+      const btns = document.createElement("div");
+      btns.className = "row";
+      const btnEdit = document.createElement("button");
+      btnEdit.textContent = "编辑";
+      btnEdit.onclick = () => openMemoryModal(m);
+
+      const btnArch = document.createElement("button");
+      btnArch.textContent = m.archived ? "恢复" : "归档";
+      btnArch.onclick = async () => {
+        try {
+          await callAction("update_memory", { id: m.id, archived: !m.archived });
+          showToast(m.archived ? "已恢复记忆" : "已归档记忆");
+          await refreshDashboard();
+        } catch (e) { showToast(e.message, true); }
+      };
+
+      const btnDel = document.createElement("button");
+      btnDel.className = "danger";
+      btnDel.textContent = "彻底删除";
+      btnDel.onclick = async () => {
+        try {
+          await callAction("delete_memory", { id: m.id, hard_delete: true });
+          showToast("已删除记忆");
+          await refreshDashboard();
+        } catch (e) { showToast(e.message, true); }
+      };
+
+      btns.append(btnEdit, btnArch, btnDel);
+      foot.append(info, btns);
+      box.append(meta, txt, foot);
+      return box;
+    }
+
+    function renderMemoryList(memories, totalCount = 0) {
+      document.getElementById("mem-count").textContent = `${memories.length} / ${totalCount} 条`;
+      const container = document.getElementById("mem-list");
+      container.innerHTML = "";
+      if (memories.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "muted";
+        empty.textContent = "当前筛选条件下没有记忆。";
+        container.appendChild(empty);
+        return;
+      }
+
+      const viewMode = document.getElementById("mem-view").value;
+      if (viewMode === "grouped") {
+        const groups = new Map();
+        for (const m of memories) {
+          const key = m.persona_id ? `${m.scope} · ${m.persona_id}` : m.scope;
+          if (!groups.has(key)) groups.set(key, []);
+          groups.get(key).push(m);
+        }
+        for (const [label, items] of groups.entries()) {
+          const det = document.createElement("details");
+          det.className = "mem-group";
+          det.open = true;
+          const sum = document.createElement("summary");
+          sum.textContent = `${label}（${items.length} 条）`;
+          det.appendChild(sum);
+          for (const m of items) det.appendChild(buildMemoryCard(m));
+          container.appendChild(det);
+        }
+        return;
+      }
+
+      for (const m of memories) {
+        container.appendChild(buildMemoryCard(m));
+      }
+    }
+
+    function openMemoryModal(m) {
+      document.getElementById("mem-modal-title").textContent = m ? "编辑记忆" : "新增记忆";
+      document.getElementById("edit-mem-id").value = m ? m.id : "";
+      document.getElementById("edit-mem-text").value = m ? m.text : "";
+      document.getElementById("edit-mem-scope").value = m ? m.scope : "shared_user";
+      const perSel = document.getElementById("edit-mem-persona");
+      if (m && m.persona_id) perSel.value = m.persona_id;
+      document.getElementById("edit-mem-tier").value = m ? m.tier : "long_term";
+      document.getElementById("edit-mem-imp").value = m ? String(m.importance) : "0.7";
+      document.getElementById("edit-mem-tags").value = m && m.tags ? m.tags.join(", ") : "";
+      document.getElementById("mem-modal-mask").style.display = "flex";
+    }
+
+    function renderSelectedPersona() {
+      const pid = document.getElementById("per-select").value;
+      const p = (state.dashboard?.personas || []).find((x) => x.persona_id === pid);
+      if (!p) return;
+      state.editingPersonaNew = false;
+      document.getElementById("per-id").value = p.persona_id;
+      document.getElementById("per-id").disabled = true;
+      document.getElementById("per-name").value = p.display_name;
+      document.getElementById("per-desc").value = p.description;
+      document.getElementById("per-prompt").value = p.prompt_text;
+
+      const styleEl = document.getElementById("style-list");
+      styleEl.innerHTML = "";
+      for (const r of p.style_rules || []) {
+        const row = document.createElement("div");
+        row.className = "list-item";
+        const span = document.createElement("span");
+        span.textContent = r.rule;
+        const del = document.createElement("button");
+        del.className = "danger";
+        del.textContent = "删";
+        del.onclick = async () => {
+          try {
+            await callAction("delete_style_rule", { id: r.id });
+            showToast("已删除风格规则");
+            await refreshDashboard();
+          } catch (e) { showToast(e.message, true); }
+        };
+        row.append(span, del);
+        styleEl.appendChild(row);
+      }
+
+      const pinEl = document.getElementById("pin-list");
+      pinEl.innerHTML = "";
+      for (const pin of p.corpus_pins || []) {
+        const row = document.createElement("div");
+        row.className = "list-item";
+        const txt = document.createElement("div");
+        txt.style.whiteSpace = "pre-wrap";
+        txt.textContent = (pin.user ? `用户: ${pin.user}\n` : "") + `回复: ${pin.assistant}`;
+        const del = document.createElement("button");
+        del.className = "danger";
+        del.textContent = "删";
+        del.onclick = async () => {
+          try {
+            await callAction("delete_corpus_pin", { id: pin.id });
+            showToast("已删除语料");
+            await refreshDashboard();
+          } catch (e) { showToast(e.message, true); }
+        };
+        row.append(txt, del);
+        pinEl.appendChild(row);
+      }
+    }
+
+    function renderAffectPanel() {
+      const pid = document.getElementById("aff-persona").value;
+      const p = (state.dashboard?.personas || []).find((x) => x.persona_id === pid);
+      const barsEl = document.getElementById("aff-bars");
+      barsEl.innerHTML = "";
+      if (!p || !p.affect) {
+        document.getElementById("aff-reason").textContent = "请先选择一个角色。";
+        return;
+      }
+
+      const aff = p.affect;
+      const labels = {
+        affection: "好感/亲密",
+        guard: "防备/架子",
+        ...(state.dashboard.dim_labels || {}),
+      };
+      document.getElementById("aff-reason").textContent =
+        `最近触发：${aff.last_reason || "暂无（处于默认基线）"}`;
+
+      const entries = [
+        ["affection", aff.affection],
+        ["guard", aff.guard],
+        ...Object.entries(aff.dims || {}),
+      ];
+
+      for (const [key, val] of entries) {
+        const row = document.createElement("div");
+        row.className = "bar-row";
+
+        const lbl = document.createElement("span");
+        lbl.textContent = `${labels[key] || key}`;
+        lbl.className = "muted";
+
+        const inputWrap = document.createElement("div");
+        inputWrap.className = "row";
+        inputWrap.style.gap = "8px";
+        const range = document.createElement("input");
+        range.type = "range";
+        range.min = "0";
+        range.max = "1";
+        range.step = "0.02";
+        range.value = String(val);
+        range.dataset.affectKey = key;
+        range.style.flex = "1";
+
+        const num = document.createElement("span");
+        num.textContent = Number(val).toFixed(2);
+        num.style.textAlign = "right";
+        range.oninput = () => { num.textContent = Number(range.value).toFixed(2); };
+
+        inputWrap.append(range);
+        row.append(lbl, inputWrap, num);
+        barsEl.appendChild(row);
+      }
+    }
+
+    // ---------- Data Fetching & Events ----------
+    async function refreshDashboard() {
+      const filters = {
+        search: document.getElementById("mem-search").value,
+        scope: document.getElementById("mem-scope").value,
+        persona_id: document.getElementById("mem-persona").value || "all",
+        tier: document.getElementById("mem-tier").value,
+        sort_by: document.getElementById("mem-sort").value,
+        source: document.getElementById("mem-source").value,
+        tag: state.activeTag,
+        include_archived: document.getElementById("mem-archived").checked,
+        diary_owner: document.getElementById("dia-owner").value || "all",
+        diary_query: document.getElementById("dia-search").value,
+      };
+      state.dashboard = await callAction("dashboard", filters);
+      renderAll();
+    }
+
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.onclick = () => activateTab(btn.dataset.tab);
+    });
+
+    document.getElementById("btn-refresh").onclick = () => {
+      refreshDashboard().then(() => showToast("已刷新")).catch((e) => showToast(e.message, true));
+    };
+
+    document.getElementById("btn-apply-mode").onclick = async () => {
+      try {
+        const scenario = document.getElementById("ov-scenario").value;
+        const persona_id = document.getElementById("ov-persona").value;
+        await callAction("switch_mode", { scenario, persona_id });
+        showToast(`已切换至 ${scenario} / ${persona_id}`);
+        await refreshDashboard();
+      } catch (e) { showToast(e.message, true); }
+    };
+
+    document.getElementById("btn-backfill").onclick = async () => {
+      try {
+        const res = await callAction("backfill_embeddings", {});
+        showToast(`已补全 ${res.backfilled || 0} 条向量`);
+        await refreshDashboard();
+      } catch (e) { showToast(e.message, true); }
+    };
+
+    document.getElementById("btn-recall-test").onclick = async () => {
+      const query = document.getElementById("recall-query").value.trim();
+      if (!query) return showToast("请输入查询句子", true);
+      try {
+        const scenario = document.getElementById("recall-scenario").value || undefined;
+        let persona_id = document.getElementById("recall-persona").value;
+        if (!persona_id || persona_id === "all") persona_id = undefined;
+        const res = await callAction("recall_test", { query, scenario, persona_id, limit: 8 });
+
+        const out = document.getElementById("recall-results");
+        out.innerHTML = "";
+        const head = document.createElement("div");
+        head.className = "muted";
+        head.style.marginBottom = "8px";
+        head.textContent = `测试场景: ${res.scenario} · 人设: ${res.persona_id} · 作用域: [${res.scopes.join(", ")}] · ONNX: ${res.embedding_active ? "启用" : "未启用"}`;
+        out.appendChild(head);
+
+        if ((res.hits || []).length === 0) {
+          const none = document.createElement("div");
+          none.className = "muted";
+          none.textContent = "未命中任何非核心记忆。";
+          out.appendChild(none);
+          return;
+        }
+        for (const h of res.hits) {
+          const item = document.createElement("div");
+          item.className = "mem-item";
+          const meta = document.createElement("div");
+          meta.className = "mem-meta";
+          meta.textContent = `RRF=${h.score} | BM25排名=${h.bm25_rank ?? "未命中"} | 向量余弦=${h.vector_score ?? "无"} | ${h.scope}${h.persona_id ? "·" + h.persona_id : ""}`;
+          const t = document.createElement("div");
+          t.textContent = h.text;
+          item.append(meta, t);
+          out.appendChild(item);
+        }
+      } catch (e) { showToast(e.message, true); }
+    };
+
+    ["mem-scope", "mem-persona", "mem-tier", "mem-sort", "mem-source", "mem-archived"].forEach((id) => {
+      document.getElementById(id).onchange = () => refreshDashboard().catch((e) => showToast(e.message, true));
+    });
+
+    document.getElementById("mem-view").onchange = () => {
+      if (state.dashboard) {
+        renderMemoryList(state.dashboard.memories || [], state.dashboard.total_memories || 0);
+      }
+    };
+
+    document.getElementById("mem-search").oninput = () => {
+      clearTimeout(state.searchTimer);
+      state.searchTimer = setTimeout(() => {
+        refreshDashboard().catch((e) => showToast(e.message, true));
+      }, 240);
+    };
+
+    document.getElementById("btn-clear-filters").onclick = () => {
+      document.getElementById("mem-search").value = "";
+      document.getElementById("mem-scope").value = "all";
+      document.getElementById("mem-persona").value = "all";
+      document.getElementById("mem-tier").value = "all";
+      document.getElementById("mem-sort").value = "updated_desc";
+      document.getElementById("mem-source").value = "all";
+      document.getElementById("mem-archived").checked = false;
+      state.activeTag = "";
+      refreshDashboard().catch((e) => showToast(e.message, true));
+    };
+
+    document.getElementById("btn-new-mem").onclick = () => openMemoryModal(null);
+    document.getElementById("btn-cancel-mem").onclick = () => {
+      document.getElementById("mem-modal-mask").style.display = "none";
+    };
+
+    document.getElementById("btn-save-mem").onclick = async () => {
+      const id = document.getElementById("edit-mem-id").value;
+      const text = document.getElementById("edit-mem-text").value.trim();
+      const scope = document.getElementById("edit-mem-scope").value;
+      const persona_id = scope === "persona" ? document.getElementById("edit-mem-persona").value : null;
+      const tier = document.getElementById("edit-mem-tier").value;
+      const importance = Number(document.getElementById("edit-mem-imp").value || 0.7);
+      const tags = document.getElementById("edit-mem-tags").value.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+
+      try {
+        if (id) {
+          await callAction("update_memory", { id, text, scope, persona_id, tier, importance, tags });
+          showToast("已更新记忆");
+        } else {
+          await callAction("create_memory", { text, scope, persona_id, tier, importance, tags, allow_relational: scope === "persona" });
+          showToast("已新增记忆");
+        }
+        document.getElementById("mem-modal-mask").style.display = "none";
+        await refreshDashboard();
+      } catch (e) { showToast(e.message, true); }
+    };
+
+    document.getElementById("per-select").onchange = () => {
+      state.editingPersonaNew = false;
+      renderSelectedPersona();
+    };
+
+    document.getElementById("btn-new-persona").onclick = () => {
+      state.editingPersonaNew = true;
+      document.getElementById("per-id").disabled = false;
+      document.getElementById("per-id").value = "";
+      document.getElementById("per-name").value = "";
+      document.getElementById("per-desc").value = "";
+      document.getElementById("per-prompt").value = "";
+      document.getElementById("style-list").innerHTML = "";
+      document.getElementById("pin-list").innerHTML = "";
+    };
+
+    document.getElementById("btn-save-persona").onclick = async () => {
+      try {
+        const persona_id = document.getElementById("per-id").value.trim();
+        const display_name = document.getElementById("per-name").value.trim();
+        const description = document.getElementById("per-desc").value.trim();
+        const prompt_text = document.getElementById("per-prompt").value.trim();
+        if (!persona_id || !display_name || !prompt_text) {
+          return showToast("ID、名称与人设正文不能为空", true);
+        }
+        const existing = (state.dashboard?.personas || []).find((x) => x.persona_id === persona_id);
+        await callAction("save_persona", {
+          persona_id,
+          display_name,
+          description,
+          prompt_text,
+          corpus: existing ? existing.corpus : [],
+          affect_baseline: existing ? existing.affect_baseline : {},
+        });
+        state.editingPersonaNew = false;
+        showToast("已保存人设");
+        await refreshDashboard();
+        document.getElementById("per-select").value = persona_id;
+        renderSelectedPersona();
+      } catch (e) { showToast(e.message, true); }
+    };
+
+    document.getElementById("btn-del-persona").onclick = async () => {
+      const pid = document.getElementById("per-select").value;
+      if (!pid) return;
+      try {
+        await callAction("delete_persona", { persona_id: pid });
+        showToast(`已删除人设 ${pid}`);
+        await refreshDashboard();
+      } catch (e) { showToast(e.message, true); }
+    };
+
+    document.getElementById("btn-add-style").onclick = async () => {
+      const pid = document.getElementById("per-select").value;
+      const rule = document.getElementById("new-style-input").value.trim();
+      if (!pid || !rule) return showToast("请选择人设并输入规则", true);
+      try {
+        await callAction("add_style_rule", { persona_id: pid, rule });
+        document.getElementById("new-style-input").value = "";
+        showToast("已保存风格规则");
+        await refreshDashboard();
+      } catch (e) { showToast(e.message, true); }
+    };
+
+    document.getElementById("btn-add-pin").onclick = async () => {
+      const pid = document.getElementById("per-select").value;
+      const user = document.getElementById("new-pin-user").value.trim();
+      const assistant = document.getElementById("new-pin-assistant").value.trim();
+      if (!pid || !assistant) return showToast("请选择人设并填写示范回复", true);
+      try {
+        await callAction("add_corpus_pin", { persona_id: pid, user, assistant });
+        document.getElementById("new-pin-user").value = "";
+        document.getElementById("new-pin-assistant").value = "";
+        showToast("已添加语料摘录");
+        await refreshDashboard();
+      } catch (e) { showToast(e.message, true); }
+    };
+
+    document.getElementById("aff-persona").onchange = renderAffectPanel;
+
+    document.getElementById("btn-save-affect").onclick = async () => {
+      const pid = document.getElementById("aff-persona").value;
+      if (!pid) return;
+      const dims = {};
+      let affection = 0.5;
+      let guard = 0.5;
+      document.querySelectorAll("#aff-bars input[data-affect-key]").forEach((inp) => {
+        const k = inp.dataset.affectKey;
+        const v = Number(inp.value);
+        if (k === "affection") affection = v;
+        else if (k === "guard") guard = v;
+        else dims[k] = v;
+      });
+      const reason = document.getElementById("aff-edit-reason").value.trim();
+      try {
+        await callAction("set_affect", { persona_id: pid, dims, affection, guard, reason });
+        document.getElementById("aff-edit-reason").value = "";
+        showToast("已保存情感状态");
+        await refreshDashboard();
+      } catch (e) { showToast(e.message, true); }
+    };
+
+    document.getElementById("btn-reset-affect").onclick = async () => {
+      const pid = document.getElementById("aff-persona").value;
+      if (!pid) return;
+      try {
+        await callAction("reset_affect", { persona_id: pid });
+        showToast("已重置回角色基线");
+        await refreshDashboard();
+      } catch (e) { showToast(e.message, true); }
+    };
+
+    document.getElementById("dia-owner").onchange = () => refreshDashboard().catch((e) => showToast(e.message, true));
+    document.getElementById("dia-search").oninput = () => {
+      clearTimeout(state.searchTimer);
+      state.searchTimer = setTimeout(() => {
+        refreshDashboard().catch((e) => showToast(e.message, true));
+      }, 240);
+    };
+    document.getElementById("btn-new-diary").onclick = () => openDiaryModal(null);
+    document.getElementById("btn-cancel-dia").onclick = () => {
+      document.getElementById("dia-modal-mask").style.display = "none";
+    };
+    document.getElementById("btn-save-dia").onclick = async () => {
+      const id = document.getElementById("edit-dia-id").value;
+      const owner_key = document.getElementById("edit-dia-owner").value;
+      const entry_date = document.getElementById("edit-dia-date").value.trim();
+      const title = document.getElementById("edit-dia-title").value.trim();
+      const content = document.getElementById("edit-dia-content").value.trim();
+      const tags = document.getElementById("edit-dia-tags").value.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+      if (!content) return showToast("日记正文不能为空", true);
+      try {
+        if (id) {
+          await callAction("update_diary", { id, title, content, tags, entry_date });
+          showToast("已更新日记并同步 Markdown");
+        } else {
+          await callAction("write_diary", { owner_key, title, content, tags, entry_date });
+          showToast("已保存日记并写入 Markdown");
+        }
+        document.getElementById("dia-modal-mask").style.display = "none";
+        await refreshDashboard();
+      } catch (e) { showToast(e.message, true); }
+    };
+
+    (async function boot() {
+      await initTransport();
+      if (!state.dashboard) {
+        try {
+          await refreshDashboard();
+        } catch (e) {
+          showToast("加载数据失败: " + e.message, true);
+        }
+      }
+    })();
+  </script>
+</body>
+</html>

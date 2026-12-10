@@ -1,0 +1,316 @@
+"""工作台共享业务接口：同时服务于 Antigravity MCP App 与独立本地 HTTP Web UI。"""
+
+from __future__ import annotations
+
+import time
+from typing import Any
+
+from .affect import AFFECT_DIMS, DEFAULT_BASELINE, DIM_LABELS_ZH
+from .diary import format_mood_summary
+from .engine import AnimaEngine
+from .storage import DiaryRecord, MemoryRecord, PersonaProfile
+
+
+def _serialize_memory(rec: MemoryRecord) -> dict[str, Any]:
+    return {
+        "id": rec.id,
+        "scope": rec.scope,
+        "persona_id": rec.persona_id,
+        "tier": rec.tier,
+        "text": rec.text,
+        "tags": rec.tags,
+        "importance": round(rec.importance, 3),
+        "confidence": round(rec.confidence, 3),
+        "emotion_tag": rec.emotion_tag,
+        "source": rec.source,
+        "created_at": rec.created_at,
+        "updated_at": rec.updated_at,
+        "recall_count": rec.recall_count,
+        "archived": rec.archived,
+        "superseded_by": rec.superseded_by,
+        "has_embedding": rec.embedding is not None,
+    }
+
+
+def _serialize_diary(rec: DiaryRecord, engine: AnimaEngine) -> dict[str, Any]:
+    md_path = engine.diaries.markdown_path(rec.owner_key, rec.entry_date)
+    return {
+        "id": rec.id,
+        "owner_key": rec.owner_key,
+        "scenario": rec.scenario,
+        "entry_date": rec.entry_date,
+        "title": rec.title,
+        "content": rec.content,
+        "mood_snapshot": rec.mood_snapshot,
+        "mood_summary": format_mood_summary(rec.mood_snapshot),
+        "tags": rec.tags,
+        "created_at": rec.created_at,
+        "updated_at": rec.updated_at,
+        "md_path": str(md_path),
+    }
+
+
+def _serialize_persona(p: PersonaProfile, engine: AnimaEngine) -> dict[str, Any]:
+    snap = engine.affect.get_state(p.persona_id)
+    base_dims = {k: round(float(p.affect_baseline.get(k, DEFAULT_BASELINE[k])), 3) for k in AFFECT_DIMS}
+    base_dims["affection"] = round(float(p.affect_baseline.get("affection", 0.45)), 3)
+    base_dims["guard"] = round(float(p.affect_baseline.get("guard", 0.35)), 3)
+    return {
+        "persona_id": p.persona_id,
+        "display_name": p.display_name,
+        "description": p.description,
+        "prompt_text": p.prompt_text,
+        "corpus": p.corpus,
+        "affect_baseline": base_dims,
+        "affect": snap.to_dict(),
+        "style_rules": engine.storage.list_style_rules(p.persona_id),
+        "corpus_pins": engine.storage.list_corpus_pins(p.persona_id, limit=50),
+    }
+
+
+def build_dashboard(engine: AnimaEngine, filters: dict[str, Any] | None = None) -> dict[str, Any]:
+    f = filters or {}
+    scope = f.get("scope", "all")
+    persona_filter = f.get("persona_id", "all")
+    tier = f.get("tier", "all")
+    source_filter = str(f.get("source") or "all")
+    tag_filter = str(f.get("tag") or "").strip()
+    sort_by = str(f.get("sort_by") or "updated_desc")
+    include_archived = bool(f.get("include_archived", False))
+    search = str(f.get("search") or "").strip().lower()
+
+    all_mems = engine.storage.list_memories(
+        include_archived=include_archived,
+        tier=None if tier == "all" else tier,
+        limit=2000,
+    )
+
+    tag_counts: dict[str, int] = {}
+    pre_tag_mems: list[MemoryRecord] = []
+    for m in all_mems:
+        if scope != "all" and m.scope != scope:
+            continue
+        if persona_filter != "all":
+            if persona_filter == "__shared__":
+                if m.persona_id is not None:
+                    continue
+            elif m.persona_id != persona_filter:
+                continue
+        if source_filter != "all":
+            if source_filter == "import:fish":
+                if not m.source.startswith("import:fish"):
+                    continue
+            elif m.source != source_filter:
+                continue
+        if search:
+            hay = f"{m.text} {' '.join(m.tags)} {m.source}".lower()
+            if search not in hay:
+                continue
+        pre_tag_mems.append(m)
+        for t in m.tags:
+            tag_counts[t] = tag_counts.get(t, 0) + 1
+
+    if tag_filter:
+        matched = [m for m in pre_tag_mems if tag_filter in m.tags]
+    else:
+        matched = pre_tag_mems
+
+    sort_keys = {
+        "updated_desc": (lambda m: m.updated_at, True),
+        "created_desc": (lambda m: m.created_at, True),
+        "created_asc": (lambda m: m.created_at, False),
+        "importance_desc": (lambda m: (m.importance, m.updated_at), True),
+        "recall_desc": (lambda m: (m.recall_count, m.importance, m.updated_at), True),
+    }
+    key_fn, rev = sort_keys.get(sort_by, sort_keys["updated_desc"])
+    matched.sort(key=key_fn, reverse=rev)
+
+    available_tags = [
+        {"tag": t, "count": c}
+        for t, c in sorted(tag_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:30]
+    ]
+
+    diary_owner = str(f.get("diary_owner") or "all")
+    diary_query = str(f.get("diary_query") or "").strip()
+    diary_rows = engine.storage.list_diaries(
+        owner_key=None if diary_owner == "all" else diary_owner,
+        query=diary_query or None,
+        limit=200,
+    )
+
+    personas = [_serialize_persona(p, engine) for p in engine.storage.list_personas()]
+    return {
+        "status": engine.status_summary(),
+        "dim_labels": DIM_LABELS_ZH,
+        "personas": personas,
+        "memories": [_serialize_memory(m) for m in matched],
+        "available_tags": available_tags,
+        "total_memories": len(all_mems),
+        "diaries": [_serialize_diary(d, engine) for d in diary_rows],
+    }
+
+
+def handle_workbench_action(engine: AnimaEngine, action: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+    args = payload or {}
+
+    if action == "dashboard":
+        return build_dashboard(engine, args)
+
+    if action == "switch_mode":
+        res = engine.switch_scenario(args["scenario"], args.get("persona_id"))
+        return {"ok": True, "result": res, "status": engine.status_summary()}
+
+    if action == "recall_test":
+        query = str(args.get("query") or "").strip()
+        scenario = args.get("scenario") or None
+        persona_id = args.get("persona_id") or None
+        limit = int(args.get("limit", 10))
+        res = engine.recall(
+            query,
+            scenario=scenario,
+            persona_id=persona_id,
+            limit=limit,
+            include_core=True,
+            mark_recalled=False,
+        )
+        return {
+            "scenario": res["scenario"],
+            "persona_id": res["persona_id"],
+            "scopes": res["scopes"],
+            "embedding_active": res["embedding_active"],
+            "core": [_serialize_memory(m) for m in res["core"]],
+            "hits": [
+                {
+                    **_serialize_memory(h.record),
+                    "score": round(h.score, 4),
+                    "bm25_rank": h.bm25_rank,
+                    "vector_score": round(h.vector_score, 4) if h.vector_score is not None else None,
+                }
+                for h in res["hits"]
+            ],
+        }
+
+    if action == "create_memory":
+        rec, status = engine.remember(
+            args["text"],
+            scope=args.get("scope", "shared_user"),
+            persona_id=args.get("persona_id"),
+            tier=args.get("tier", "long_term"),
+            tags=args.get("tags") or [],
+            importance=float(args.get("importance", 0.7)),
+            source="workbench",
+            allow_relational=bool(args.get("allow_relational", False)),
+        )
+        return {"ok": True, "status": status, "memory": _serialize_memory(rec)}
+
+    if action == "update_memory":
+        mid = args["id"]
+        new_text = args.get("text")
+        emb = engine.embedder.encode_one(new_text.strip(), is_query=False) if new_text else None
+        updated = engine.storage.update_memory_fields(
+            mid,
+            text=new_text,
+            scope=args.get("scope"),
+            persona_id=args.get("persona_id"),
+            tier=args.get("tier"),
+            importance=args.get("importance"),
+            tags=args.get("tags"),
+            archived=args.get("archived"),
+            embedding=emb,
+        )
+        if not updated:
+            raise ValueError(f"Memory not found: {mid}")
+        return {"ok": True, "memory": _serialize_memory(updated)}
+
+    if action == "delete_memory":
+        mid = args["id"]
+        hard = bool(args.get("hard_delete", False))
+        ok = engine.storage.delete_memory(mid) if hard else engine.storage.archive_memory(mid)
+        return {"ok": ok, "id": mid}
+
+    if action == "save_persona":
+        prof = engine.upsert_persona(
+            persona_id=args["persona_id"],
+            display_name=args["display_name"],
+            description=args.get("description", ""),
+            prompt_text=args["prompt_text"],
+            corpus=args.get("corpus"),
+            affect_baseline=args.get("affect_baseline"),
+        )
+        return {"ok": True, "persona": _serialize_persona(prof, engine)}
+
+    if action == "delete_persona":
+        pid = args["persona_id"]
+        if engine.personas.get_active_persona_id() == pid:
+            engine.personas.set_active_persona_id("none")
+        ok = engine.storage.delete_persona(pid)
+        return {"ok": ok, "persona_id": pid}
+
+    if action == "add_style_rule":
+        rid, replaced = engine.personas.add_style_rule(args["persona_id"], args["rule"])
+        return {"ok": True, "id": rid, "replaced": replaced}
+
+    if action == "delete_style_rule":
+        return {"ok": engine.storage.delete_style_rule(args["id"])}
+
+    if action == "add_corpus_pin":
+        pid = engine.storage.add_corpus_pin(
+            args["persona_id"], args.get("user", ""), args["assistant"]
+        )
+        return {"ok": True, "id": pid}
+
+    if action == "delete_corpus_pin":
+        return {"ok": engine.storage.delete_corpus_pin(args["id"])}
+
+    if action == "set_affect":
+        pid = args["persona_id"]
+        dims = {k: max(0.0, min(1.0, float(v))) for k, v in (args.get("dims") or {}).items() if k in AFFECT_DIMS}
+        cur = engine.affect.get_state(pid)
+        merged_dims = {**cur.dims, **dims}
+        affection = max(0.0, min(1.0, float(args.get("affection", cur.affection))))
+        guard = max(0.0, min(1.0, float(args.get("guard", cur.guard))))
+        reason = str(args.get("reason") or "工作台手动调整").strip()
+        engine.storage.save_affect_raw(
+            persona_id=pid,
+            dims=merged_dims,
+            affection=affection,
+            guard=guard,
+            last_reason=reason,
+            updated_at=time.time(),
+        )
+        return {"ok": True, "affect": engine.affect.get_state(pid).to_dict()}
+
+    if action == "reset_affect":
+        pid = args["persona_id"]
+        engine.storage.delete_affect_state(pid)
+        return {"ok": True, "affect": engine.affect.get_state(pid).to_dict()}
+
+    if action == "backfill_embeddings":
+        count = engine.backfill_embeddings()
+        return {"ok": True, "backfilled": count}
+
+    if action == "write_diary":
+        rec, md_path = engine.write_diary(
+            args["content"],
+            title=args.get("title", ""),
+            entry_date=args.get("entry_date") or None,
+            tags=args.get("tags") or [],
+            owner_key=args.get("owner_key") or None,
+        )
+        return {"ok": True, "diary": _serialize_diary(rec, engine), "md_path": md_path}
+
+    if action == "update_diary":
+        rec, md_path = engine.diaries.update_entry(
+            args["id"],
+            title=args.get("title"),
+            content=args.get("content"),
+            tags=args.get("tags"),
+            entry_date=args.get("entry_date"),
+        )
+        return {"ok": True, "diary": _serialize_diary(rec, engine), "md_path": md_path}
+
+    if action == "delete_diary":
+        ok = engine.diaries.delete_entry(args["id"])
+        return {"ok": ok, "id": args["id"]}
+
+    raise ValueError(f"Unknown workbench action: {action}")
