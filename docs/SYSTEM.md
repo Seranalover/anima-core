@@ -1,6 +1,6 @@
 # Anima Core 系统架构与技术文档
 
-> 版本：`0.1.0`  
+> 版本：`0.2.0` (V2 Core: Schema v4)  
 > 项目目录：`<WORKSPACE_ROOT>/anima-core`  
 > 运行数据目录：`<WORKSPACE_ROOT>/.anima-core`（可通过 `ANIMA_DATA_DIR` 覆盖）
 
@@ -12,9 +12,9 @@
 
 核心设计原则：
 1. **内核与宿主解耦**：业务逻辑全部收口在 `anima_core/`，不耦合 Antigravity 或 DSH 的具体运行时 API；`hooks/` 与 `mcp_server.py` 只是薄适配层。
-2. **工作与陪伴彻底隔离**：将记忆与行为拆为 `work`（工作学习）、`daily`（日常对话）、`rp`（角色扮演）三类场景，工作模式下强制剥离角色口癖、括号动作和情绪波动。
-3. **无上限演进与防丢机制**：打破传统插件 30 条记忆上限与 FIFO 硬挤出机制，支持 `supersede_id` 新旧覆盖归档与过期软归档。
-4. **本地离线与可降级检索**：采用“标准 BM25 + 本地轻量 ONNX 句向量”混合检索；即使未下载或禁用了向量模型，也能毫秒级无缝退回纯 BM25，绝不阻塞对话。
+2. **多会话与工作/陪伴硬隔离**：通过 `session_states` 按 `conversationId` 独立维护会话场景与人设；通过 `channel` 字段在 `work` 模式下硬过滤只放行 `work_protocol`，防止私人关系与情绪规则泄漏进工作态。
+3. **可信度与不可无痕抹除**：区分明确陈述、约定、未核实推断、有据长期认知与来源未知历史记录（`unknown`）；禁止推断直接入 `core`；修改人设前自动拍全量快照（`persona_revisions`），删除人设默认走软归档，保留记忆与日记证据链。
+4. **本地离线、并发安全与热备护栏**：SQLite WAL 配合进程内 `RLock`、`busy_timeout=15000`、原生 `backup()` 迁库前热备（备份失败直接中止迁移），以及 BM25 + 本地 ONNX 混合检索。
 
 ---
 
@@ -90,17 +90,17 @@ sequenceDiagram
 ├── anima_core/
 │   ├── __init__.py       # 对外导出 AnimaEngine, AnimaConfig
 │   ├── config.py         # 路径解析、环境变量与 config.json 加载
-│   ├── storage.py        # SQLite WAL 持久化层与 6 张核心表封装
+│   ├── storage.py        # SQLite WAL 持久化层（RLock/事务/热备恢复/9 张核心表与迁移）
 │   ├── tokenizer.py      # 中英文混合分词、Jaccard 去重、标准 BM25 打分
 │   ├── embeddings.py     # 本地 ONNX 句向量推理 (Xenova/bge-small-zh-v1.5)
-│   ├── retrieval.py      # BM25 + 向量 RRF 融合、时间鲜活度与重要度加权
+│   ├── retrieval.py      # BM25 + 向量 RRF 融合、鲜活度与可信度加权
 │   ├── affect.py         # Plutchik 8 维情绪 + 好感/架子状态机
-│   ├── persona.py        # work/daily/rp 场景隔离、风格去重、语料衰减采样
+│   ├── persona.py        # 会话/场景隔离、channel 风格过滤、语料衰减采样
 │   ├── diary.py          # 日记管理与 SQLite/Markdown 双写同步
 │   ├── importer.py       # DSH 只读迁移器 (Lume / 鱼的记忆 / 飞鱼情绪)
-│   ├── engine.py         # 统一门面 AnimaEngine
+│   ├── engine.py         # 统一门面 AnimaEngine（可信度校验、L0 门控、L2 聚类与演化链）
 │   ├── workbench.py      # 前端工作台共享动作分发器
-│   ├── web_ui.py         # 独立本地 HTTP Web 服务
+│   ├── web_ui.py         # 独立本地 HTTP Web 服务（Host/Origin/Token/限长保护）
 │   ├── ui/workbench.html # 双端复用零构建管理前端 (MCP App + HTTP)
 │   └── mcp_server.py     # 零外部依赖 JSON-RPC 2.0 Stdio MCP Server (含 ui:// 资源)
 ├── hooks/
@@ -126,7 +126,9 @@ sequenceDiagram
 
 ```text
 <WORKSPACE_ROOT>/.anima-core/
-├── anima.db                          # SQLite 主数据库 (含 WAL 日志)
+├── anima.db                          # SQLite 主数据库 (WAL + user_version=4)
+├── backups/                          # 一致性热备（含 pre_v2/v3/v4 迁库前备份与 diaries 快照）
+├── diaries/                          # 按 owner_key 隔离的每日 Markdown 日记文件
 ├── config.json                       # 可选配置文件
 └── models/
     └── Xenova--bge-small-zh-v1.5/    # 本地缓存的 ONNX 量化模型与分词器
@@ -138,14 +140,15 @@ sequenceDiagram
 
 ## 4. 核心子系统详解
 
-### 4.1 双作用域、通道隔离与分层存储（`storage.py`）
+### 4.1 多作用域、通道隔离、可信度与分层存储（`storage.py`）
 
-数据库开启 `PRAGMA journal_mode=WAL` 与 `PRAGMA synchronous=NORMAL`（Schema v3，升级前自动执行一致性热备），包含 8 张表：
+数据库开启 `PRAGMA journal_mode=WAL`、`PRAGMA synchronous=NORMAL`、`PRAGMA busy_timeout=15000` 与 `PRAGMA foreign_keys=ON`（Schema v4，升级前自动执行 `sqlite3.Connection.backup()` 一致性热备并做 `integrity_check`，**备份失败则立即中止迁移**），包含 **9 张表**：
 
 | 表名 | 作用 | 关键字段 |
 | :--- | :--- | :--- |
-| `memories` | 记忆条目与向量 | `id`, `scope`, `persona_id`, `tier`, `channel`, `text`, `tags_json`, `importance`, `expires_at`, `archived`, `superseded_by`, `embedding` (`float32` BLOB) |
+| `memories` | 记忆条目、可信度与向量 | `id`, `scope`, `persona_id`, `tier`, `channel`, `text`, `tags_json`, `importance`, `confidence`, `epistemic_type`, `evidence_json`, `expires_at`, `archived`, `superseded_by`, `embedding` |
 | `personas` | 角色卡与情绪基线 | `persona_id`, `display_name`, `description`, `prompt_text`, `corpus_json`, `affect_baseline_json`, `archived` |
+| `persona_revisions` | 人设全量版本快照 | `rev_id`, `persona_id`, `version`, `snapshot_json`（含人设/风格规则/`core`记忆正文）, `change_reason`, `source`, `created_at` |
 | `style_rules` | 习得风格约定 | `id`, `persona_id`, `rule`, `channel`, `created_at` |
 | `corpus_pins` | 用户认可的高质量回复样本 | `id`, `persona_id`, `user_text`, `assistant_text`, `created_at` |
 | `affect_states` | 当前多维情绪快照 | `persona_id`, `dims_json`, `affection`, `guard`, `last_reason`, `updated_at` |
@@ -164,11 +167,17 @@ sequenceDiagram
 - `default`：通用客观背景与存量未分类风格规则。
 - **硬隔离规则**：处于 `work` 模式时，无论是 `SessionStart` 的 `core` 注入还是 `hybrid_recall` 检索，均硬过滤只放行 `channel = 'work_protocol'`；`style_rules` 在 `work` 模式下同样只放行 `work_protocol`。
 
-**生命周期分层（`tier`）**：
+**可信度模型（`epistemic_type` & `evidence_json`）**：
+- `stated`：用户明确亲口陈述；`agreement`：双方明确约定；`belief`：由多条经历归纳的长期认知（附 `derived_from` 原始记忆 ID）；`inference`：Agent 推测；`unknown`：存量迁移或来源不明记录（不伪装为 `stated`）。
+- **写入防污染护栏**：`epistemic_type='inference'` **禁止直接写入 `tier='core'`**；Agent 未声明来源写非核心记忆默认标为 `inference`（`confidence=0.60`）；`stop_hook` 最高封顶 `0.75`。
+- **极性反转冲突检测与认知演化链**：写入时若命中高相关且存在极性/否定反转词（如 `不再`/`戒掉`/`改用`），**拒绝静默判重吞并**，而是并存写入并自动附带 `conflict_candidate` 证据；支持 `find_consolidation_candidates()` 挖掘 `>= 3` 条同主题 `episodic` 簇与冲突对、`promote_to_belief()` 生成带来源链的长期认知、以及 `get_memory_lineage()` 追溯 `superseded_by` 与 `derived_from` 完整历史。
+
+**生命周期分层（`tier`）与人格快照保护**：
 - `core`：核心身份与底线约定，在 `SessionStart` 恒定加载，不因时间衰减。
-- `long_term`：长期事实，写入时经 `jaccard_similarity >= 0.78` 去重，更新时用 `supersede_id` 将旧条置为 `archived = 1` 并记录 `superseded_by`。
-- `episodic`：情景事件，默认保留在库中参与检索，仅在排序因子中按 45 天半衰期做温和衰减。
-- `temporary`：带 `ttl_days` 过期时间的临时信息，到期后在查询中被过滤，但不物理销毁。
+- `long_term`：长期事实，更新时用 `supersede_id` 将旧条置为 `archived = 1` 并记录 `superseded_by`。
+- `episodic`：情景事件（含 `Stop` 钩子自动捕获的片段），默认保留在库中参与检索，按 45 天半衰期温和衰减。
+- `temporary`：带 `ttl_days` 过期时间的临时信息，到期后过滤。
+- **人设快照与删人设保护**：覆写人设、删改 `style_rules`、归档/删除或回滚人设前自动写入 `persona_revisions`；`rollback_persona()` 回滚时保留当前态 `pre_rollback` 快照，还原人设、风格与当时 `core` 内容（并将快照后新增的 `core` 降级为 `long_term` 而非删掉）。`delete_persona` 默认走软归档（保留记忆与日记），硬删除必须 `confirm_persona_id` 二次确认且不级联误删记忆与日记。
 
 ### 4.2 混合检索引擎（`tokenizer.py` / `embeddings.py` / `retrieval.py`）
 
@@ -185,12 +194,13 @@ sequenceDiagram
 2. **本地 ONNX 向量通道（`embeddings.py`）**：
    - 使用 `Xenova/bge-small-zh-v1.5` 的量化版 `model_quantized.onnx`（CPU `CPUExecutionProvider`，线程数 `intra_op=2, inter_op=1`）。
    - 查询侧自动拼接 BGE 标准中文检索指令前缀 `"为这个句子生成表示以用于检索相关文章："`，取输出向量做 L2 归一化，输出 **512 维 `float32`** 向量；余弦相似度阈值默认 `0.34`。
-3. **RRF 融合与鲜活度微调（`retrieval.py`）**：
+3. **RRF 融合、鲜活度与可信度加权（`retrieval.py`）**：
    - 倒数排名融合（$k = 40$）：
      $$\text{RRF} = \frac{1_{\text{bm25}}}{40 + r_{\text{bm25}}} + \frac{1.15 \cdot 1_{\text{vec}}}{40 + r_{\text{vec}}}$$
-   - 乘以鲜活度与重要度因子：
-     $$\text{boost} = 0.85 + 0.25 \cdot \text{importance} + 0.15 \cdot \text{decay}$$
-   - 最终默认取 Top-5 注入本轮上下文，控制 Token 增长。
+   - 乘以鲜活度因子与可信度因子：
+     $$\text{freshness} = 0.85 + 0.25 \cdot \text{importance} + 0.15 \cdot \text{decay}$$
+     $$\text{credibility} = (0.65 + 0.35 \cdot \text{confidence}) \cdot w_{\text{epistemic}}$$
+     其中 `stated` / `agreement` 权重 `1.0`、`belief` `0.98`、`unknown` `0.90`、`inference` `0.78`；最终默认取 Top-5 注入本轮上下文，并为推断/未知/冲突记忆附加显式语义前缀。
 
 ### 4.3 多维情感状态机（`affect.py`）
 
@@ -230,33 +240,35 @@ sequenceDiagram
 
 | 工具名 | 用途 | 关键参数 |
 | :--- | :--- | :--- |
-| `anima_query` | 统一只读查询（记忆召回/翻日记/状态/人设列表） | `mode` (`recall`/`diary`/`status`/`personas`), `query`, `scope`, `channel`, `conversation_id`, `date_from`, `date_to`, `limit` |
-| `anima_save` | 统一非破坏性写入（记忆/日记/风格规则/情绪微调） | `kind` (`memory`/`diary`/`style`/`affect`), `text`, `scope`, `channel`, `conversation_id`, `tier`, `supersede_id`, `deltas`, `reason` |
+| `anima_query` | 统一只读查询（记忆召回/翻日记/状态/人设/候选簇/演化链） | `mode` (`recall`/`diary`/`status`/`personas`/`candidates`/`lineage`), `query`, `memory_id`, `scope`, `channel`, `conversation_id`, `date_from`, `date_to`, `limit` |
+| `anima_save` | 统一非破坏性写入（记忆/日记/风格规则/情绪微调） | `kind` (`memory`/`diary`/`style`/`affect`), `text`, `scope`, `channel`, `epistemic_type`, `confidence`, `evidence`, `derived_from`, `conversation_id`, `tier`, `supersede_id`, `deltas`, `reason` |
 | `anima_switch_mode` | 切换场景与激活人设 | `scenario` (`work`/`daily`/`rp`), `persona_id`, `conversation_id` |
 | `anima_open_workbench` | 打开双端图形工作台 | `tab` (`overview`/`memories`/`diaries`/`personas`/`affect`) |
-| `anima_upsert_persona` | 创建或更新独立人设卡（受权限保护） | `persona_id`, `display_name`, `prompt_text`, `description`, `corpus`, `affect_baseline`, `activate`, `conversation_id` |
+| `anima_upsert_persona` | 创建或更新独立人设卡（覆盖前自动快照，受权限保护） | `persona_id`, `display_name`, `prompt_text`, `description`, `corpus`, `affect_baseline`, `activate`, `conversation_id` |
 | `anima_forget` | 归档或物理删除记忆/日记（受权限保护） | `memory_id`, `target` (`memory`/`diary`), `hard_delete` |
 
 #### 宿主协议局限与多会话并发处理（Antigravity MCP Stdio）
 
 - **协议局限**：Antigravity 的 MCP Stdio `tools/call` 请求报文不包含宿主 `conversationId`（不同于生命周期 Hooks 的 stdin JSON）。
-- **务实策略（不阉割单窗口体验）**：
+- **防串台策略（不阉割单窗口体验，同时严防并发读穿与幻觉 ID）**：
   1. Hook 侧（`session_start.py` / `pre_invocation.py` / `stop.py`）读取 stdin 的 `conversationId`，在 `session_states` 表中维护各会话独立的 `scenario`、`active_persona` 与 `last_seen_at`；全局 `runtime_state` 仅作新会话默认模板。
   2. `PreInvocation` 在注入头中透出 `[Anima场景=... | 人设=... | 会话=<conversationId>]`，MCP 工具开放可选参数 `conversation_id`。
-  3. 调用 MCP 工具且未传 `conversation_id` 时：
+  3. 显式传入 `conversation_id` 时若库里已有其他已注册会话而该 ID 不存在，直接以 `UNKNOWN_CONVERSATION_ID` 拒绝，防止模型幻觉编造或错拼产生孤儿会话。
+  4. 调用 MCP 工具且未传 `conversation_id` 时：
      - **0 个活跃会话**：使用全局 `runtime_state` 模板（兼容无 Hook 的纯 MCP/CLI 场景）；
-     - **1 个活跃会话**：自动路由至该唯一活跃会话（单窗口下无缝切换模式、记日记、调情绪，不强迫额外传参）；
-     - **>=2 个并发活跃会话**（默认 30 分钟滑动窗口内）：拒绝猜测目标会话以防跨窗口串台——`anima_switch_mode` 及依赖会话身份的写入直接阻断并返回 `CONCURRENT_SESSIONS_AMBIGUOUS` 警告（附活跃会话清单），只读或全局共享操作附带显式 `concurrency_warning` 提示调用方补传 `conversation_id`。
+     - **1 个活跃会话**：自动路由至该唯一活跃会话（单窗口下无缝操作）；
+     - **>=2 个并发活跃会话**（默认 30 分钟滑动窗口内）：拒绝回退猜测——`anima_switch_mode`、`anima_recall`、`anima_read_diary`（未指定 `owner_key`）及依赖当前人设的写入均直接阻断并返回 `CONCURRENT_SESSIONS_AMBIGUOUS` 警告（附活跃会话清单）要求补传 `conversation_id`。
 
-### 5.2 生命周期 Hooks（`hooks/`）
+### 5.2 生命周期 Hooks 与独立 Web UI 安全边界（`hooks/` & `web_ui.py`）
 
-- **`SessionStart`**（[session_start.py](file:///D:/Documents/Antigravity/anima-core/hooks/session_start.py)）：读取 `conversationId` 初始化/刷新 `session_states`，注入该会话的场景契约、人设卡与 `core` 记忆（`work` 模式仅放行 `work_protocol`）。
-- **`PreInvocation`**（[pre_invocation.py](file:///D:/Documents/Antigravity/anima-core/hooks/pre_invocation.py)）：
+- **`SessionStart`**（[hooks/session_start.py](../hooks/session_start.py)）：读取 `conversationId` 初始化/刷新 `session_states`，注入该会话的场景契约、未归档人设卡与 `core` 记忆（`work` 模式仅放行 `work_protocol`）。
+- **`PreInvocation`**（[hooks/pre_invocation.py](../hooks/pre_invocation.py)）：
   - 严格检查 `invocationNum == 0`，同一轮次内多次工具调用不重复注入；
   - 支持消息前缀免授权按会话切换模式：`/animacore work|daily|rp`（或 `#animacore ...`，可选附带 `persona_id` 与正文），仅更新当前 `conversationId` 的 `session_states` 而不污染其他窗口或全局模板；
   - 在 `artifactDirectoryPath/scratch/.anima_hook_state.json` 按 `conversationId` 递增记录 `turn_index`；
   - 输出 `injectSteps`（`systemMessage`），注入头携带 `会话=<conversationId>`。
-- **`Stop`**（[stop.py](file:///D:/Documents/Antigravity/anima-core/hooks/stop.py)）：读取 `conversationId`，仅在 `terminationReason == "NO_TOOL_CALL"` 且 `not continuationActive` 时按该会话的场景/人设执行快速情绪感知与启发式记忆捕获，输出 `{}` 允许正常结束。
+- **`Stop`**（[hooks/stop.py](../hooks/stop.py)）：读取 `conversationId`，仅在 `terminationReason == "NO_TOOL_CALL"` 且 `not continuationActive` 时按该会话的场景/人设执行快速情绪感知与收敛型 L0 捕获（跳过代码块/引用/假设句，默认写进 `episodic` 并带原文摘录 `evidence`）。
+- **独立 HTTP Web UI 安全控制**（[anima_core/web_ui.py](../anima_core/web_ui.py)）：`do_GET` 保持只读并注入随机内存 `X-Anima-Token` 到 `<meta>`；`do_POST /api/call` 强制校验 `Host` 白名单、`Origin`/`Referer` 同源、`X-Anima-Token`（恒定时间比对）与 `MAX_BODY_BYTES`（默认 `2 MiB`，超限返回 `413`）。
 
 ---
 

@@ -619,7 +619,7 @@ class AnimaEngine:
                     else 0.0
                 )
                 common_bg, bg_ratio = _shared_bigram_ratio(m1.text, m2.text)
-                if (sim_j >= 0.24 or sim_v >= 0.76 or (common_bg >= 2 and bg_ratio >= 0.20)) and _has_polarity_conflict(m1.text, m2.text):
+                if (sim_j >= 0.24 or sim_v >= 0.76 or (common_bg >= 3 and bg_ratio >= 0.25)) and _has_polarity_conflict(m1.text, m2.text):
                     seen_pairs.add(key)
                     conflict_pairs.append(
                         {

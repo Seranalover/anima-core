@@ -14,11 +14,18 @@ Anima Core bridges the gap between **engineering assistants** (who need strict t
 
 ## Key Features
 
-- **3-Mode Scenario Isolation (`work` / `daily` / `rp`)**
-  - **`work` (Dual-Mode)**: Run either as a pure engineering assistant (`persona=none`), or keep your active persona **on-duty** — dropping brackets, cuteness, and idle chatter while keeping her/his judgment baseline and shared work/communication agreements.
+- **3-Mode Scenario & Channel Isolation (`work` / `daily` / `rp`)**
+  - **`work` (Dual-Mode + Hard Channel Filter)**: Run either as a pure engineering assistant (`persona=none`), or keep your active persona **on-duty** — dropping brackets, cuteness, and idle chatter while keeping her/his judgment baseline. Both `SessionStart` core injection and `hybrid_recall` hard-filter `persona` memories to `channel='work_protocol'` only, keeping private relational memories strictly invisible in work mode.
   - **`daily`**: Active `persona` memories + strictly objective `shared_user` background.
   - **`rp`**: Strict character sandbox — reads **only** the active character's `persona` memories; brand-new characters start completely clean.
+  - **Multi-Session Hook Isolation**: Lifecycle hooks bind each chat window independently via `session_states` keyed by `conversationId`; global `runtime_state` serves only as the template for new sessions.
   - **Anti-Pollution Guard**: Prevents saving first-person relational statements into shared user/work pools.
+- **Epistemic Credibility & Cognitive Lineage**:
+  - Distinguishes `stated`, `agreement`, `inference`, `belief`, and `unknown` (legacy records stay honestly marked `unknown`).
+  - Blocks unverified `inference` from entering `tier='core'`, factors credibility into RRF ranking, labels uncertainty in prompt injection (`[推测·待核实]`, `[早期记录·来源未知]`), detects polarity-flip conflicts instead of silently deduplicating them, and supports `promote_to_belief` + `lineage` / `candidates` inspection.
+- **Persona Snapshots, Soft Archive & Safe Local Web UI**:
+  - Automatically snapshots persona profile, `style_rules`, and `core` memory contents into `persona_revisions` before updates, style changes, archive/delete, or rollbacks — supporting one-click reversible rollback.
+  - `delete_persona` defaults to soft-archiving (never cascade-deleting memories or diaries), enforces SQLite `RLock` + `busy_timeout` + pre-migration native hot backups, and protects the standalone HTTP Web UI with `Host`/`Origin` checks, `MAX_BODY_BYTES`, and per-server `X-Anima-Token`.
 - **Zero-API Local Hybrid Retrieval**: Improved Chinese/English BM25 + quantized local ONNX embeddings (`Xenova/bge-small-zh-v1.5`, 512-dim) + Reciprocal Rank Fusion (RRF). Automatically falls back to pure BM25 in milliseconds if no model is cached.
 - **Number-Free Narrative Affect**: Tracks 8 Plutchik emotions + `affection` & `guard` in SQLite for visualization and background time digestion, while injecting **pure natural-language inner mood notes** (`【此刻心境】`, zero decimals or stat names) so the LLM never acts mechanically off numbers.
 - **SQLite + Markdown Dual-Write Diaries**: Isolated per character (or `work` devlogs), capturing mood snapshots at write time and syncing clean daily `.md` files automatically.
@@ -53,19 +60,20 @@ Open a new Antigravity conversation (or restart the MCP server) and open **Anima
 
 Anima Core minimizes confirmation popups out of the box:
 1. **6 Cohesive Tools**: All everyday reads and non-destructive writes are consolidated into **`anima_query`** and **`anima_save`**. Click **Always Allow** once on each (or add them under *Settings → Permission Grants*), while keeping **`anima_forget`** and **`anima_upsert_persona`** protected.
-2. **Zero-Cost `Stop` Hook Capture**: Automatically senses mood shifts and captures clear declarative preferences silently after each turn.
-3. **Hook Mode Shortcuts**: Type `/animacore work`, `/animacore work none`, `/animacore daily <persona_id>`, or `/animacore rp <persona_id>` to switch modes with zero permission prompts.
+2. **Hardened `Stop` Hook L0 Capture**: Skips code blocks, Markdown quotes, and hypothetical/rhetorical phrases, fixes first-person pronoun rewrites, and stores heuristic captures as `episodic` (`confidence <= 0.70`) with raw quote evidence.
+3. **Hook Mode Shortcuts**: Type `/animacore work`, `/animacore work none`, `/animacore daily <persona_id>`, or `/animacore rp <persona_id>` to switch only the current session with zero permission prompts.
 
 ---
 
 ## Known Limitations & Roadmap
 
-- **Global active persona state**: Because Antigravity's stdio MCP server does not receive `conversationId`, `active_scenario` and `active_persona` are global across concurrent chat tabs (use `/animacore` to switch when jumping between concurrent persona tabs).
-- **Heuristic `Stop` capture**: Built-in silent capture uses lightweight zero-LLM rules; complex nuanced facts still rely on `anima_save`.
+- **Antigravity MCP Stdio session context**: Lifecycle hooks receive trusted `conversationId` from the host, but Antigravity's stdio `tools/call` protocol does not include `conversationId` automatically. Single-window usage routes seamlessly; when >=2 sessions are active concurrently without an explicit `conversation_id`, reads/writes guard against crosstalk by blocking with `CONCURRENT_SESSIONS_AMBIGUOUS` (and `UNKNOWN_CONVERSATION_ID` rejects hallucinated IDs).
+- **Zero-LLM L2 assistance**: `find_consolidation_candidates` surfaces `episodic` clusters and polarity-conflict pairs locally via vectors/bigrams, leaving final `belief` synthesis and `supersede` confirmation to the active chat model or workbench user.
 - **Roadmap**:
+  - [x] Multi-session isolation (`session_states`), hard `work_protocol` channel filtering & SQLite hot backups
+  - [x] Epistemic credibility labels, persona revision rollback & cognitive lineage
   - [ ] DeepSeek Harness (`dsh`) Cordis plugin adapter
-  - [ ] Optional background small-LLM consolidation & causal memory links
-  - [ ] Scheduled/proactive diary reflection & check-ins
+  - [ ] Optional external small-LLM background consolidation & scheduled check-ins
 
 ---
 

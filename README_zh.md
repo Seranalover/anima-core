@@ -14,11 +14,18 @@ Anima Core 试图解决传统插件“工程记忆没灵魂、陪伴角色不能
 
 ## 核心特性
 
-- **三场景双态隔离 (`work` / `daily` / `rp`)**
-  - **`work`（工作学习）**：支持“纯工程工具人（`persona=none`）”，也支持“**同一个角色进入工作态**”——收起括号动作、撒娇和闲聊起哄，同时保留她/他的判断底色与双方工作沟通约定。
+- **三场景、多会话与通道硬隔离 (`work` / `daily` / `rp`)**
+  - **`work`（工作学习 + 通道硬过滤）**：支持“纯工程工具人（`persona=none`）”，也支持“**同一个角色进入工作态**”——收起括号动作、撒娇和闲聊起哄，同时无论 `SessionStart` 常驻核心还是混合召回都只放行 `channel='work_protocol'` 的工作协议，私密关系与日常规则彻底零泄露。
   - **`daily`（日常对话）**：检索当前角色私有 `persona` + 客观个人背景 `shared_user`。
   - **`rp`（角色扮演）**：严格只读当前角色自己的 `persona` 记忆，新建角色卡天然零污染。
+  - **多会话状态隔离**：生命周期 Hooks 通过宿主 `conversationId` 在 `session_states` 表中独立绑定各窗口的场景与人设，全局 `runtime_state` 仅作新会话默认模板。
   - **防跨角色污染护栏**：禁止把带第一人称关系表述的记忆写入共享池。
+- **可信度体系、防推断固化与演化追溯**
+  - 严格区分 `stated`（用户明确陈述）、`agreement`（双方约定）、`inference`（Agent 推测）、`belief`（多经历归纳认知）与 `unknown`（历史未知来源保持诚实标注，不强行洗白）。
+  - 禁止未核实推断直接进入 `tier='core'`，将置信度纳入检索排序，并在注入时显式加注 `[推测·待核实]`、`[早期记录·来源未知]` 等标签；写入期遇到高相似极性反转语句不静默去重，而是保留并标注 `[存在待解冲突]`，支持 `candidates` 聚类筛查与 `lineage` 演化链追溯。
+- **人设快照回滚、软归档与安全底座**
+  - 修改人设、删改风格规则、归档/删除或回滚前自动拍照留存完整内容快照（`persona_revisions`，含 `core` 记忆正文），支持一键可逆回滚。
+  - 删除人设默认走软归档，绝不级联删除关联记忆与日记；SQLite 内置 `RLock` + `busy_timeout` + Schema 迁移前原生热备护栏；本地 HTTP Web UI 启用 `Host`/`Origin` 校验、请求体大小限制与随机会话 `X-Anima-Token` 防护。
 - **零外部 API 费用的本地混合检索**：改良中英文 BM25 + 本地量化 ONNX 句向量（`Xenova/bge-small-zh-v1.5`，512 维）+ RRF 融合排序；无模型或离线时毫秒级自动降级纯 BM25。
 - **无数字叙事心境 + 后台 10 维情感**：后台维护 Plutchik 8 维基础情绪与 `affection`/`guard` 供工作台可视化和后台时间消化；注入给模型时彻底剥离小数与仪表盘术语，只给纯自然语言心境便签（`【此刻心境】`），防止模型照表表演。
 - **SQLite + Markdown 双写日记本**：按角色 ID / `work` 严格隔离，写日记时自动拍下当下心境快照，并同步渲染为可读的每日 `.md` 文件。
@@ -52,19 +59,20 @@ python scripts/setup.py
 ## 30 秒静默使用指南（减少授权弹窗）
 
 1. **高内聚 6 工具设计**：日常只读与非破坏性写入全部收拢进 **`anima_query`** 和 **`anima_save`**。首次触发时对这两个工具各点一次 **Always Allow**（或在 *Settings → Permission Grants* 放行），日常几乎零打断；同时高危的 **`anima_forget`** 和 **`anima_upsert_persona`** 继续保留人工确认。
-2. **`Stop` 钩子静默捕获**：每轮结束自动感知情绪并零成本捕获明确陈述句偏好（自动跳过问句），不弹对话窗。
-3. **免弹窗快捷切模式**：直接输入 `/animacore work`、`/animacore work none`、`/animacore daily <人设id>` 或 `/animacore rp <人设id>`。
+2. **收敛型 `Stop` 钩子 L0 捕获**：每轮结束自动感知情绪并零成本捕获明确陈述句偏好；自动跳过代码块、引用行、问句和条件假设句，修复第一人称改写分裂，且默认降级入 `episodic`（置信度 `<= 0.70`）附带原文摘录，降低长期污染。
+3. **免弹窗快捷切模式**：直接输入 `/animacore work`、`/animacore work none`、`/animacore daily <人设id>` 或 `/animacore rp <人设id>`，仅切换当前会话状态。
 
 ---
 
 ## 已知限制与后续路线图
 
-- **并发窗口人设状态为全局共享**：由于 Antigravity 的 Stdio MCP 不传 `conversationId`，多窗口同时开不同人设交替对话时需用 `/animacore` 切一下当前角色。
-- **`Stop` 钩子静默捕获为启发式规则**：默认零额外 Token 消耗；复杂隐含事实仍由主模型调用 `anima_save`。
+- **Antigravity MCP 会话上下文边界**：三个生命周期 Hooks 可稳定读取宿主 `conversationId`，但 Antigravity 的 Stdio `tools/call` 协议不自动携带 `conversationId`。单窗口常态下自动路由无感可用；当存在 `>=2` 个并发活跃会话且未传 `conversation_id` 时，读写操作会拦截提示 `CONCURRENT_SESSIONS_AMBIGUOUS` 以防串台（传入不存在 ID 时以 `UNKNOWN_CONVERSATION_ID` 拒绝）。
+- **零外部 LLM 的 L2 定位**：`find_consolidation_candidates` 仅做本地 `episodic` 聚类与极性冲突筛查，不凭空编造归纳结论；最终合并成 `belief` 或 `supersede` 覆旧由主对话模型或你在工作台拍板写入。
 - **Roadmap**：
+  - [x] 多会话隔离（`session_states`）、`work_protocol` 通道硬过滤与原生热备保护
+  - [x] 记忆可信度标签、人设版本快照回滚与认知演化链追溯
   - [ ] DeepSeek Harness (`dsh`) 原生 Cordis 插件适配器
-  - [ ] 可选的小模型后台自动归纳与记忆因果关联图谱
-  - [ ] 定时巡检与主动日记回顾
+  - [ ] 可选的小模型后台自动整理与定时回顾
 
 ---
 
