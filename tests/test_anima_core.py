@@ -1119,6 +1119,57 @@ class AnimaCoreTests(unittest.TestCase):
         self.assertEqual(self.engine.storage.get_session_state("conv_solo").active_persona, "p-solo")
         self.assertEqual(self.engine.storage.get_session_state("conv_win2").active_persona, "p-other")
 
+        # 4. 并发歧义下，不传 conversation_id 的 anima_recall 与 anima_read_diary 必须被阻断，禁止退回全局默认吐出私密数据
+        self.engine.switch_scenario("daily", "p-solo")  # 故意将全局模板设为有私密记忆的角色
+        self.engine.remember("绝密隐私：不能在并发读穿时吐出", scope="persona", persona_id="p-solo", compute_embedding=False)
+        self.engine.write_diary("绝密日记：并发未指定会话不能读穿", title="私密日记", owner_key="p-solo")
+
+        amb_recall = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 106,
+                "method": "tools/call",
+                "params": {"name": "anima_query", "arguments": {"mode": "recall", "query": "绝密隐私"}},
+            }
+        )
+        assert amb_recall is not None
+        amb_recall_body = json.loads(amb_recall["result"]["content"][0]["text"])
+        self.assertTrue(amb_recall_body["blocked"])
+        self.assertEqual(amb_recall_body["error"], "concurrent_sessions_ambiguous")
+        self.assertEqual(amb_recall_body["hits"], [])
+        self.assertEqual(amb_recall_body["core"], [])
+
+        amb_diary = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 107,
+                "method": "tools/call",
+                "params": {"name": "anima_query", "arguments": {"mode": "diary", "query": "私密日记"}},
+            }
+        )
+        assert amb_diary is not None
+        amb_diary_body = json.loads(amb_diary["result"]["content"][0]["text"])
+        self.assertTrue(amb_diary_body["blocked"])
+        self.assertEqual(amb_diary_body["entries"], [])
+
+        # 5. 显式传入不存在/伪造的 conversation_id 必须报错阻断，不得凭空创建孤儿 session_states
+        fake_res = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 108,
+                "method": "tools/call",
+                "params": {
+                    "name": "anima_switch_mode",
+                    "arguments": {"scenario": "rp", "persona_id": "p-other", "conversation_id": "conv_hallucinated_999"},
+                },
+            }
+        )
+        assert fake_res is not None
+        fake_body = json.loads(fake_res["result"]["content"][0]["text"])
+        self.assertFalse(fake_body["applied"])
+        self.assertEqual(fake_body["concurrency_warning"]["code"], "UNKNOWN_CONVERSATION_ID")
+        self.assertIsNone(self.engine.storage.get_session_state("conv_hallucinated_999"))
+
     def test_persona_delete_protection_and_archive(self) -> None:
         from anima_core.workbench import handle_workbench_action
 
@@ -1137,6 +1188,11 @@ class AnimaCoreTests(unittest.TestCase):
         self.assertEqual([p.persona_id for p in self.engine.storage.list_personas()], [])
         self.assertEqual(len(self.engine.storage.list_memories(scopes=["persona"], persona_id="guard-p")), 1)
         self.assertEqual(len(self.engine.storage.list_diaries(owner_key="guard-p")), 1)
+        # 即便外部残留指向已归档人设，生命周期上下文注入也必须忽略它
+        self.engine.storage.set_state("active_persona", "guard-p")
+        self.assertNotIn("重要记忆不可误删", self.engine.build_turn_context("重要记忆"))
+        self.assertNotIn("受保护角色", self.engine.build_session_start_context())
+        self.engine.storage.set_state("active_persona", "none")
 
         # 2. 支持从归档恢复
         rest_res = handle_workbench_action(self.engine, "restore_persona", {"persona_id": "guard-p"})

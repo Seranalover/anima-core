@@ -476,7 +476,8 @@ class AnimaEngine:
             conversation_id=cid,
             touch=bool(cid),
         )
-        persona = self.storage.get_persona(pid) if pid and pid != "none" else None
+        persona = self.storage.get_persona(pid, include_archived=False) if pid and pid != "none" else None
+        eff_pid = persona.persona_id if persona is not None else "none"
 
         sections: list[str] = []
         contract = self.personas.build_contract_prompt(sc, persona)
@@ -486,7 +487,7 @@ class AnimaEngine:
         res = self.recall(
             "",
             scenario=sc,
-            persona_id=pid,
+            persona_id=eff_pid,
             conversation_id=cid,
             limit=0,
             include_core=True,
@@ -515,12 +516,13 @@ class AnimaEngine:
             touch=bool(cid),
             bump_turn=bool(cid),
         )
-        persona = self.storage.get_persona(pid) if pid and pid != "none" else None
+        persona = self.storage.get_persona(pid, include_archived=False) if pid and pid != "none" else None
+        eff_pid = persona.persona_id if persona is not None else "none"
 
         res = self.recall(
             user_input,
             scenario=sc,
-            persona_id=pid,
+            persona_id=eff_pid,
             conversation_id=cid,
             limit=self.config.recall_limit,
             include_core=False,
@@ -528,7 +530,7 @@ class AnimaEngine:
         )
         hits: list[ScoredMemory] = res["hits"]
 
-        header = f"[Anima场景={sc} | 人设={pid} | 会话={cid}]" if cid else f"[Anima场景={sc} | 人设={pid}]"
+        header = f"[Anima场景={sc} | 人设={eff_pid} | 会话={cid}]" if cid else f"[Anima场景={sc} | 人设={eff_pid}]"
         parts: list[str] = [header]
 
         if hits:

@@ -213,13 +213,37 @@ class AnimaMcpServer:
     ) -> tuple[str | None, dict[str, Any] | None]:
         """
         解析 MCP 工具调用的目标会话：
-        1. 若调用方显式传入 conversation_id，精确命中该会话且无冲突警告；
+        1. 若调用方显式传入 conversation_id：
+           - 若已在 session_states 中存在（或系统尚无任何已注册会话），精确命中该会话且无警告；
+           - 若系统中已有其他已注册会话而该 ID 不存在，返回 UNKNOWN_CONVERSATION_ID 阻断警告（防模型幻觉编造或错拼）；
         2. 若未传入且当前仅 <=1 个活跃会话（单窗口常规用法），0 个走全局模板，1 个自动路由到该唯一活跃会话；
         3. 若同时存在 >=2 个并发活跃会话且未传入 conversation_id，不猜测目标会话，返回显式并发冲突警告。
         """
         cid = (explicit_conversation_id or "").strip() or None
         if cid is not None:
-            return cid, None
+            sess = self.engine.storage.get_session_state(cid)
+            if sess is not None:
+                return cid, None
+            known = self.engine.storage.list_session_states(limit=20)
+            if not known:
+                return cid, None
+            return None, {
+                "code": "UNKNOWN_CONVERSATION_ID",
+                "message": (
+                    f"未找到会话 '{cid}' 的注册记录（可能输入有误或为模型自行编造的会话 ID）。"
+                    "请从本轮注入头 [会话=...] 核对真实 conversation_id。"
+                ),
+                "requested_conversation_id": cid,
+                "active_conversations": [
+                    {
+                        "conversation_id": s.conversation_id,
+                        "scenario": s.scenario,
+                        "active_persona": s.active_persona,
+                        "last_seen_at": s.last_seen_at,
+                    }
+                    for s in known[:10]
+                ],
+            }
 
         active = self.engine.storage.list_active_sessions(within_seconds=1800.0)
         if not active:
@@ -414,11 +438,14 @@ class AnimaMcpServer:
             resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
             scope = args.get("scope", "shared_user")
             explicit_pid = args.get("persona_id")
-            if warning is not None and scope == "persona" and not explicit_pid:
+            if warning is not None and (
+                warning.get("code") == "UNKNOWN_CONVERSATION_ID"
+                or (scope == "persona" and not explicit_pid)
+            ):
                 return json.dumps(
                     {
                         "status": "blocked",
-                        "error": "ambiguous_concurrent_sessions",
+                        "error": warning["code"].lower(),
                         "concurrency_warning": warning,
                     },
                     ensure_ascii=False,
@@ -450,6 +477,18 @@ class AnimaMcpServer:
 
         if name == "anima_recall":
             resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
+            if warning is not None:
+                return json.dumps(
+                    {
+                        "blocked": True,
+                        "error": warning["code"].lower(),
+                        "concurrency_warning": warning,
+                        "core": [],
+                        "hits": [],
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ), None
             scope_arg = args.get("scope", "all")
             scopes = None if scope_arg == "all" else [scope_arg]
             channel_arg = args.get("channel", "all")
@@ -508,7 +547,7 @@ class AnimaMcpServer:
                 return json.dumps(
                     {
                         "applied": False,
-                        "error": "ambiguous_concurrent_sessions",
+                        "error": warning["code"].lower(),
                         "concurrency_warning": warning,
                     },
                     ensure_ascii=False,
@@ -523,11 +562,13 @@ class AnimaMcpServer:
         if name == "anima_update_affect":
             resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
             explicit_pid = args.get("persona_id")
-            if warning is not None and not explicit_pid:
+            if warning is not None and (
+                warning.get("code") == "UNKNOWN_CONVERSATION_ID" or not explicit_pid
+            ):
                 return json.dumps(
                     {
                         "updated": False,
-                        "error": "ambiguous_concurrent_sessions",
+                        "error": warning["code"].lower(),
                         "concurrency_warning": warning,
                     },
                     ensure_ascii=False,
@@ -549,11 +590,15 @@ class AnimaMcpServer:
             resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
             explicit_pid = args.get("persona_id")
             explicit_ch = args.get("channel")
-            if warning is not None and (not explicit_pid or not explicit_ch):
+            if warning is not None and (
+                warning.get("code") == "UNKNOWN_CONVERSATION_ID"
+                or not explicit_pid
+                or not explicit_ch
+            ):
                 return json.dumps(
                     {
                         "saved": False,
-                        "error": "ambiguous_concurrent_sessions",
+                        "error": warning["code"].lower(),
                         "concurrency_warning": warning,
                     },
                     ensure_ascii=False,
@@ -573,11 +618,13 @@ class AnimaMcpServer:
 
         if name == "anima_write_diary":
             resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
-            if warning is not None and not args.get("owner_key"):
+            if warning is not None and (
+                warning.get("code") == "UNKNOWN_CONVERSATION_ID" or not args.get("owner_key")
+            ):
                 return json.dumps(
                     {
                         "saved": False,
-                        "error": "ambiguous_concurrent_sessions",
+                        "error": warning["code"].lower(),
                         "concurrency_warning": warning,
                     },
                     ensure_ascii=False,
@@ -604,6 +651,19 @@ class AnimaMcpServer:
 
         if name == "anima_read_diary":
             resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
+            if warning is not None and (
+                warning.get("code") == "UNKNOWN_CONVERSATION_ID" or not args.get("owner_key")
+            ):
+                return json.dumps(
+                    {
+                        "blocked": True,
+                        "error": warning["code"].lower(),
+                        "concurrency_warning": warning,
+                        "entries": [],
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ), None
             entries = self.engine.read_diary(
                 owner_key=args.get("owner_key"),
                 conversation_id=resolved_cid,
@@ -624,16 +684,20 @@ class AnimaMcpServer:
                 }
                 for e in entries
             ]
-            if warning is not None and not args.get("owner_key"):
-                return json.dumps(
-                    {"entries": items, "concurrency_warning": warning},
-                    ensure_ascii=False,
-                    indent=2,
-                ), None
             return json.dumps(items, ensure_ascii=False, indent=2), None
 
         if name == "anima_status":
             resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
+            if warning is not None and warning.get("code") == "UNKNOWN_CONVERSATION_ID":
+                return json.dumps(
+                    {
+                        "ok": False,
+                        "error": warning["code"].lower(),
+                        "concurrency_warning": warning,
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ), None
             summary = self.engine.status_summary(conversation_id=resolved_cid)
             if warning is not None:
                 summary["concurrency_warning"] = warning

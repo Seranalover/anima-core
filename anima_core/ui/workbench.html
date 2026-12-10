@@ -395,6 +395,10 @@
       <div class="card">
         <h3>场景模式与激活人设</h3>
         <div class="row">
+          <label class="muted">作用目标：</label>
+          <select id="ov-target" style="max-width: 240px;">
+            <option value="">全局默认模板（新会话继承）</option>
+          </select>
           <label class="muted">场景：</label>
           <select id="ov-scenario">
             <option value="work">work（工作学习：可纯工具人，或保留当前人设工作态与工作约定）</option>
@@ -405,6 +409,7 @@
           <select id="ov-persona"></select>
           <button id="btn-apply-mode" class="primary">应用切换</button>
         </div>
+        <div id="ov-sessions" class="muted" style="margin-top: 8px; font-size: 12px;"></div>
       </div>
 
       <div class="grid-3" id="ov-stats"></div>
@@ -876,6 +881,32 @@
       document.getElementById("pill-persona").textContent = `人设: ${st.active_persona}`;
 
       // Overview
+      const targetSel = document.getElementById("ov-target");
+      const prevTarget = targetSel.value;
+      targetSel.innerHTML = "";
+      const oGlobal = document.createElement("option");
+      oGlobal.value = "";
+      oGlobal.textContent = "全局默认模板（新会话继承）";
+      targetSel.appendChild(oGlobal);
+      const sessions = st.active_sessions || [];
+      for (const s of sessions) {
+        const o = document.createElement("option");
+        o.value = s.conversation_id;
+        o.textContent = `会话 ${s.conversation_id.slice(0, 8)}… (${s.scenario}/${s.active_persona})`;
+        targetSel.appendChild(o);
+      }
+      if (prevTarget && [...targetSel.options].some((o) => o.value === prevTarget)) {
+        targetSel.value = prevTarget;
+      }
+      const sessInfo = document.getElementById("ov-sessions");
+      if (sessions.length > 0) {
+        sessInfo.textContent =
+          `当前活跃会话 (${sessions.length}): ` +
+          sessions.map((s) => `${s.conversation_id.slice(0, 8)}…[${s.scenario}/${s.active_persona}]`).join(" · ");
+      } else {
+        sessInfo.textContent = "当前无记录在册的活跃会话；上方切换将更新新会话默认模板。";
+      }
+
       document.getElementById("ov-scenario").value = st.scenario;
       fillPersonaSelect(document.getElementById("ov-persona"), d.personas, { includeNone: true });
       document.getElementById("ov-persona").value = st.active_persona;
@@ -1405,10 +1436,12 @@
 
     document.getElementById("btn-apply-mode").onclick = async () => {
       try {
+        const conversation_id = document.getElementById("ov-target").value || undefined;
         const scenario = document.getElementById("ov-scenario").value;
         const persona_id = document.getElementById("ov-persona").value;
-        await callAction("switch_mode", { scenario, persona_id });
-        showToast(`已切换至 ${scenario} / ${persona_id}`);
+        await callAction("switch_mode", { scenario, persona_id, conversation_id });
+        const scopeLabel = conversation_id ? `会话 ${conversation_id.slice(0, 8)}…` : "全局模板";
+        showToast(`已切换 ${scopeLabel} 至 ${scenario} / ${persona_id}`);
         await refreshDashboard();
       } catch (e) { showToast(e.message, true); }
     };
