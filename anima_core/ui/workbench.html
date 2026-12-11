@@ -1451,10 +1451,12 @@
         applyHostContext(msg.params);
       } else if (msg.method === "ui/notifications/tool-result") {
         const res = msg.params || {};
-        if (res.structuredContent && res.structuredContent.status) {
-          state.dashboard = res.structuredContent;
+        if (res.structuredContent) {
           if (res.structuredContent.initial_tab) activateTab(res.structuredContent.initial_tab);
-          renderAll();
+          if (res.structuredContent.status && Array.isArray(res.structuredContent.memories)) {
+            state.dashboard = res.structuredContent;
+            renderAll();
+          }
         }
       }
     });

@@ -347,6 +347,66 @@ class AnimaEngine:
                 return rec, "superseded"
             return rec, "created"
 
+    def resolve_access_policy(
+        self,
+        *,
+        scenario: str | None = None,
+        persona_id: str | None = None,
+        scopes: list[str] | None = None,
+        channels: list[str] | None = None,
+        conversation_id: str | None = None,
+        intersect_scenario_scopes: bool = False,
+    ) -> tuple[str, str, list[str], list[str] | None]:
+        """解析当前会话的场景、人设、允许作用域与硬过滤通道。"""
+        sess_sc, sess_pid = self.personas.resolve_session_context(
+            self.config.default_scenario,
+            self.config.default_persona,
+            conversation_id=conversation_id,
+        )
+        sc = scenario or sess_sc
+        if sc not in VALID_SCENARIOS:
+            sc = "work"
+        pid = persona_id or sess_pid
+        scenario_allowed = list(SCENARIO_SCOPES[sc])
+        if intersect_scenario_scopes and scopes is not None:
+            target_scopes = [s for s in scenario_allowed if s in scopes]
+        else:
+            target_scopes = list(scopes) if scopes is not None else scenario_allowed
+        if pid == "none":
+            target_scopes = [s for s in target_scopes if s != "persona"]
+
+        if channels is not None:
+            for ch in channels:
+                if ch not in VALID_CHANNELS:
+                    raise ValueError(f"Invalid channel '{ch}', expected {sorted(VALID_CHANNELS)}")
+
+        if sc == "work":
+            # work 模式硬过滤：无论 SessionStart core 还是检索入口，只放行 work_protocol
+            effective_channels: list[str] | None = (
+                ["work_protocol"]
+                if channels is None
+                else [c for c in channels if c == "work_protocol"]
+            )
+        else:
+            effective_channels = list(channels) if channels is not None else None
+        return sc, pid, target_scopes, effective_channels
+
+    @staticmethod
+    def is_memory_accessible(
+        rec: MemoryRecord,
+        *,
+        allowed_scopes: list[str],
+        active_persona_id: str,
+        allowed_channels: list[str] | None,
+    ) -> bool:
+        if rec.scope not in allowed_scopes:
+            return False
+        if rec.scope == "persona" and rec.persona_id != active_persona_id:
+            return False
+        if allowed_channels is not None and rec.channel not in allowed_channels:
+            return False
+        return True
+
     def recall(
         self,
         query: str,
@@ -361,33 +421,13 @@ class AnimaEngine:
         mark_recalled: bool = False,
     ) -> dict[str, Any]:
         """按当前场景、会话状态与通道硬隔离执行混合召回。"""
-        sess_sc, sess_pid = self.personas.resolve_session_context(
-            self.config.default_scenario,
-            self.config.default_persona,
+        sc, pid, target_scopes, effective_channels = self.resolve_access_policy(
+            scenario=scenario,
+            persona_id=persona_id,
+            scopes=scopes,
+            channels=channels,
             conversation_id=conversation_id,
         )
-        sc = scenario or sess_sc
-        if sc not in VALID_SCENARIOS:
-            sc = "work"
-        pid = persona_id or sess_pid
-        target_scopes = scopes or SCENARIO_SCOPES[sc]
-        if pid == "none":
-            target_scopes = [s for s in target_scopes if s != "persona"]
-
-        if channels is not None:
-            for ch in channels:
-                if ch not in VALID_CHANNELS:
-                    raise ValueError(f"Invalid channel '{ch}', expected {sorted(VALID_CHANNELS)}")
-
-        if sc == "work":
-            # work 模式硬过滤：无论 SessionStart core 还是 hybrid_recall，只放行 work_protocol
-            effective_channels: list[str] | None = (
-                ["work_protocol"]
-                if channels is None
-                else [c for c in channels if c == "work_protocol"]
-            )
-        else:
-            effective_channels = channels
 
         core_selected: list[MemoryRecord] = []
         if include_core:
@@ -562,19 +602,43 @@ class AnimaEngine:
         *,
         scope: str | None = None,
         persona_id: str | None = None,
+        channels: list[str] | None = None,
+        conversation_id: str | None = None,
+        enforce_isolation: bool = False,
         min_cluster_size: int = 3,
     ) -> dict[str, Any]:
         """
         本地 L2 辅助挖掘：不内置高幻觉全自动归纳，而是筛出可归纳的 episodic 聚集簇与潜在冲突对，
         交给主对话 Agent 或工作台人类确认后再写入 belief / supersede。
         """
-        scopes = [scope] if scope else None
-        all_active = self.storage.list_memories(
-            scopes=scopes,
-            persona_id=persona_id,
-            include_archived=False,
-            limit=500,
-        )
+        if enforce_isolation:
+            req_scopes = [scope] if scope else None
+            _, locked_pid, allowed_scopes, effective_channels = self.resolve_access_policy(
+                scopes=req_scopes,
+                channels=channels,
+                conversation_id=conversation_id,
+                intersect_scenario_scopes=True,
+            )
+            if persona_id and persona_id != locked_pid:
+                raise ValueError(
+                    f"Isolation violation: active session persona is '{locked_pid}', cannot inspect '{persona_id}'"
+                )
+            all_active = self.storage.list_memories(
+                scopes=allowed_scopes,
+                persona_id=locked_pid,
+                channels=effective_channels,
+                include_archived=False,
+                limit=500,
+            )
+        else:
+            scopes = [scope] if scope else None
+            all_active = self.storage.list_memories(
+                scopes=scopes,
+                persona_id=persona_id,
+                channels=channels,
+                include_archived=False,
+                limit=500,
+            )
 
         # 1. 聚类 episodic 记忆候选
         episodics = [m for m in all_active if m.tier == "episodic"]
@@ -719,13 +783,54 @@ class AnimaEngine:
         )
         return rec
 
-    def get_memory_lineage(self, memory_id: str) -> dict[str, Any]:
+    def get_memory_lineage(
+        self,
+        memory_id: str,
+        *,
+        conversation_id: str | None = None,
+        enforce_isolation: bool = False,
+    ) -> dict[str, Any]:
         """追溯某条记忆的演进链（superseded_by 前驱/后继）、归纳来源经历与未决冲突。"""
         target = self.storage.get_memory(memory_id)
         if target is None:
             raise ValueError(f"Memory not found: {memory_id}")
 
-        all_mems = self.storage.list_memories(include_archived=True, limit=2000)
+        allowed_scopes: list[str] = []
+        locked_pid = "none"
+        effective_channels: list[str] | None = None
+        if enforce_isolation:
+            _, locked_pid, allowed_scopes, effective_channels = self.resolve_access_policy(
+                conversation_id=conversation_id,
+            )
+            if not self.is_memory_accessible(
+                target,
+                allowed_scopes=allowed_scopes,
+                active_persona_id=locked_pid,
+                allowed_channels=effective_channels,
+            ):
+                raise ValueError(
+                    f"Isolation violation: memory '{memory_id}' is outside current session scope/channel boundary"
+                )
+            all_mems = self.storage.list_memories(
+                scopes=allowed_scopes,
+                persona_id=locked_pid,
+                channels=effective_channels,
+                include_archived=True,
+                limit=2000,
+            )
+        else:
+            all_mems = self.storage.list_memories(include_archived=True, limit=2000)
+
+        def _can_include(rec: MemoryRecord) -> bool:
+            if not enforce_isolation:
+                return True
+            return self.is_memory_accessible(
+                rec,
+                allowed_scopes=allowed_scopes,
+                active_persona_id=locked_pid,
+                allowed_channels=effective_channels,
+            )
+
         by_id = {m.id: m for m in all_mems}
         prev_of: dict[str, str] = {}
         for m in all_mems:
@@ -747,17 +852,18 @@ class AnimaEngine:
             m = by_id.get(cur_id) or self.storage.get_memory(cur_id)
             if m is None:
                 break
-            chain.append(
-                {
-                    "id": m.id,
-                    "text": m.text,
-                    "epistemic_type": m.epistemic_type,
-                    "confidence": round(m.confidence, 3),
-                    "archived": m.archived,
-                    "superseded_by": m.superseded_by,
-                    "created_at": m.created_at,
-                }
-            )
+            if _can_include(m):
+                chain.append(
+                    {
+                        "id": m.id,
+                        "text": m.text,
+                        "epistemic_type": m.epistemic_type,
+                        "confidence": round(m.confidence, 3),
+                        "archived": m.archived,
+                        "superseded_by": m.superseded_by,
+                        "created_at": m.created_at,
+                    }
+                )
             cur_id = m.superseded_by
 
         derived: list[dict[str, Any]] = []
@@ -768,7 +874,7 @@ class AnimaEngine:
             if ev.get("type") == "derived_from":
                 for sid in ev.get("memory_ids") or []:
                     sm = by_id.get(str(sid)) or self.storage.get_memory(str(sid))
-                    if sm is not None:
+                    if sm is not None and _can_include(sm):
                         derived.append(
                             {
                                 "id": sm.id,
@@ -780,7 +886,7 @@ class AnimaEngine:
             elif ev.get("type") == "conflict_candidate":
                 cid = str(ev.get("with_memory_id") or "")
                 cm = by_id.get(cid) or (self.storage.get_memory(cid) if cid else None)
-                if cm is not None:
+                if cm is not None and _can_include(cm):
                     conflicts.append(
                         {
                             "id": cm.id,

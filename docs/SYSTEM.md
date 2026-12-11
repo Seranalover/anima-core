@@ -1,6 +1,6 @@
 # Anima Core 系统架构与技术文档
 
-> 版本：`0.2.0` (V2 Core: Schema v4)  
+> 版本：`0.2.0` (V2 Core: Schema v5)  
 > 项目目录：`<WORKSPACE_ROOT>/anima-core`  
 > 运行数据目录：`<WORKSPACE_ROOT>/.anima-core`（可通过 `ANIMA_DATA_DIR` 覆盖）
 
@@ -126,7 +126,7 @@ sequenceDiagram
 
 ```text
 <WORKSPACE_ROOT>/.anima-core/
-├── anima.db                          # SQLite 主数据库 (WAL + user_version=4)
+├── anima.db                          # SQLite 主数据库 (WAL + user_version=5)
 ├── backups/                          # 一致性热备（含 pre_v2/v3/v4 迁库前备份与 diaries 快照）
 ├── diaries/                          # 按 owner_key 隔离的每日 Markdown 日记文件
 ├── config.json                       # 可选配置文件
@@ -142,7 +142,7 @@ sequenceDiagram
 
 ### 4.1 多作用域、通道隔离、可信度与分层存储（`storage.py`）
 
-数据库开启 `PRAGMA journal_mode=WAL`、`PRAGMA synchronous=NORMAL`、`PRAGMA busy_timeout=15000` 与 `PRAGMA foreign_keys=ON`（Schema v4，升级前自动执行 `sqlite3.Connection.backup()` 一致性热备并做 `integrity_check`，**备份失败则立即中止迁移**），包含 **9 张表**：
+数据库开启 `PRAGMA journal_mode=WAL`、`PRAGMA synchronous=NORMAL`、`PRAGMA busy_timeout=15000` 与 `PRAGMA foreign_keys=ON`（Schema v5，升级前自动执行 `sqlite3.Connection.backup()` 一致性热备并做 `integrity_check`，**备份失败则立即中止迁移**），包含 **9 张表**：
 
 | 表名 | 作用 | 关键字段 |
 | :--- | :--- | :--- |
@@ -217,7 +217,7 @@ sequenceDiagram
 2. **跨维度对冲抑制**：正向提升某情绪会按 `CROSS_INHIBITION` 矩阵抑制冲突维度（如 `joy` 上升会抑制 `sadness`/`anger`/`disgust`；`trust` 上升会抑制 `fear`/`disgust`）。
 3. **双通道更新**：
    - `Stop` Hook（默认主力）：调用 `quick_sense_turn` 对明显夸奖、挑衅/打趣、关心/告别、冒犯做毫秒级规则微调，避免每轮弹窗授权；
-   - MCP `anima_update_affect`（低频补充）：仅在发生重大关系转折或复杂隐含情绪时由模型按需微调并写明 `reason`。
+   - MCP `anima_save(kind="affect")`（低频补充）：仅在发生重大关系转折或复杂隐含情绪时由模型按需微调并写明 `reason`。
 4. **无数字心境便签转译**：`format_prompt_line()` 彻底不向模型暴露数值或半衰期术语，只拼装纯自然语言心境与近期触发原因（若触发事件已随时间消化回落，则自动不再挂在嘴边），并附加“不要念出便签、别刻意表演”约束；数值仅保留给工作台可视化查看。
 
 ### 4.4 场景与人设管理（`persona.py`）
@@ -236,7 +236,7 @@ sequenceDiagram
 
 ### 5.1 MCP 工具（`anima_core/mcp_server.py`）
 
-为减少新用户授权弹窗，对外模型可见工具精简为 6 个高内聚入口（底层同时兼容旧版独立工具名调用）：
+为减少新用户授权弹窗，对外模型可见工具精简为 6 个高内聚入口（外部 `tools/call` 已禁止直接调用旧版内部工具名）：
 
 | 工具名 | 用途 | 关键参数 |
 | :--- | :--- | :--- |
@@ -249,7 +249,7 @@ sequenceDiagram
 
 #### 宿主协议局限与多会话并发处理（Antigravity MCP Stdio）
 
-- **协议局限**：Antigravity 的 MCP Stdio `tools/call` 请求报文不包含宿主 `conversationId`（不同于生命周期 Hooks 的 stdin JSON）。
+- **协议局限**：Antigravity 的 MCP Stdio `tools/call` 请求报文不包含宿主 `conversationId`（不同于生命周期 Hooks 的 stdin JSON），因此 MCP 侧传入的 `conversation_id` 属于调用方声明参数、不具备宿主级独立身份认证（当多窗口并发省略该参数时可阻断猜测，但无法阻止显式传入另一个已存在有效 ID）。
 - **防串台策略（不阉割单窗口体验，同时严防并发读穿与幻觉 ID）**：
   1. Hook 侧（`session_start.py` / `pre_invocation.py` / `stop.py`）读取 stdin 的 `conversationId`，在 `session_states` 表中维护各会话独立的 `scenario`、`active_persona` 与 `last_seen_at`；全局 `runtime_state` 仅作新会话默认模板。
   2. `PreInvocation` 在注入头中透出 `[Anima场景=... | 人设=... | 会话=<conversationId>]`，MCP 工具开放可选参数 `conversation_id`。

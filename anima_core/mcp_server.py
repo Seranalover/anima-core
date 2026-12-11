@@ -8,7 +8,7 @@ from typing import Any
 
 from .engine import AnimaEngine
 from .web_ui import get_workbench_html
-from .workbench import build_dashboard, handle_workbench_action
+from .workbench import handle_workbench_action
 
 WORKBENCH_URI = "ui://anima-core/workbench.html"
 
@@ -143,6 +143,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 "memory_id": {"type": "string", "description": "记忆 ID 或日记 ID"},
                 "target": {"type": "string", "enum": ["memory", "diary"], "default": "memory"},
                 "hard_delete": {"type": "boolean", "default": False},
+                "conversation_id": {
+                    "type": "string",
+                    "description": "可选：当前会话 ID（多窗口并发时从注入头 [会话=...] 传入）",
+                },
             },
             "required": ["memory_id"],
         },
@@ -325,7 +329,7 @@ class AnimaMcpServer:
                 "result": {
                     "protocolVersion": proto,
                     "capabilities": {"tools": {}, "resources": {}},
-                    "serverInfo": {"name": "anima-core", "version": "0.1.0"},
+                    "serverInfo": {"name": "anima-core", "version": "0.2.0"},
                 },
             }
 
@@ -419,19 +423,50 @@ class AnimaMcpServer:
             if mode == "diary":
                 return self._dispatch_tool("anima_read_diary", args, allow_internal=True)
             if mode == "candidates":
+                resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
+                if warning is not None:
+                    return json.dumps(
+                        {
+                            "blocked": True,
+                            "error": warning["code"].lower(),
+                            "concurrency_warning": warning,
+                            "episodic_clusters": [],
+                            "conflict_pairs": [],
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    ), None
                 scope_arg = args.get("scope", "all")
                 sc_filter = None if scope_arg == "all" else scope_arg
+                channel_arg = args.get("channel", "all")
+                channels = None if not channel_arg or channel_arg == "all" else [channel_arg]
                 res = self.engine.find_consolidation_candidates(
                     scope=sc_filter,
                     persona_id=args.get("persona_id") or None,
+                    channels=channels,
+                    conversation_id=resolved_cid,
+                    enforce_isolation=True,
                     min_cluster_size=int(args.get("min_cluster_size", 3)),
                 )
                 return json.dumps(res, ensure_ascii=False, indent=2), None
             if mode == "lineage":
+                resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
+                if warning is not None:
+                    return json.dumps(
+                        {
+                            "blocked": True,
+                            "error": warning["code"].lower(),
+                            "concurrency_warning": warning,
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    ), None
                 mid = str(args.get("memory_id") or "").strip()
                 if not mid:
                     raise ValueError("lineage mode requires 'memory_id'")
-                res = self.engine.get_memory_lineage(mid)
+                res = self.engine.get_memory_lineage(
+                    mid, conversation_id=resolved_cid, enforce_isolation=True
+                )
                 return json.dumps(res, ensure_ascii=False, indent=2), None
             return self._dispatch_tool("anima_recall", {"query": args.get("query", ""), **args}, allow_internal=True)
 
@@ -477,15 +512,15 @@ class AnimaMcpServer:
             return self._dispatch_tool("anima_remember", args, allow_internal=True)
 
         if name == "anima_open_workbench":
-            dash = build_dashboard(self.engine)
+            st = self.engine.status_summary()
             tab = args.get("tab") or "overview"
             summary = {
-                "scenario": dash["status"]["scenario"],
-                "active_persona": dash["status"]["active_persona"],
-                "memory_counts": dash["status"]["memory_counts"],
+                "scenario": st["scenario"],
+                "active_persona": st["active_persona"],
+                "memory_counts": st["memory_counts"],
                 "initial_tab": tab,
             }
-            return json.dumps(summary, ensure_ascii=False), {**dash, "initial_tab": tab}
+            return json.dumps(summary, ensure_ascii=False), summary
 
         if name == "anima_app_action":
             action = str(args.get("action") or "")
@@ -627,10 +662,39 @@ class AnimaMcpServer:
             return json.dumps(payload, ensure_ascii=False, indent=2), None
 
         if name == "anima_forget":
+            resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
+            if warning is not None:
+                return json.dumps(
+                    {
+                        "ok": False,
+                        "error": warning["code"].lower(),
+                        "concurrency_warning": warning,
+                    },
+                    ensure_ascii=False,
+                ), None
             mid = args["memory_id"]
             if args.get("target") == "diary":
+                allowed_owner, sc = self.engine.resolve_diary_owner(None, conversation_id=resolved_cid)
+                existing_diary = self.engine.storage.get_diary(mid)
+                if existing_diary is not None and existing_diary.owner_key != allowed_owner:
+                    raise ValueError(
+                        f"Diary isolation violation: active session ({sc}/{allowed_owner}) cannot delete diary owned by '{existing_diary.owner_key}'"
+                    )
                 ok = self.engine.diaries.delete_entry(mid)
                 return json.dumps({"ok": ok, "target": "diary", "id": mid}, ensure_ascii=False), None
+            sc, locked_pid, allowed_scopes, effective_channels = self.engine.resolve_access_policy(
+                conversation_id=resolved_cid,
+            )
+            existing_mem = self.engine.storage.get_memory(mid)
+            if existing_mem is not None and not self.engine.is_memory_accessible(
+                existing_mem,
+                allowed_scopes=allowed_scopes,
+                active_persona_id=locked_pid,
+                allowed_channels=effective_channels,
+            ):
+                raise ValueError(
+                    f"Isolation violation: memory '{mid}' is outside current session ({sc}/{locked_pid}) boundary"
+                )
             ok = (
                 self.engine.storage.delete_memory(mid)
                 if args.get("hard_delete")

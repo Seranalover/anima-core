@@ -63,7 +63,7 @@ CROSS_INHIBITION: dict[str, dict[str, float]] = {
 }
 
 # 轻量规则感知（用于 Stop hook 快速无阻塞更新；细粒度更新优先走 MCP tool）
-_POSITIVE_RE = re.compile(r"谢谢|辛苦|厉害|喜欢你|完美|开心|不错|干得好|好棒|夸|笑死")
+_POSITIVE_RE = re.compile(r"谢谢|辛苦|厉害|喜欢你|完美|开心|不错|干得好|好棒|夸你|夸奖|夸赞|笑死")
 _POSITIVE_EN_RE = re.compile(
     r"\b(?:thanks|thank you|awesome|great job|well done|love you|amazing|nice work|good job|perfect|proud of you)\b",
     re.I,

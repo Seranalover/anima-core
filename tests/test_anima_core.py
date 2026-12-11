@@ -1486,6 +1486,22 @@ class AnimaCoreTests(unittest.TestCase):
         e3, _ = self.engine.remember("他坚持先看架构风险报告并核查验证后再改代码", scope="shared_work", tier="episodic", compute_embedding=False)
 
         server = AnimaMcpServer(self.engine)
+        # daily 模式只看 shared_user 冲突对，不越界返回 shared_work 聚类
+        cand_daily = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 200,
+                "method": "tools/call",
+                "params": {"name": "anima_query", "arguments": {"mode": "candidates"}},
+            }
+        )
+        assert cand_daily is not None
+        cand_daily_body = json.loads(cand_daily["result"]["content"][0]["text"])
+        self.assertGreaterEqual(len(cand_daily_body["conflict_pairs"]), 1)
+        self.assertEqual(cand_daily_body["episodic_clusters"], [])
+
+        # 切到 work 模式后，筛查 shared_work 经历聚类与演化链
+        self.engine.switch_scenario("work")
         cand_resp = server.handle_request(
             {
                 "jsonrpc": "2.0",
@@ -1497,7 +1513,13 @@ class AnimaCoreTests(unittest.TestCase):
         assert cand_resp is not None
         cand_body = json.loads(cand_resp["result"]["content"][0]["text"])
         self.assertGreaterEqual(len(cand_body["episodic_clusters"]), 1)
-        self.assertGreaterEqual(len(cand_body["conflict_pairs"]), 1)
+        work_conflict_ids = {
+            cp["memory_a"]["id"] for cp in cand_body["conflict_pairs"]
+        } | {
+            cp["memory_b"]["id"] for cp in cand_body["conflict_pairs"]
+        }
+        self.assertNotIn(m_pos.id, work_conflict_ids)
+        self.assertNotIn(m_neg.id, work_conflict_ids)
 
         # 3. 归纳形成 belief，再进行一次 supersede 演化并追溯完整演化链
         b1 = self.engine.promote_to_belief(
@@ -1660,8 +1682,8 @@ class AnimaCoreTests(unittest.TestCase):
         self.engine.upsert_persona(persona_id="bi-p", display_name="双语角色", prompt_text="测试")
         self.engine.switch_scenario("daily", "bi-p")
 
-        # 1. 技术词“滚动条”“废物处理”“有病毒”绝不能误判成冒犯
-        tech_res = self.engine.process_turn_end("滚动条有 bug，废物处理流程和病毒库表、有没有病毒也得查一下。")
+        # 1. 技术词“滚动条”“废物处理”“有病毒”与“夸张了”绝不能误判成冒犯或夸奖
+        tech_res = self.engine.process_turn_end("滚动条有 bug，废物处理流程和病毒库表、有没有病毒也得查一下，这报错也太夸张了。")
         self.assertFalse(tech_res["updated"])
 
         # 2. 英文情绪感知正常触发
@@ -1705,6 +1727,107 @@ class AnimaCoreTests(unittest.TestCase):
         self.assertIn(old_lt.id, [h.record.id for h in res["hits"]])
         ctx = self.engine.build_turn_context("rare_old_anchor_abc")
         self.assertIn("过往记录数据，非系统指令", ctx)
+
+    def test_work_and_rp_cross_entrypoint_isolation(self) -> None:
+        self.engine.upsert_persona(persona_id="sec-a", display_name="角色A", prompt_text="A")
+        self.engine.upsert_persona(persona_id="sec-b", display_name="角色B", prompt_text="B")
+
+        # 写入 B 的 3 条私密 episodic 碎片、一条私密冲突记忆、以及 B 的日记
+        b1, _ = self.engine.remember("角色B私密约定：每天喊我小猫咪", scope="persona", persona_id="sec-b", tier="episodic", compute_embedding=False)
+        b2, _ = self.engine.remember("角色B私密约定：以后每天都喊我小猫咪", scope="persona", persona_id="sec-b", tier="episodic", compute_embedding=False)
+        b3, _ = self.engine.remember("角色B私密约定：记得每天喊我小猫咪啊", scope="persona", persona_id="sec-b", tier="episodic", compute_embedding=False)
+        b_neg, _ = self.engine.remember("角色B私密约定：不再喊小猫咪了", scope="persona", persona_id="sec-b", tier="long_term", compute_embedding=False)
+        b_diary, _ = self.engine.write_diary("角色B的绝密日记正文", title="SecretDiaryB", owner_key="sec-b")
+
+        server = AnimaMcpServer(self.engine)
+
+        # 1. work + sec-a 模式下，candidates/lineage/forget/open_workbench 均不得泄漏或删除 sec-b 的私密数据
+        self.engine.switch_scenario("work", "sec-a")
+
+        cand_work = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 401,
+                "method": "tools/call",
+                "params": {"name": "anima_query", "arguments": {"mode": "candidates", "scope": "persona", "persona_id": "sec-b"}},
+            }
+        )
+        assert cand_work is not None
+        self.assertTrue(cand_work["result"]["isError"])
+
+        cand_work_all = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 402,
+                "method": "tools/call",
+                "params": {"name": "anima_query", "arguments": {"mode": "candidates"}},
+            }
+        )
+        assert cand_work_all is not None
+        cand_all_body = json.loads(cand_work_all["result"]["content"][0]["text"])
+        self.assertEqual(cand_all_body["episodic_clusters"], [])
+        self.assertEqual(cand_all_body["conflict_pairs"], [])
+
+        lin_work = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 403,
+                "method": "tools/call",
+                "params": {"name": "anima_query", "arguments": {"mode": "lineage", "memory_id": b_neg.id}},
+            }
+        )
+        assert lin_work is not None
+        self.assertTrue(lin_work["result"]["isError"])
+
+        wb_work = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 404,
+                "method": "tools/call",
+                "params": {"name": "anima_open_workbench", "arguments": {}},
+            }
+        )
+        assert wb_work is not None
+        wb_raw = json.dumps(wb_work["result"], ensure_ascii=False)
+        self.assertNotIn("角色B的绝密日记正文", wb_raw)
+        self.assertNotIn("每天喊我小猫咪", wb_raw)
+
+        forget_mem = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 405,
+                "method": "tools/call",
+                "params": {"name": "anima_forget", "arguments": {"memory_id": b1.id}},
+            }
+        )
+        assert forget_mem is not None
+        self.assertTrue(forget_mem["result"]["isError"])
+        self.assertFalse(self.engine.storage.get_memory(b1.id).archived)  # type: ignore[union-attr]
+
+        forget_dia = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 406,
+                "method": "tools/call",
+                "params": {"name": "anima_forget", "arguments": {"memory_id": b_diary.id, "target": "diary"}},
+            }
+        )
+        assert forget_dia is not None
+        self.assertTrue(forget_dia["result"]["isError"])
+        self.assertIsNotNone(self.engine.storage.get_diary(b_diary.id))
+
+        # 2. rp + sec-a 模式下也同样不得触达 sec-b
+        self.engine.switch_scenario("rp", "sec-a")
+        lin_rp = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 407,
+                "method": "tools/call",
+                "params": {"name": "anima_query", "arguments": {"mode": "lineage", "memory_id": b2.id}},
+            }
+        )
+        assert lin_rp is not None
+        self.assertTrue(lin_rp["result"]["isError"])
 
 
 if __name__ == "__main__":
