@@ -4,4 +4,4 @@ from .engine import AnimaEngine
 from .config import AnimaConfig
 
 __all__ = ["AnimaEngine", "AnimaConfig"]
-__version__ = "0.1.0"
+__version__ = "0.2.0"
