@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed & Improved
+- **Workbench Diary JSON Serialization**: Convert `md_path` (`pathlib.Path`) to `str` in `write_diary` and `update_diary` workbench responses, fixing `Object of type WindowsPath is not JSON serializable` on Windows when saving or editing diaries.
+- **Unified `Stop` Hook L0 Capture Across Scopes**:
+  - Aligned `shared_user` and `shared_work` heuristic captures with `persona` using uniform `{speaker}说：「...」` attribution instead of brittle pronoun rewriting or bare clauses.
+  - Tightened `Stop` hook guards to filter prompt-injection/memory-wipe test commands (`_COMMAND_OR_INJECTION_RE`) and mid-sentence rhetorical questions, and restricted `shared_user` auto-capture to explicit user preference/fact patterns.
+
 ## v0.2.0 (2026-12-11)
 
 First public GitHub release of **Anima Core** (V2 Core, SQLite Schema v5).

@@ -60,7 +60,7 @@ Open a new Antigravity conversation (or restart the MCP server) and open **Anima
 
 Anima Core minimizes confirmation popups out of the box:
 1. **6 Cohesive Tools**: All everyday reads and non-destructive writes are consolidated into **`anima_query`** and **`anima_save`**. Click **Always Allow** once on each (or add them under *Settings → Permission Grants*), while keeping **`anima_forget`** and **`anima_upsert_persona`** protected.
-2. **Hardened `Stop` Hook L0 Capture**: Skips code blocks, Markdown quotes, and hypothetical/rhetorical phrases, fixes first-person pronoun rewrites, and stores heuristic captures as `episodic` (`confidence <= 0.70`) with raw quote evidence.
+2. **Hardened `Stop` Hook L0 Capture**: Skips code blocks, Markdown quotes, hypothetical/rhetorical phrases, and prompt-injection/memory-wipe commands; aligns `persona`, `shared_user`, and `shared_work` captures under uniform speaker-attributed quotes (`{speaker}说：「...」`) as `episodic` drafts (`confidence <= 0.70`) with raw quote evidence.
 3. **Hook Mode Shortcuts**: Type `/animacore work`, `/animacore work none`, `/animacore daily <persona_id>`, or `/animacore rp <persona_id>` to switch only the current session with zero permission prompts.
 
 ---

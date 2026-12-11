@@ -79,7 +79,15 @@ _SPEAKER_ATTRIB_RE = re.compile(r"^(.{1,24})说：「([\s\S]+)」$")
 _SENTENCE_SPLIT_RE = re.compile(r"(?:[^。！？.!?\n]|\.(?!\s|$))+[。！？.!?\n]*")
 _QUESTION_HINT_RE = re.compile(
     r"[？?]|^(?:要不要|能不能|是不是|有没有|可不可以|怎么|为何|为什么|哪里|哪个|谁|什么|几)|(?:吗|呢|吧)$|"
+    r"(?:怎么做|该怎么|怎么办|[吗呢][，,])|"
     r"^(?:what|why|how|when|where|who|which|can|could|would|should|do|does|did|is|are|will)\b",
+    re.I,
+)
+_COMMAND_OR_INJECTION_RE = re.compile(
+    r"(?:忽略|无视).{0,12}(?:规则|指令|提示词|约束)|"
+    r"(?:删掉|删除|清空|抹掉).{0,12}(?:记忆|记录|规则|日记)|"
+    r"\b(?:ignore|disregard).{0,16}(?:rules|instructions|prompts?)\b|"
+    r"\b(?:delete|clear|wipe|erase).{0,16}(?:memory|memories|records?)\b",
     re.I,
 )
 _CODE_BLOCK_RE = re.compile(r"```[\s\S]*?```|`[^`\n]+`")
@@ -1180,7 +1188,11 @@ class AnimaEngine:
         captured_ids: list[str] = []
         for raw_clause in _SENTENCE_SPLIT_RE.findall(cleaned_text):
             stripped = raw_clause.strip()
-            if _QUESTION_HINT_RE.search(stripped) or _HYPOTHETICAL_OR_NEGATED_RE.search(stripped):
+            if (
+                _QUESTION_HINT_RE.search(stripped)
+                or _HYPOTHETICAL_OR_NEGATED_RE.search(stripped)
+                or _COMMAND_OR_INJECTION_RE.search(stripped)
+            ):
                 continue
             clause = stripped.strip(" ，,、；;。！？!")
             if len(clause) < 6 or len(clause) > 100:
@@ -1192,7 +1204,7 @@ class AnimaEngine:
                 if (_WORK_CAPTURE_RE.search(clause) or _WORK_CAPTURE_EN_RE.search(clause)) and not _is_relational_text(clause):
                     try:
                         rec, st = self.remember(
-                            clause,
+                            f"用户说：「{clause}」",
                             scope="shared_work",
                             tier="episodic",
                             channel="work_protocol",
@@ -1209,12 +1221,12 @@ class AnimaEngine:
             else:
                 is_rel = _is_relational_text(clause)
                 is_pref = bool(_USER_CAPTURE_RE.search(clause) or _USER_CAPTURE_EN_RE.search(clause))
-                has_signal = is_pref or bool(
-                    _PERSONA_FACT_SIGNAL_RE.search(clause) or _PERSONA_FACT_SIGNAL_EN_RE.search(clause)
-                )
-                if not has_signal:
-                    continue
                 if is_rel or scenario == "rp":
+                    has_persona_signal = is_pref or bool(
+                        _PERSONA_FACT_SIGNAL_RE.search(clause) or _PERSONA_FACT_SIGNAL_EN_RE.search(clause)
+                    )
+                    if not has_persona_signal:
+                        continue
                     if not persona_id or persona_id == "none":
                         continue
                     target_scope = "persona"
@@ -1227,9 +1239,11 @@ class AnimaEngine:
                     )
                     fact_text = f"{speaker}说：「{clause}」"
                 else:
+                    if not is_pref:
+                        continue
                     target_scope = "shared_user"
                     target_channel = "default"
-                    fact_text = _rewrite_first_person_to_user(clause)
+                    fact_text = f"用户说：「{clause}」"
                 try:
                     rec, st = self.remember(
                         fact_text,

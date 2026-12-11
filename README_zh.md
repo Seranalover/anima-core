@@ -59,7 +59,7 @@ python scripts/setup.py
 ## 30 秒静默使用指南（减少授权弹窗）
 
 1. **高内聚 6 工具设计**：日常只读与非破坏性写入全部收拢进 **`anima_query`** 和 **`anima_save`**。首次触发时对这两个工具各点一次 **Always Allow**（或在 *Settings → Permission Grants* 放行），日常几乎零打断；同时高危的 **`anima_forget`** 和 **`anima_upsert_persona`** 继续保留人工确认。
-2. **收敛型 `Stop` 钩子 L0 捕获**：每轮结束自动感知情绪并零成本捕获明确陈述句偏好；自动跳过代码块、引用行、问句和条件假设句，修复第一人称改写分裂，且默认降级入 `episodic`（置信度 `<= 0.70`）附带原文摘录，降低长期污染。
+2. **收敛型 `Stop` 钩子 L0 捕获**：每轮结束自动感知情绪并零成本捕获明确陈述句偏好；自动跳过代码块、引用行、句内反问、条件假设与指令注入/删记忆测试句，将 `persona`、`shared_user`、`shared_work` 三种作用域统一为 `{说话人}说：「原话」` 归属格式并默认降级入 `episodic`（置信度 `<= 0.70`）附带原文摘录，降低长期污染。
 3. **免弹窗快捷切模式**：直接输入 `/animacore work`、`/animacore work none`、`/animacore daily <人设id>` 或 `/animacore rp <人设id>`，仅切换当前会话状态。
 
 ---

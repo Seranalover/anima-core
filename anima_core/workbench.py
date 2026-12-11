@@ -423,7 +423,11 @@ def handle_workbench_action(engine: AnimaEngine, action: str, payload: dict[str,
             tags=args.get("tags") or [],
             owner_key=args.get("owner_key") or None,
         )
-        return {"ok": True, "diary": _serialize_diary(rec, engine), "md_path": md_path}
+        return {
+            "ok": True,
+            "diary": _serialize_diary(rec, engine),
+            "md_path": str(md_path) if md_path else None,
+        }
 
     if action == "update_diary":
         rec, md_path = engine.diaries.update_entry(
@@ -433,7 +437,11 @@ def handle_workbench_action(engine: AnimaEngine, action: str, payload: dict[str,
             tags=args.get("tags"),
             entry_date=args.get("entry_date"),
         )
-        return {"ok": True, "diary": _serialize_diary(rec, engine), "md_path": md_path}
+        return {
+            "ok": True,
+            "diary": _serialize_diary(rec, engine),
+            "md_path": str(md_path) if md_path else None,
+        }
 
     if action == "delete_diary":
         ok = engine.diaries.delete_entry(args["id"])
