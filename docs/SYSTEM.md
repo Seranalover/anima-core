@@ -96,7 +96,7 @@ sequenceDiagram
 │   ├── retrieval.py      # BM25 + 向量 RRF 融合、鲜活度与可信度加权
 │   ├── affect.py         # Plutchik 8 维情绪 + 好感/架子状态机
 │   ├── persona.py        # 会话/场景隔离、channel 风格过滤、语料衰减采样
-│   ├── diary.py          # 日记管理与 SQLite/Markdown 双写同步
+│   ├── diary.py          # 日记管理、无数字心境描写与 SQLite/Markdown 双写同步
 │   ├── importer.py       # DSH 只读迁移器 (Lume / 鱼的记忆 / 飞鱼情绪)
 │   ├── engine.py         # 统一门面 AnimaEngine（可信度校验、L0 门控、L2 聚类与演化链）
 │   ├── workbench.py      # 前端工作台共享动作分发器
@@ -218,7 +218,7 @@ sequenceDiagram
 3. **双通道更新**：
    - `Stop` Hook（默认主力）：调用 `quick_sense_turn` 对明显夸奖、挑衅/打趣、关心/告别、冒犯做毫秒级规则微调，避免每轮弹窗授权；
    - MCP `anima_save(kind="affect")`（低频补充）：仅在发生重大关系转折或复杂隐含情绪时由模型按需微调并写明 `reason`。
-4. **无数字心境便签转译**：`format_prompt_line()` 彻底不向模型暴露数值或半衰期术语，只拼装纯自然语言心境与近期触发原因（若触发事件已随时间消化回落，则自动不再挂在嘴边），并附加“不要念出便签、别刻意表演”约束；数值仅保留给工作台可视化查看。
+4. **无数字心境便签转译**：`format_mood_prose()` 与 `format_prompt_line()` 彻底不向模型暴露数值或半衰期术语，只拼装纯自然语言心境与近期触发原因（若触发事件已随时间消化回落，则自动不再挂在嘴边），并附加“不要念出便签、别刻意表演”约束；数值仅保留给工作台可视化查看。
 
 ### 4.4 场景与人设管理（`persona.py`）
 
@@ -229,6 +229,18 @@ sequenceDiagram
   - `SessionStart` 注入人设卡完整契约与说话人纪律；
   - `PreInvocation` 动态按相关性选出风格规则（新规则写入时若与旧规则 `jaccard >= 0.55` 或存在包含关系，则原地替换旧规则避免堆叠）；
   - 少样本对话语料（`corpus_pins` 优先，其次确定性采样 `persona.corpus`）按对话轮次 `turn_index` 从 3 条线性衰减至 1 条，并在前 4 轮内提供参考，防止长对话上下文膨胀。
+
+### 4.5 日记本、工作记录分工与双端工作台（`diary.py` / `workbench.py`）
+
+- **工作笔记 vs. 工作日志分工**：
+  - 碎片技术事实、踩坑经验与项目规范写入 `scope="shared_work"`（默认 `channel="work_protocol"`，**纯 SQLite + 向量存储**，不额外生成 `.md` 文件，供 `work` 模式混合检索）；
+  - 阶段性工作总结与每日工作日志在 `work` 模式下通过 `anima_save(kind="diary")` 写入 `owner_key="work"`，**SQLite 与 `.anima-core/diaries/work/YYYY-MM-DD.md` 双写**（不附带情绪快照）。
+- **日记触发与心境快照文本化**：
+  - 生命周期钩子不自动生成日记，由 Agent 按 [AGENTS.md](../plugin/rules/AGENTS.md) 在阶段里程碑、关键约定、明显情绪起伏或话题收尾道别时主动写入（或在工作台手动创建）；
+  - 写人设日记时 `build_mood_snapshot()` 结合该角色 `affect_baseline` 同步生成中英文自然语言心境描写（`mood_text` / `mood_text_en`），底层 JSON 仍保留结构化数值供回溯，但 `.md` 渲染、工作台卡片主视图与 MCP `anima_write_diary` / `anima_read_diary` 返回（`mood_summary`）**均输出无数字纯文本**（同时兼容历史存量数值快照），防止模型读回日记时看到裸数值；
+  - 读取与写入严格按当前会话 `owner_key` 隔离（`work` 仅访问 `work`，`daily`/`rp` 仅访问当前人设）。
+- **双端工作台（`workbench.py` / `ui/workbench.html`）**：
+  - 支持中英文一键切换与自动换行排版；`build_dashboard()` 在未显式传入 `conversation_id` 时自动取最近活跃会话人设作为 `status.effective_persona`，前端人设卡与情绪面板在未手动切换时默认跟随当前活跃人设。
 
 ---
 
@@ -243,7 +255,7 @@ sequenceDiagram
 | `anima_query` | 统一只读查询（记忆召回/翻日记/状态/人设/候选簇/演化链） | `mode` (`recall`/`diary`/`status`/`personas`/`candidates`/`lineage`), `query`, `memory_id`, `scope`, `channel`, `conversation_id`, `date_from`, `date_to`, `limit` |
 | `anima_save` | 统一非破坏性写入（记忆/日记/风格规则/情绪微调） | `kind` (`memory`/`diary`/`style`/`affect`), `text`, `scope`, `channel`, `epistemic_type`, `confidence`, `evidence`, `derived_from`, `conversation_id`, `tier`, `supersede_id`, `deltas`, `reason` |
 | `anima_switch_mode` | 切换场景与激活人设 | `scenario` (`work`/`daily`/`rp`), `persona_id`, `conversation_id` |
-| `anima_open_workbench` | 打开双端图形工作台 | `tab` (`overview`/`memories`/`diaries`/`personas`/`affect`) |
+| `anima_open_workbench` | 打开双端图形工作台（单会话下自动携带活跃 `conversation_id`） | `tab` (`overview`/`memories`/`diaries`/`personas`/`affect`), `conversation_id` |
 | `anima_upsert_persona` | 创建或更新独立人设卡（覆盖前自动快照，受权限保护） | `persona_id`, `display_name`, `prompt_text`, `description`, `corpus`, `affect_baseline`, `activate`, `conversation_id` |
 | `anima_forget` | 归档或物理删除记忆/日记（受权限保护） | `memory_id`, `target` (`memory`/`diary`), `hard_delete` |
 
