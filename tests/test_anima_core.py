@@ -1829,6 +1829,105 @@ class AnimaCoreTests(unittest.TestCase):
         assert lin_rp is not None
         self.assertTrue(lin_rp["result"]["isError"])
 
+    def test_diary_prose_mood_no_numeric_leak_and_workbench_persona_follow(self) -> None:
+        from anima_core.diary import format_mood_summary
+        from anima_core.web_ui import get_workbench_html
+        from anima_core.workbench import build_dashboard
+
+        self.engine.upsert_persona(
+            persona_id="first-persona",
+            display_name="第一人设",
+            prompt_text="排在列表第一位的人设",
+            affect_baseline={"joy": 0.4, "affection": 0.5, "guard": 0.4},
+        )
+        self.engine.upsert_persona(
+            persona_id="second-persona",
+            display_name="第二人设",
+            prompt_text="当前活跃人设",
+            affect_baseline={"joy": 0.7, "affection": 0.72, "guard": 0.2},
+        )
+
+        # 全局默认为 first-persona，但活跃会话切到了 second-persona
+        self.engine.switch_scenario("daily", "first-persona")
+        self.engine.switch_scenario("daily", "second-persona", conversation_id="conv-active-1")
+        self.engine.affect.apply_delta(
+            "second-persona",
+            {"joy": 0.2},
+            affection_delta=0.05,
+            reason="完成了工作台优化",
+        )
+
+        server = AnimaMcpServer(self.engine)
+        write_res = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 501,
+                "method": "tools/call",
+                "params": {
+                    "name": "anima_save",
+                    "arguments": {
+                        "kind": "diary",
+                        "text": "今天把心境快照改成了自然语言描写。",
+                        "title": "心境文本化",
+                        "entry_date": "2026-12-11",
+                        "conversation_id": "conv-active-1",
+                    },
+                },
+            }
+        )
+        assert write_res is not None
+        write_body = json.loads(write_res["result"]["content"][0]["text"])
+        self.assertNotIn("mood_snapshot", write_body)
+        self.assertIn("mood_summary", write_body)
+        self.assertNotRegex(write_body["mood_summary"], r"\d+\.\d+")
+        self.assertNotIn("好感", write_body["mood_summary"])
+
+        md_text = Path(write_body["md_path"]).read_text(encoding="utf-8")
+        self.assertIn("> 心境快照：", md_text)
+        self.assertNotIn("好感 0.", md_text)
+        self.assertNotRegex(md_text.split("心境快照：", 1)[1].splitlines()[0], r"\d+\.\d+")
+
+        read_res = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 502,
+                "method": "tools/call",
+                "params": {
+                    "name": "anima_query",
+                    "arguments": {"mode": "diary", "conversation_id": "conv-active-1"},
+                },
+            }
+        )
+        assert read_res is not None
+        entries = json.loads(read_res["result"]["content"][0]["text"])
+        self.assertEqual(len(entries), 1)
+        self.assertNotIn("mood_snapshot", entries[0])
+        self.assertIn("mood_summary", entries[0])
+        self.assertNotRegex(entries[0]["mood_summary"], r"\d+\.\d+")
+
+        # 兼容历史存量数值快照（无 mood_text 字段）也能转成无数字纯文本
+        legacy_snap = {
+            "affection": 0.60,
+            "guard": 0.49,
+            "top_dims": [{"dim": "anticipation", "label": "在意/期待", "value": 0.68}],
+            "dims": {"joy": 0.45, "anticipation": 0.68},
+            "last_reason": "测试存量兼容",
+        }
+        legacy_zh = format_mood_summary(legacy_snap, lang="zh")
+        legacy_en = format_mood_summary(legacy_snap, lang="en")
+        self.assertNotRegex(legacy_zh, r"\d+\.\d+")
+        self.assertNotRegex(legacy_en, r"\d+\.\d+")
+        self.assertTrue(bool(legacy_zh) and bool(legacy_en))
+
+        # 工作台仪表盘应能识别活跃会话人设（second-persona），不误落回列表第一位 first-persona
+        dash = build_dashboard(self.engine, {})
+        self.assertEqual(dash["status"]["effective_persona"], "second-persona")
+        self.assertIn("mood_summary_en", dash["diaries"][0])
+        html = get_workbench_html()
+        self.assertIn("perSelectManual", html)
+        self.assertIn("affPersonaManual", html)
+        self.assertIn("effective_persona", html)
+
 
 if __name__ == "__main__":
     unittest.main()

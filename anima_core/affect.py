@@ -111,37 +111,66 @@ class AffectSnapshot:
             "updated_at": self.updated_at,
         }
 
-    def format_prompt_line(self, baseline: dict[str, float] | None = None) -> str:
-        """把状态转译为纯自然语言心境便签：绝不向模型暴露任何数值或仪表盘术语。"""
+    def format_mood_prose(
+        self, baseline: dict[str, float] | None = None, *, lang: str = "zh"
+    ) -> str:
+        """把状态转译为纯自然语言心境描写（绝不暴露任何数值或仪表盘术语）。"""
         base = {**DEFAULT_BASELINE, **(baseline or {})}
         base_aff = float(base.get("affection", 0.45))
         base_grd = float(base.get("guard", 0.35))
+        is_en = lang == "en"
 
         # 1. 关系底色（无数字）
-        if self.guard >= 0.65:
-            stance = "表面仍端着几分架子"
-            if self.affection >= 0.58:
-                stance += "，心里其实挺在意对方"
-        elif self.affection >= 0.70 and self.guard < 0.45:
-            stance = "对对方已经很熟稔坦诚，说话不用怎么设防"
-        elif self.affection <= 0.25:
-            stance = "对对方带着明显戒心与疏离"
-        elif self.guard <= 0.25:
-            stance = "状态比较放松，说话可以直率些"
+        if is_en:
+            if self.guard >= 0.65:
+                stance = "Keeping some guard up"
+                if self.affection >= 0.58:
+                    stance += ", though secretly caring quite a bit"
+            elif self.affection >= 0.70 and self.guard < 0.45:
+                stance = "Close and candid, talking comfortably without much guard"
+            elif self.affection <= 0.25:
+                stance = "Guarded and keeping noticeable distance"
+            elif self.guard <= 0.25:
+                stance = "Relaxed and straightforward"
+            else:
+                stance = "Measured and observant"
+
+            feel_map = {
+                "joy": "feeling upbeat" if self.dims.get("joy", 0.0) < 0.72 else "in really good spirits",
+                "trust": "feeling steady and trusting",
+                "anticipation": "quietly invested and attentive",
+                "surprise": "still a bit caught off guard",
+                "sadness": "feeling a little down",
+                "fear": "a bit tense and on edge",
+                "anger": "still a bit prickly and annoyed" if self.dims.get("anger", 0.0) < 0.70 else "still simmering and easily irritated",
+                "disgust": "a little put off and resistant",
+            }
         else:
-            stance = "保持着自然的分寸与观察"
+            if self.guard >= 0.65:
+                stance = "表面仍端着几分架子"
+                if self.affection >= 0.58:
+                    stance += "，心里其实挺在意对方"
+            elif self.affection >= 0.70 and self.guard < 0.45:
+                stance = "对对方已经很熟稔坦诚，说话不用怎么设防"
+            elif self.affection <= 0.25:
+                stance = "对对方带着明显戒心与疏离"
+            elif self.guard <= 0.25:
+                stance = "状态比较放松，说话可以直率些"
+            else:
+                stance = "保持着自然的分寸与观察"
+
+            feel_map = {
+                "joy": "心情轻快" if self.dims.get("joy", 0.0) < 0.72 else "心情相当不错",
+                "trust": "心里踏实，愿意信对方几分",
+                "anticipation": "嘴上不说但心里有点上心",
+                "surprise": "还带点刚被戳中或意外的劲儿",
+                "sadness": "心里多少有点发闷失落",
+                "fear": "有点慌张或绷着弦",
+                "anger": "气还没完全顺，带着点刺" if self.dims.get("anger", 0.0) < 0.70 else "火气还压着，说话冲一点也正常",
+                "disgust": "有些嫌弃和抵触",
+            }
 
         # 2. 挑出最显著的 1~2 个内在情绪，转为口语化体感（不写数值）
-        feel_map = {
-            "joy": "心情轻快" if self.dims.get("joy", 0.0) < 0.72 else "心情相当不错",
-            "trust": "心里踏实，愿意信对方几分",
-            "anticipation": "嘴上不说但心里有点上心",
-            "surprise": "还带点刚被戳中或意外的劲儿",
-            "sadness": "心里多少有点发闷失落",
-            "fear": "有点慌张或绷着弦",
-            "anger": "气还没完全顺，带着点刺" if self.dims.get("anger", 0.0) < 0.70 else "火气还压着，说话冲一点也正常",
-            "disgust": "有些嫌弃和抵触",
-        }
         salient = sorted(
             self.dims.items(),
             key=lambda kv: (kv[1] - base.get(kv[0], 0.2)) + 0.35 * kv[1],
@@ -154,9 +183,9 @@ class AffectSnapshot:
             if len(mood_phrases) >= 2:
                 break
 
-        parts = [f"【此刻心境】{stance}"]
+        parts = [stance]
         if mood_phrases:
-            parts.append("，".join(mood_phrases))
+            parts.append((", " if is_en else "，").join(mood_phrases))
 
         # 3. 近期触发原因：随后台时间流逝自然软化，久了已消化就不再反复挂嘴边
         max_shift = max(
@@ -167,12 +196,24 @@ class AffectSnapshot:
             event_ts = self.last_event_at if self.last_event_at is not None else self.updated_at
             elapsed_hours = max(0.0, (self.updated_at - event_ts) / 3600.0)
             if elapsed_hours < 4.0 and max_shift >= 0.06:
-                parts.append(f"刚才的事还挂在心上：{self.last_reason}")
+                parts.append(
+                    f"Still on mind: {self.last_reason}"
+                    if is_en
+                    else f"刚才的事还挂在心上：{self.last_reason}"
+                )
             elif elapsed_hours < 48.0 and max_shift >= 0.10:
-                parts.append(f"前一阵子{self.last_reason}，心里还留着一点余波")
+                parts.append(
+                    f"Lingering feeling from earlier: {self.last_reason}"
+                    if is_en
+                    else f"前一阵子{self.last_reason}，心里还留着一点余波"
+                )
 
-        parts.append("（只作说话底色参考，不要把这段念出来，也别刻意照着演）")
-        return "；".join(parts)
+        return ("; " if is_en else "；").join(parts)
+
+    def format_prompt_line(self, baseline: dict[str, float] | None = None) -> str:
+        """把状态转译为纯自然语言心境便签：绝不向模型暴露任何数值或仪表盘术语。"""
+        prose = self.format_mood_prose(baseline, lang="zh")
+        return f"【此刻心境】{prose}；（只作说话底色参考，不要把这段念出来，也别刻意照着演）"
 
 
 class AffectEngine:

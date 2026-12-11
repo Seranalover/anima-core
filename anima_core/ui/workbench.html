@@ -1329,6 +1329,8 @@
       rpcSeq: 1,
       pendingRpc: new Map(),
       editingPersonaNew: false,
+      perSelectManual: false,
+      affPersonaManual: false,
       activeTag: "",
       searchTimer: null,
     };
@@ -1562,8 +1564,19 @@
       const d = state.dashboard;
       if (!d) return;
       const st = d.status;
+      const currentPersona =
+        st.effective_persona && st.effective_persona !== "none"
+          ? st.effective_persona
+          : (st.active_persona && st.active_persona !== "none" ? st.active_persona : "");
+      const fallbackPersona = (d.personas[0] && d.personas[0].persona_id) || "";
+      const defaultPersona =
+        currentPersona && d.personas.some((p) => p.persona_id === currentPersona)
+          ? currentPersona
+          : fallbackPersona;
       document.getElementById("pill-mode").textContent = t("topbar.pillMode", { scenario: st.scenario });
-      document.getElementById("pill-persona").textContent = t("topbar.pillPersona", { persona: st.active_persona });
+      document.getElementById("pill-persona").textContent = t("topbar.pillPersona", {
+        persona: currentPersona || st.active_persona,
+      });
 
       // Overview
       const targetSel = document.getElementById("ov-target");
@@ -1648,18 +1661,28 @@
       renderMemoryList(d.memories || [], d.total_memories || 0);
 
       // Personas tab
-      fillPersonaSelect(document.getElementById("per-select"), d.personas, {});
+      const perSel = document.getElementById("per-select");
+      const prevPer = perSel.value;
+      fillPersonaSelect(perSel, d.personas, {});
       if (!state.editingPersonaNew) {
-        if (!document.getElementById("per-select").value && d.personas.length > 0) {
-          document.getElementById("per-select").value = st.active_persona !== "none" ? st.active_persona : d.personas[0].persona_id;
+        if (
+          (!state.perSelectManual || !prevPer || ![...perSel.options].some((o) => o.value === prevPer)) &&
+          defaultPersona
+        ) {
+          perSel.value = defaultPersona;
         }
         renderSelectedPersona();
       }
 
       // Affect tab
-      fillPersonaSelect(document.getElementById("aff-persona"), d.personas, {});
-      if (!document.getElementById("aff-persona").value && d.personas.length > 0) {
-        document.getElementById("aff-persona").value = st.active_persona !== "none" ? st.active_persona : d.personas[0].persona_id;
+      const affSel = document.getElementById("aff-persona");
+      const prevAff = affSel.value;
+      fillPersonaSelect(affSel, d.personas, {});
+      if (
+        (!state.affPersonaManual || !prevAff || ![...affSel.options].some((o) => o.value === prevAff)) &&
+        defaultPersona
+      ) {
+        affSel.value = defaultPersona;
       }
       renderAffectPanel();
 
@@ -1694,23 +1717,8 @@
     }
 
     function formatDiaryMood(d) {
-      if (state.lang === "zh") return d.mood_summary || "";
-      const snap = d.mood_snapshot;
-      if (!snap || typeof snap !== "object" || Object.keys(snap).length === 0) return "";
-      const parts = [];
-      if (snap.affection !== undefined && snap.guard !== undefined) {
-        parts.push(`Affection ${Number(snap.affection).toFixed(2)} / Guard ${Number(snap.guard).toFixed(2)}`);
-      }
-      const topDims = snap.top_dims || [];
-      if (topDims.length > 0) {
-        parts.push(
-          topDims.map((td) => `${t("dim." + td.dim) || td.label || td.dim} (${Number(td.value).toFixed(2)})`).join(", ")
-        );
-      }
-      if (snap.last_reason) {
-        parts.push(`Trigger: ${snap.last_reason}`);
-      }
-      return parts.join(" | ");
+      if (state.lang === "en") return d.mood_summary_en || d.mood_summary || "";
+      return d.mood_summary || "";
     }
 
     function renderDiaryList(diaries) {
@@ -1817,7 +1825,8 @@
         ownerSel.value = d.owner_key;
       } else {
         const st = state.dashboard?.status;
-        ownerSel.value = (st && st.scenario !== "work" && st.active_persona !== "none") ? st.active_persona : "work";
+        const activeP = (st && (st.effective_persona || st.active_persona)) || "none";
+        ownerSel.value = (st && st.scenario !== "work" && activeP !== "none") ? activeP : "work";
       }
       document.getElementById("edit-dia-date").value = d ? d.entry_date : today;
       document.getElementById("edit-dia-title").value = d ? (d.title || "") : "";
@@ -2232,6 +2241,7 @@
     // ---------- Data Fetching & Events ----------
     async function refreshDashboard() {
       const filters = {
+        conversation_id: document.getElementById("ov-target").value || undefined,
         search: document.getElementById("mem-search").value,
         scope: document.getElementById("mem-scope").value,
         persona_id: document.getElementById("mem-persona").value || "all",
@@ -2255,12 +2265,20 @@
       refreshDashboard().then(() => showToast(t("toast.refreshed"))).catch((e) => showToast(e.message, true));
     };
 
+    document.getElementById("ov-target").onchange = () => {
+      state.perSelectManual = false;
+      state.affPersonaManual = false;
+      refreshDashboard().catch((e) => showToast(e.message, true));
+    };
+
     document.getElementById("btn-apply-mode").onclick = async () => {
       try {
         const conversation_id = document.getElementById("ov-target").value || undefined;
         const scenario = document.getElementById("ov-scenario").value;
         const persona_id = document.getElementById("ov-persona").value;
         await callAction("switch_mode", { scenario, persona_id, conversation_id });
+        state.perSelectManual = false;
+        state.affPersonaManual = false;
         const scopeLabel = conversation_id
           ? t("toast.scopeSession", { id: conversation_id.slice(0, 8) })
           : t("toast.scopeGlobal");
@@ -2391,6 +2409,7 @@
 
     document.getElementById("per-select").onchange = () => {
       state.editingPersonaNew = false;
+      state.perSelectManual = true;
       renderSelectedPersona();
     };
 
@@ -2435,6 +2454,7 @@
           affect_baseline: existing ? existing.affect_baseline : {},
         });
         state.editingPersonaNew = false;
+        state.perSelectManual = true;
         const synced = res?.synced_memories || 0;
         showToast(synced > 0 ? t("toast.perSavedSynced", { count: synced }) : t("toast.perSaved"));
         await refreshDashboard();
@@ -2488,7 +2508,10 @@
       } catch (e) { showToast(e.message, true); }
     };
 
-    document.getElementById("aff-persona").onchange = renderAffectPanel;
+    document.getElementById("aff-persona").onchange = () => {
+      state.affPersonaManual = true;
+      renderAffectPanel();
+    };
 
     document.getElementById("btn-save-affect").onclick = async () => {
       const pid = document.getElementById("aff-persona").value;

@@ -35,8 +35,19 @@ def _serialize_memory(rec: MemoryRecord) -> dict[str, Any]:
     }
 
 
-def _serialize_diary(rec: DiaryRecord, engine: AnimaEngine) -> dict[str, Any]:
+def _serialize_diary(
+    rec: DiaryRecord,
+    engine: AnimaEngine,
+    baselines: dict[str, dict[str, float]] | None = None,
+) -> dict[str, Any]:
     md_path = engine.diaries.markdown_path(rec.owner_key, rec.entry_date)
+    baseline = None
+    if rec.owner_key != "work":
+        if baselines is not None and rec.owner_key in baselines:
+            baseline = baselines[rec.owner_key]
+        else:
+            p = engine.storage.get_persona(rec.owner_key, include_archived=True)
+            baseline = p.affect_baseline if p else None
     return {
         "id": rec.id,
         "owner_key": rec.owner_key,
@@ -45,7 +56,8 @@ def _serialize_diary(rec: DiaryRecord, engine: AnimaEngine) -> dict[str, Any]:
         "title": rec.title,
         "content": rec.content,
         "mood_snapshot": rec.mood_snapshot,
-        "mood_summary": format_mood_summary(rec.mood_snapshot),
+        "mood_summary": format_mood_summary(rec.mood_snapshot, baseline=baseline, lang="zh"),
+        "mood_summary_en": format_mood_summary(rec.mood_snapshot, baseline=baseline, lang="en"),
         "tags": rec.tags,
         "created_at": rec.created_at,
         "updated_at": rec.updated_at,
@@ -168,6 +180,7 @@ def build_dashboard(engine: AnimaEngine, filters: dict[str, Any] | None = None) 
     )
 
     all_persona_profiles = engine.storage.list_personas(include_archived=True)
+    baselines = {p.persona_id: p.affect_baseline for p in all_persona_profiles}
     personas = [_serialize_persona(p, engine) for p in all_persona_profiles if not p.archived]
     archived_personas = [
         {
@@ -179,15 +192,25 @@ def build_dashboard(engine: AnimaEngine, filters: dict[str, Any] | None = None) 
         for p in all_persona_profiles
         if p.archived
     ]
+    conv_id = str(f.get("conversation_id") or "").strip() or None
+    status = engine.status_summary(conversation_id=conv_id)
+    effective_persona = status["active_persona"]
+    if not conv_id:
+        for sess in status.get("active_sessions") or []:
+            spid = str(sess.get("active_persona") or "")
+            if spid and spid != "none":
+                effective_persona = spid
+                break
+    status["effective_persona"] = effective_persona
     return {
-        "status": engine.status_summary(),
+        "status": status,
         "dim_labels": DIM_LABELS_ZH,
         "personas": personas,
         "archived_personas": archived_personas,
         "memories": [_serialize_memory(m) for m in matched],
         "available_tags": available_tags,
         "total_memories": len(all_mems),
-        "diaries": [_serialize_diary(d, engine) for d in diary_rows],
+        "diaries": [_serialize_diary(d, engine, baselines=baselines) for d in diary_rows],
     }
 
 

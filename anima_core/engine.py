@@ -1031,6 +1031,7 @@ class AnimaEngine:
     ) -> tuple[DiaryRecord, str | None]:
         key, sc = self.resolve_diary_owner(owner_key, conversation_id=conversation_id)
         snap = self.affect.get_state(key) if key != "work" else None
+        persona = self.storage.get_persona(key, include_archived=True) if key != "work" else None
         rec, md_path = self.diaries.write_entry(
             owner_key=key,
             scenario=sc,
@@ -1039,6 +1040,7 @@ class AnimaEngine:
             entry_date=entry_date,
             tags=tags,
             affect_snapshot=snap,
+            affect_baseline=persona.affect_baseline if persona else None,
         )
         return rec, str(md_path) if md_path else None
 

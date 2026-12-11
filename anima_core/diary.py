@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from .affect import AffectSnapshot, DIM_LABELS_ZH
+from .affect import AFFECT_DIMS, DEFAULT_BASELINE, AffectSnapshot, DIM_LABELS_ZH
 from .storage import AnimaStorage, DiaryRecord
 
 _SAFE_KEY_RE = re.compile(r"[^a-zA-Z0-9._-]+")
@@ -19,8 +19,10 @@ def sanitize_owner_key(owner_key: str) -> str:
     return cleaned or "work"
 
 
-def build_mood_snapshot(snap: AffectSnapshot | None) -> dict[str, Any]:
-    """把写日记时的多维情感状态精简保存为可阅读与展示的快照。"""
+def build_mood_snapshot(
+    snap: AffectSnapshot | None, baseline: dict[str, float] | None = None
+) -> dict[str, Any]:
+    """把写日记时的多维情感状态转译为自然语言心境描写，同时保留结构化字段供工作台回溯。"""
     if snap is None:
         return {}
     top_dims = [
@@ -29,6 +31,8 @@ def build_mood_snapshot(snap: AffectSnapshot | None) -> dict[str, Any]:
         if v >= 0.25
     ]
     return {
+        "mood_text": snap.format_mood_prose(baseline, lang="zh"),
+        "mood_text_en": snap.format_mood_prose(baseline, lang="en"),
         "affection": round(snap.affection, 3),
         "guard": round(snap.guard, 3),
         "top_dims": top_dims,
@@ -37,18 +41,38 @@ def build_mood_snapshot(snap: AffectSnapshot | None) -> dict[str, Any]:
     }
 
 
-def format_mood_summary(snapshot: dict[str, Any]) -> str:
+def format_mood_summary(
+    snapshot: dict[str, Any],
+    *,
+    baseline: dict[str, float] | None = None,
+    lang: str = "zh",
+) -> str:
+    """将日记心情快照格式化为不含裸数字的自然语言心境描写（兼容历史存量记录）。"""
     if not snapshot:
         return ""
-    parts: list[str] = []
-    if "affection" in snapshot and "guard" in snapshot:
-        parts.append(f"好感 {snapshot['affection']:.2f} / 架子 {snapshot['guard']:.2f}")
-    top_dims = snapshot.get("top_dims") or []
-    if top_dims:
-        parts.append("、".join(f"{d['label']}({d['value']:.2f})" for d in top_dims))
-    if snapshot.get("last_reason"):
-        parts.append(f"触因：{snapshot['last_reason']}")
-    return " | ".join(parts)
+    if lang == "en" and snapshot.get("mood_text_en"):
+        return str(snapshot["mood_text_en"])
+    if lang != "en" and snapshot.get("mood_text"):
+        return str(snapshot["mood_text"])
+
+    raw_dims = snapshot.get("dims") or {}
+    dims = {k: float(raw_dims.get(k, DEFAULT_BASELINE[k])) for k in AFFECT_DIMS}
+    if not raw_dims:
+        for td in snapshot.get("top_dims") or []:
+            dim_key = td.get("dim")
+            if dim_key in dims and td.get("value") is not None:
+                dims[dim_key] = float(td["value"])
+
+    rebuilt = AffectSnapshot(
+        persona_id="",
+        dims=dims,
+        affection=float(snapshot.get("affection", 0.45)),
+        guard=float(snapshot.get("guard", 0.35)),
+        last_reason=str(snapshot.get("last_reason") or "").strip(),
+        updated_at=0.0,
+        last_event_at=0.0,
+    )
+    return rebuilt.format_mood_prose(baseline, lang=lang)
 
 
 class DiaryManager:
@@ -86,12 +110,14 @@ class DiaryManager:
             f"{persona.display_name}（{owner_key}）" if persona else owner_key
         )
 
+        baseline = persona.affect_baseline if persona else None
+
         lines: list[str] = [f"# {entry_date} · {header_name}", ""]
         for rec in entries:
             hhmm = datetime.fromtimestamp(rec.created_at).strftime("%H:%M")
             heading = f"## {hhmm} {rec.title}".strip() if rec.title else f"## {hhmm}"
             lines.append(heading)
-            mood_line = format_mood_summary(rec.mood_snapshot)
+            mood_line = format_mood_summary(rec.mood_snapshot, baseline=baseline, lang="zh")
             if mood_line:
                 lines.append(f"> 心境快照：{mood_line}")
             if rec.tags:
@@ -115,12 +141,17 @@ class DiaryManager:
         entry_date: str | None = None,
         tags: list[str] | None = None,
         affect_snapshot: AffectSnapshot | None = None,
+        affect_baseline: dict[str, float] | None = None,
         created_at: float | None = None,
     ) -> tuple[DiaryRecord, Path | None]:
         date_str = entry_date.strip() if entry_date else datetime.now().strftime("%Y-%m-%d")
         if not _DATE_RE.match(date_str):
             raise ValueError("entry_date must be YYYY-MM-DD")
-        mood_dict = build_mood_snapshot(affect_snapshot) if owner_key != "work" else {}
+        mood_dict = (
+            build_mood_snapshot(affect_snapshot, baseline=affect_baseline)
+            if owner_key != "work"
+            else {}
+        )
         rec = self.storage.insert_diary(
             owner_key=owner_key,
             scenario=scenario,

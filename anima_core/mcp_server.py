@@ -6,6 +6,7 @@ import json
 import sys
 from typing import Any
 
+from .diary import format_mood_summary
 from .engine import AnimaEngine
 from .web_ui import get_workbench_html
 from .workbench import handle_workbench_action
@@ -512,7 +513,10 @@ class AnimaMcpServer:
             return self._dispatch_tool("anima_remember", args, allow_internal=True)
 
         if name == "anima_open_workbench":
-            st = self.engine.status_summary()
+            resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
+            st = self.engine.status_summary(
+                conversation_id=resolved_cid if warning is None else None
+            )
             tab = args.get("tab") or "overview"
             summary = {
                 "scenario": st["scenario"],
@@ -802,13 +806,23 @@ class AnimaMcpServer:
                 owner_key=allowed_owner,
                 conversation_id=resolved_cid,
             )
+            persona_obj = (
+                self.engine.storage.get_persona(rec.owner_key, include_archived=True)
+                if rec.owner_key != "work"
+                else None
+            )
+            mood_summary = format_mood_summary(
+                rec.mood_snapshot,
+                baseline=persona_obj.affect_baseline if persona_obj else None,
+                lang="zh",
+            )
             payload = {
                 "id": rec.id,
                 "owner_key": rec.owner_key,
                 "entry_date": rec.entry_date,
                 "title": rec.title,
                 "md_path": md_path,
-                "mood_snapshot": rec.mood_snapshot,
+                "mood_summary": mood_summary,
             }
             return json.dumps(payload, ensure_ascii=False, indent=2), None
 
@@ -839,6 +853,12 @@ class AnimaMcpServer:
                 query=args.get("query"),
                 limit=int(args.get("limit", 10)),
             )
+            persona_obj = (
+                self.engine.storage.get_persona(allowed_owner, include_archived=True)
+                if allowed_owner != "work"
+                else None
+            )
+            baseline = persona_obj.affect_baseline if persona_obj else None
             items = [
                 {
                     "id": e.id,
@@ -847,7 +867,9 @@ class AnimaMcpServer:
                     "title": e.title,
                     "content": e.content,
                     "tags": e.tags,
-                    "mood_snapshot": e.mood_snapshot,
+                    "mood_summary": format_mood_summary(
+                        e.mood_snapshot, baseline=baseline, lang="zh"
+                    ),
                 }
                 for e in entries
             ]

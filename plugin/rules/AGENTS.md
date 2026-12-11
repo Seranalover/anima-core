@@ -24,4 +24,5 @@
 
 4. **风格纠偏与日记本**：
    - 用户明确要求调整语气或字数时，调用 `anima_save(kind="style", rule=..., channel=...)`（工作沟通习惯传 `channel="work_protocol"`，日常/人设语气传 `default` 或 `private_relation`）。
-   - 仅在有重要事件、关键约定、明显情绪起伏、里程碑或用户要求时调用 `anima_save(kind="diary", ...)`；平淡无事不强凑流水账。
+   - **日记主动触发时机**：钩子不会自动写日记，需由你在合适节点主动调用 `anima_save(kind="diary", ...)`——当完成一个阶段性任务/里程碑、立下重要约定、发生明显情绪起伏、或话题明显收尾道别且有值得留档的事件时主动记一篇；平淡日常问答不强凑流水账。
+   - **技术记录分工**：零散项目事实、踩坑经验与工作协作约定用 `anima_save(kind="memory", scope="shared_work", channel="work_protocol")` 存数据库检索；`work` 模式下写日记则会双写到 `.anima-core/diaries/work/YYYY-MM-DD.md` 作为每日工作日志。
