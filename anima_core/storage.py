@@ -893,7 +893,7 @@ class AnimaStorage:
         epistemic_types: list[str] | None = None,
         include_archived: bool = False,
         tier: str | None = None,
-        limit: int = 500,
+        limit: int | None = 500,
     ) -> list[MemoryRecord]:
         clauses: list[str] = []
         params: list[Any] = []
@@ -939,8 +939,10 @@ class AnimaStorage:
             clauses.append("(" + " OR ".join(scope_parts) + ")")
 
         where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-        sql = f"SELECT * FROM memories {where_sql} ORDER BY updated_at DESC LIMIT ?"
-        params.append(limit)
+        sql = f"SELECT * FROM memories {where_sql} ORDER BY updated_at DESC"
+        if limit is not None and limit > 0:
+            sql += " LIMIT ?"
+            params.append(limit)
         return self._exec_read(lambda: [self._row_to_memory(r) for r in self.conn.execute(sql, params).fetchall()])
 
     def update_embedding(self, memory_id: str, embedding: np.ndarray) -> None:

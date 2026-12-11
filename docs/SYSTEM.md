@@ -73,7 +73,7 @@ sequenceDiagram
     Core->>Core: 场景路由 + BM25/ONNX RRF 检索 + 情绪半衰期计算
     Core-->>Hook: 精简快照 (Top-5 记忆 + 心理底色 + 风格约定)
     Hook-->>LLM: injectSteps (systemMessage)
-    LLM->>MCP: (按需) anima_remember / anima_update_affect / anima_switch_mode
+    LLM->>MCP: (按需) anima_save / anima_query / anima_switch_mode
     MCP-->>LLM: 执行结果 JSON
     LLM-->>U: 输出回复
     Note over Hook,Core: 轮次正常结束 (NO_TOOL_CALL)
@@ -111,7 +111,7 @@ sequenceDiagram
 │   ├── plugin.json
 │   └── rules/AGENTS.md   # 约束模型何时切换场景、主动记忆与微调情绪
 ├── scripts/
-│   ├── download_model.py     # 下载并校验 ONNX 量化模型
+│   ├── download_model.py     # 下载并冒烟测试 ONNX 量化模型
 │   ├── import_dsh_readonly.py# 执行只读复制导入 ~/.dsh 测试数据
 │   └── install_agy_plugin.py # 生成并安装插件到 ~/.gemini/config/plugins/anima-core
 ├── docs/
@@ -181,7 +181,7 @@ sequenceDiagram
 
 ### 4.2 混合检索引擎（`tokenizer.py` / `embeddings.py` / `retrieval.py`）
 
-针对不同场景按以下作用域与通道过滤候选池（最多 800 条）：
+针对不同场景按以下作用域与通道过滤活跃记忆候选池（核心记忆 `core` 独立加载，普通检索池全量参与）：
 - `work` + `none`：`scopes=["shared_work", "shared_user"]` 且 **硬过滤 `channel == "work_protocol"`**（屏蔽 `persona` 及一切非工作通道记忆）
 - `work` + 激活人设：`scopes=["shared_work", "shared_user", "persona"]` 且 **硬过滤 `channel == "work_protocol"`**（`shared_work` 权重 `1.25`，仅放行显式工作协议，私密关系与日常记忆零泄漏）
 - `daily`：`scopes=["persona", "shared_user"]`（仅附加客观三次元背景，屏蔽 `shared_work` 与其他角色记忆）

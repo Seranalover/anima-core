@@ -366,48 +366,101 @@
       margin-bottom: 8px;
       user-select: none;
     }
+
+    .lang-switch {
+      display: inline-flex;
+      border: 1px solid var(--bd-1);
+      border-radius: 7px;
+      overflow: hidden;
+      background: var(--bg-2);
+    }
+
+    .lang-btn {
+      border: 0;
+      border-radius: 0;
+      padding: 5px 8px;
+      font-size: 11px;
+      font-weight: 500;
+      background: transparent;
+      color: var(--fg-2);
+    }
+
+    .lang-btn + .lang-btn {
+      border-left: 1px solid var(--bd-1);
+    }
+
+    .lang-btn.active {
+      background: var(--accent);
+      color: #fff;
+    }
+
+    .inline-field {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      max-width: 100%;
+    }
+
+    .inline-field label {
+      white-space: nowrap;
+    }
+
+    .inline-field select {
+      min-width: 0;
+      max-width: 100%;
+    }
   </style>
 </head>
 <body>
   <div class="app">
     <div class="topbar">
       <div class="brand">
-        <span>Anima Core 工作台</span>
+        <span data-i18n="app.brand">Anima Core 工作台</span>
         <span id="pill-mode" class="pill active">...</span>
         <span id="pill-persona" class="pill">...</span>
       </div>
       <div class="row">
-        <span id="pill-transport" class="pill">连接中...</span>
-        <button id="btn-refresh">刷新</button>
+        <span id="pill-transport" class="pill" data-i18n="topbar.connecting">连接中...</span>
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button type="button" class="lang-btn" data-lang="zh">中</button>
+          <button type="button" class="lang-btn" data-lang="en">EN</button>
+        </div>
+        <button id="btn-refresh" data-i18n="topbar.refresh">刷新</button>
       </div>
     </div>
 
     <div class="tabs">
-      <button class="tab-btn active" data-tab="overview">总览与模式</button>
-      <button class="tab-btn" data-tab="memories">记忆管理与召回测试</button>
-      <button class="tab-btn" data-tab="diaries">日记本</button>
-      <button class="tab-btn" data-tab="personas">人设与风格/语料</button>
-      <button class="tab-btn" data-tab="affect">多维情感面板</button>
+      <button class="tab-btn active" data-tab="overview" data-i18n="tab.overview">总览与模式</button>
+      <button class="tab-btn" data-tab="memories" data-i18n="tab.memories">记忆管理与召回测试</button>
+      <button class="tab-btn" data-tab="diaries" data-i18n="tab.diaries">日记本</button>
+      <button class="tab-btn" data-tab="personas" data-i18n="tab.personas">人设与风格/语料</button>
+      <button class="tab-btn" data-tab="affect" data-i18n="tab.affect">多维情感面板</button>
     </div>
 
     <!-- Tab 1: Overview -->
     <div id="tab-overview" class="panel active">
       <div class="card">
-        <h3>场景模式与激活人设</h3>
+        <h3 data-i18n="ov.modeTitle">场景模式与激活人设</h3>
         <div class="row">
-          <label class="muted">作用目标：</label>
-          <select id="ov-target" style="max-width: 240px;">
-            <option value="">全局默认模板（新会话继承）</option>
-          </select>
-          <label class="muted">场景：</label>
-          <select id="ov-scenario">
-            <option value="work">work（工作学习：可纯工具人，或保留当前人设工作态与工作约定）</option>
-            <option value="daily">daily（日常对话：当前人设 + 客观个人背景）</option>
-            <option value="rp">rp（角色扮演：严格隔离，仅当前人设记忆）</option>
-          </select>
-          <label class="muted">人设：</label>
-          <select id="ov-persona"></select>
-          <button id="btn-apply-mode" class="primary">应用切换</button>
+          <span class="inline-field">
+            <label class="muted" data-i18n="ov.targetLabel">作用目标：</label>
+            <select id="ov-target" style="max-width: 240px;">
+              <option value="" data-i18n="ov.globalDefault">全局默认模板（新会话继承）</option>
+            </select>
+          </span>
+          <span class="inline-field">
+            <label class="muted" data-i18n="ov.scenarioLabel">场景：</label>
+            <select id="ov-scenario">
+              <option value="work" data-i18n="ov.scWork">work（工作学习：可纯工具人，或保留当前人设工作态与工作约定）</option>
+              <option value="daily" data-i18n="ov.scDaily">daily（日常对话：当前人设 + 客观个人背景）</option>
+              <option value="rp" data-i18n="ov.scRp">rp（角色扮演：严格隔离，仅当前人设记忆）</option>
+            </select>
+          </span>
+          <span class="inline-field">
+            <label class="muted" data-i18n="ov.personaLabel">人设：</label>
+            <select id="ov-persona"></select>
+          </span>
+          <button id="btn-apply-mode" class="primary" data-i18n="ov.apply">应用切换</button>
         </div>
         <div id="ov-sessions" class="muted" style="margin-top: 8px; font-size: 12px;"></div>
       </div>
@@ -415,10 +468,10 @@
       <div class="grid-3" id="ov-stats"></div>
 
       <div class="card">
-        <h3>运行时信息与维护</h3>
+        <h3 data-i18n="ov.runtimeTitle">运行时信息与维护</h3>
         <div id="ov-runtime" class="muted" style="margin-bottom: 10px;"></div>
         <div class="row">
-          <button id="btn-backfill">补全缺失向量 (ONNX)</button>
+          <button id="btn-backfill" data-i18n="ov.backfill">补全缺失向量 (ONNX)</button>
         </div>
       </div>
     </div>
@@ -426,17 +479,17 @@
     <!-- Tab 2: Memories -->
     <div id="tab-memories" class="panel">
       <div class="card">
-        <h3>混合召回测试（BM25 + ONNX 语义向量 RRF）</h3>
+        <h3 data-i18n="mem.recallTitle">混合召回测试（BM25 + ONNX 语义向量 RRF）</h3>
         <div class="row">
-          <input id="recall-query" type="search" placeholder="输入测试句子，如：他在学什么游戏引擎 / 我们之间的约定" style="flex: 1; min-width: 220px;" />
+          <input id="recall-query" type="search" data-i18n-placeholder="mem.recallPlaceholder" placeholder="输入测试句子，如：他在学什么游戏引擎 / 我们之间的约定" style="flex: 1; min-width: 220px;" />
           <select id="recall-scenario">
-            <option value="">跟随当前场景</option>
-            <option value="work">按 work 场景测试</option>
-            <option value="daily">按 daily 场景测试</option>
-            <option value="rp">按 rp 场景测试</option>
+            <option value="" data-i18n="mem.recallFollowSc">跟随当前场景</option>
+            <option value="work" data-i18n="mem.recallWork">按 work 场景测试</option>
+            <option value="daily" data-i18n="mem.recallDaily">按 daily 场景测试</option>
+            <option value="rp" data-i18n="mem.recallRp">按 rp 场景测试</option>
           </select>
           <select id="recall-persona"></select>
-          <button id="btn-recall-test" class="primary">测试召回</button>
+          <button id="btn-recall-test" class="primary" data-i18n="mem.recallBtn">测试召回</button>
         </div>
         <div id="recall-results" style="margin-top: 10px;"></div>
       </div>
@@ -444,25 +497,25 @@
       <div class="card">
         <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
           <div class="row">
-            <h3 style="margin: 0;">记忆列表</h3>
-            <span id="mem-count" class="pill">0 条</span>
+            <h3 style="margin: 0;" data-i18n="mem.listTitle">记忆列表</h3>
+            <span id="mem-count" class="pill">0</span>
           </div>
           <div class="row">
-            <button id="btn-clear-filters">清空筛选</button>
-            <button id="btn-new-mem" class="primary">+ 新增记忆</button>
+            <button id="btn-clear-filters" data-i18n="mem.clearFilters">清空筛选</button>
+            <button id="btn-new-mem" class="primary" data-i18n="mem.newBtn">+ 新增记忆</button>
           </div>
         </div>
         <div class="row" style="margin-bottom: 8px;">
-          <input id="mem-search" type="search" placeholder="实时关键词筛选（内容 / 标签 / 来源）..." style="flex: 1; min-width: 180px;" />
+          <input id="mem-search" type="search" data-i18n-placeholder="mem.searchPlaceholder" placeholder="实时关键词筛选（内容 / 标签 / 来源）..." style="flex: 1; min-width: 180px;" />
           <select id="mem-scope">
-            <option value="all">全部作用域</option>
-            <option value="persona">persona (角色私有)</option>
-            <option value="shared_user">shared_user (客观个人)</option>
-            <option value="shared_work">shared_work (工作学习)</option>
+            <option value="all" data-i18n="mem.scopeAll">全部作用域</option>
+            <option value="persona" data-i18n="mem.scopePersona">persona (角色私有)</option>
+            <option value="shared_user" data-i18n="mem.scopeSharedUser">shared_user (客观个人)</option>
+            <option value="shared_work" data-i18n="mem.scopeSharedWork">shared_work (工作学习)</option>
           </select>
           <select id="mem-persona"></select>
           <select id="mem-tier">
-            <option value="all">全部层级</option>
+            <option value="all" data-i18n="mem.tierAll">全部层级</option>
             <option value="core">core</option>
             <option value="long_term">long_term</option>
             <option value="episodic">episodic</option>
@@ -471,26 +524,26 @@
         </div>
         <div class="row" style="margin-bottom: 10px;">
           <select id="mem-sort">
-            <option value="updated_desc">按最近更新 ↓</option>
-            <option value="created_desc">按创建时间 新→旧</option>
-            <option value="created_asc">按创建时间 旧→新</option>
-            <option value="importance_desc">按重要度 高→低</option>
-            <option value="recall_desc">按召回次数 多→少</option>
+            <option value="updated_desc" data-i18n="mem.sortUpdated">按最近更新 ↓</option>
+            <option value="created_desc" data-i18n="mem.sortCreatedDesc">按创建时间 新→旧</option>
+            <option value="created_asc" data-i18n="mem.sortCreatedAsc">按创建时间 旧→新</option>
+            <option value="importance_desc" data-i18n="mem.sortImp">按重要度 高→低</option>
+            <option value="recall_desc" data-i18n="mem.sortRecall">按召回次数 多→少</option>
           </select>
           <select id="mem-source">
-            <option value="all">全部来源</option>
-            <option value="agent">对话主动保存 (agent)</option>
-            <option value="stop_hook">Stop 钩子静默捕获 (stop_hook)</option>
-            <option value="workbench">工作台手动 (workbench)</option>
-            <option value="import:lume">DSH 导入 (Lume)</option>
-            <option value="import:fish">DSH 导入 (鱼的记忆)</option>
+            <option value="all" data-i18n="mem.srcAll">全部来源</option>
+            <option value="agent" data-i18n="mem.srcAgent">对话主动保存 (agent)</option>
+            <option value="stop_hook" data-i18n="mem.srcStopHook">Stop 钩子静默捕获 (stop_hook)</option>
+            <option value="workbench" data-i18n="mem.srcWorkbench">工作台手动 (workbench)</option>
+            <option value="import:lume" data-i18n="mem.srcLume">DSH 导入 (Lume)</option>
+            <option value="import:fish" data-i18n="mem.srcFish">DSH 导入 (鱼的记忆)</option>
           </select>
           <select id="mem-view">
-            <option value="flat">平铺列表</option>
-            <option value="grouped">按作用域分组折叠</option>
+            <option value="flat" data-i18n="mem.viewFlat">平铺列表</option>
+            <option value="grouped" data-i18n="mem.viewGrouped">按作用域分组折叠</option>
           </select>
           <label class="row muted" style="gap: 4px; cursor: pointer;">
-            <input id="mem-archived" type="checkbox" /> 显示已归档
+            <input id="mem-archived" type="checkbox" /> <span data-i18n="mem.showArchived">显示已归档</span>
           </label>
         </div>
         <div id="mem-tag-bar" class="tag-bar"></div>
@@ -503,80 +556,82 @@
       <div class="card">
         <div class="row" style="justify-content: space-between;">
           <div class="row">
-            <label class="muted">选择人设：</label>
-            <select id="per-select"></select>
-            <button id="btn-new-persona">+ 新建人设</button>
+            <span class="inline-field">
+              <label class="muted" data-i18n="per.selectLabel">选择人设：</label>
+              <select id="per-select"></select>
+            </span>
+            <button id="btn-new-persona" data-i18n="per.newBtn">+ 新建人设</button>
           </div>
-          <button id="btn-del-persona" class="danger">删除当前人设</button>
+          <button id="btn-del-persona" class="danger" data-i18n="per.delBtn">删除当前人设</button>
         </div>
       </div>
 
       <div class="card">
-        <h3>人设基础资料与 Prompt 契约</h3>
+        <h3 data-i18n="per.profileTitle">人设基础资料与 Prompt 契约</h3>
         <div class="grid-2">
           <div class="field">
-            <label>人设 ID（英文/短横线）</label>
-            <input id="per-id" type="text" placeholder="例如 companion-alpha" />
+            <label data-i18n="per.idLabel">人设 ID（英文/短横线）</label>
+            <input id="per-id" type="text" data-i18n-placeholder="per.idPlaceholder" placeholder="例如 companion-alpha" />
           </div>
           <div class="field">
-            <label>显示名称</label>
-            <input id="per-name" type="text" placeholder="例如 小助手" />
+            <label data-i18n="per.nameLabel">显示名称</label>
+            <input id="per-name" type="text" data-i18n-placeholder="per.namePlaceholder" placeholder="例如 小助手" />
           </div>
         </div>
         <div class="field">
-          <label>一句话简介</label>
+          <label data-i18n="per.descLabel">一句话简介</label>
           <input id="per-desc" type="text" />
         </div>
         <div class="grid-3">
           <div class="field">
-            <label>它怎么称呼你（如 大木头 / 主人）</label>
-            <input id="per-callname" type="text" placeholder="留空默认用「用户」" />
+            <label data-i18n="per.callnameLabel">它怎么称呼你（如 大木头 / 主人）</label>
+            <input id="per-callname" type="text" data-i18n-placeholder="per.callnamePlaceholder" placeholder="留空默认用「用户」" />
           </div>
           <div class="field">
-            <label>记忆里指对方用（ta / 她 / 他）</label>
-            <input id="per-user-pronoun" type="text" placeholder="他" value="他" />
+            <label data-i18n="per.userPronounLabel">记忆里指对方用（ta / 她 / 他）</label>
+            <input id="per-user-pronoun" type="text" data-i18n-placeholder="per.userPronounPlaceholder" placeholder="他" value="他" />
           </div>
           <div class="field">
-            <label>它自称什么（我 / 本小姐...）</label>
-            <input id="per-self-pronoun" type="text" placeholder="我" value="我" />
+            <label data-i18n="per.selfPronounLabel">它自称什么（我 / 本小姐...）</label>
+            <input id="per-self-pronoun" type="text" data-i18n-placeholder="per.selfPronounPlaceholder" placeholder="我" value="我" />
           </div>
         </div>
         <div class="field">
-          <label>人设卡正文 (promptText)</label>
+          <label data-i18n="per.promptLabel">人设卡正文 (promptText)</label>
           <textarea id="per-prompt" style="min-height: 180px;"></textarea>
         </div>
         <div class="row">
-          <button id="btn-save-persona" class="primary">保存人设资料</button>
+          <button id="btn-save-persona" class="primary" data-i18n="per.saveBtn">保存人设资料</button>
           <label class="row muted" style="gap: 6px; font-size: 12px;">
             <input id="per-sync-memories" type="checkbox" checked />
-            顺手同步该角色已有自动记忆的说话人前缀（如改为「大木头说：…」）
+            <span data-i18n="per.syncMemories">顺手同步该角色已有自动记忆的说话人前缀（如改为「大木头说：…」）</span>
           </label>
         </div>
       </div>
 
       <div class="grid-2">
         <div class="card">
-          <h3>习得风格约定 (style_rules)</h3>
+          <h3 data-i18n="per.styleTitle">习得风格约定 (style_rules)</h3>
           <div class="row" style="margin-bottom: 8px;">
-            <input id="new-style-input" type="text" placeholder="新增一条语气/表达规则..." style="flex: 1;" />
+            <input id="new-style-input" type="text" data-i18n-placeholder="per.stylePlaceholder" placeholder="新增一条语气/表达规则..." style="flex: 1;" />
             <select id="new-style-channel" style="width: auto;">
               <option value="default">default</option>
               <option value="work_protocol">work_protocol</option>
               <option value="private_relation">private_relation</option>
             </select>
-            <button id="btn-add-style" class="primary">添加</button>
+            <button id="btn-add-style" class="primary" data-i18n="common.add">添加</button>
           </div>
           <div id="style-list"></div>
         </div>
 
         <div class="card">
-          <h3>高赞语料摘录 (corpus_pins)</h3>
+          <h3 data-i18n="per.pinTitle">高赞语料摘录 (corpus_pins)</h3>
           <div class="field">
-            <input id="new-pin-user" type="text" placeholder="用户说..." />
+            <input id="new-pin-user" type="text" data-i18n-placeholder="per.pinUserPlaceholder" placeholder="用户说..." />
           </div>
           <div class="row" style="margin-bottom: 8px;">
-            <input id="new-pin-assistant" type="text" placeholder="角色示范回复..." style="flex: 1;" />
-            <button id="btn-add-pin" class="primary">添加</button>
+            <input id="new-pin-assistant" type="text" data-i18n-placeholder="per.pinAssistantPlaceholder" placeholder="角色示范回复..." style="flex: 1;" />
+            <button id="btn-add-pin" class="primary" data-i18n="common.add">添加</button>
           </div>
           <div id="pin-list"></div>
         </div>
@@ -584,13 +639,13 @@
 
       <div class="grid-2">
         <div class="card">
-          <h3>版本快照与回滚 (persona_revisions)</h3>
-          <div class="muted" style="font-size: 12px; margin-bottom: 8px;">每次修改人设、风格规则或归档/删除前自动留存完整内容快照。</div>
+          <h3 data-i18n="per.revTitle">版本快照与回滚 (persona_revisions)</h3>
+          <div class="muted" style="font-size: 12px; margin-bottom: 8px;" data-i18n="per.revHint">每次修改人设、风格规则或归档/删除前自动留存完整内容快照。</div>
           <div id="revision-list"></div>
         </div>
 
         <div class="card">
-          <h3>已归档人设（保留记忆可恢复）</h3>
+          <h3 data-i18n="per.archTitle">已归档人设（保留记忆可恢复）</h3>
           <div id="archived-persona-list"></div>
         </div>
       </div>
@@ -601,23 +656,25 @@
       <div class="card">
         <div class="row" style="justify-content: space-between;">
           <div class="row">
-            <label class="muted">查看角色：</label>
-            <select id="aff-persona"></select>
+            <span class="inline-field">
+              <label class="muted" data-i18n="aff.personaLabel">查看角色：</label>
+              <select id="aff-persona"></select>
+            </span>
           </div>
           <div class="row">
-            <button id="btn-reset-affect" class="danger">重置回性格基线</button>
-            <button id="btn-save-affect" class="primary">保存微调</button>
+            <button id="btn-reset-affect" class="danger" data-i18n="aff.resetBtn">重置回性格基线</button>
+            <button id="btn-save-affect" class="primary" data-i18n="aff.saveBtn">保存微调</button>
           </div>
         </div>
         <div id="aff-reason" class="muted" style="margin-top: 8px;"></div>
       </div>
 
       <div class="card">
-        <h3>10 维实时情感状态与关系底色</h3>
+        <h3 data-i18n="aff.panelTitle">10 维实时情感状态与关系底色</h3>
         <div id="aff-bars"></div>
         <div class="field" style="margin-top: 12px;">
-          <label>本次调整备注 (reason)</label>
-          <input id="aff-edit-reason" type="text" placeholder="可选：记录微调原因" />
+          <label data-i18n="aff.reasonLabel">本次调整备注 (reason)</label>
+          <input id="aff-edit-reason" type="text" data-i18n-placeholder="aff.reasonPlaceholder" placeholder="可选：记录微调原因" />
         </div>
       </div>
     </div>
@@ -627,13 +684,13 @@
       <div class="card">
         <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
           <div class="row">
-            <h3 style="margin: 0;">日记本与工作日志</h3>
-            <span id="dia-count" class="pill">0 篇</span>
+            <h3 style="margin: 0;" data-i18n="dia.title">日记本与工作日志</h3>
+            <span id="dia-count" class="pill">0</span>
           </div>
-          <button id="btn-new-diary" class="primary">+ 写一篇日记</button>
+          <button id="btn-new-diary" class="primary" data-i18n="dia.newBtn">+ 写一篇日记</button>
         </div>
         <div class="row">
-          <input id="dia-search" type="search" placeholder="搜索日记标题、正文或标签..." style="flex: 1; min-width: 180px;" />
+          <input id="dia-search" type="search" data-i18n-placeholder="dia.searchPlaceholder" placeholder="搜索日记标题、正文或标签..." style="flex: 1; min-width: 180px;" />
           <select id="dia-owner"></select>
         </div>
       </div>
@@ -648,29 +705,29 @@
       <input id="edit-dia-id" type="hidden" />
       <div class="grid-2">
         <div class="field">
-          <label>归属主体 (严格隔离)</label>
+          <label data-i18n="diaModal.ownerLabel">归属主体 (严格隔离)</label>
           <select id="edit-dia-owner"></select>
         </div>
         <div class="field">
-          <label>日期 (YYYY-MM-DD)</label>
+          <label data-i18n="diaModal.dateLabel">日期 (YYYY-MM-DD)</label>
           <input id="edit-dia-date" type="text" />
         </div>
       </div>
       <div class="field">
-        <label>标题（可选）</label>
-        <input id="edit-dia-title" type="text" placeholder="例如：第一次把日记系统搭起来" />
+        <label data-i18n="diaModal.titleLabel">标题（可选）</label>
+        <input id="edit-dia-title" type="text" data-i18n-placeholder="diaModal.titlePlaceholder" placeholder="例如：第一次把日记系统搭起来" />
       </div>
       <div class="field">
-        <label>正文</label>
+        <label data-i18n="diaModal.contentLabel">正文</label>
         <textarea id="edit-dia-content" style="min-height: 140px;"></textarea>
       </div>
       <div class="field">
-        <label>标签 (逗号分隔)</label>
-        <input id="edit-dia-tags" type="text" placeholder="例如 里程碑, 心情" />
+        <label data-i18n="diaModal.tagsLabel">标签 (逗号分隔)</label>
+        <input id="edit-dia-tags" type="text" data-i18n-placeholder="diaModal.tagsPlaceholder" placeholder="例如 里程碑, 心情" />
       </div>
       <div class="row" style="justify-content: flex-end; margin-top: 12px;">
-        <button id="btn-cancel-dia">取消</button>
-        <button id="btn-save-dia" class="primary">保存并同步 Markdown</button>
+        <button id="btn-cancel-dia" data-i18n="common.cancel">取消</button>
+        <button id="btn-save-dia" class="primary" data-i18n="diaModal.saveBtn">保存并同步 Markdown</button>
       </div>
     </div>
   </div>
@@ -681,26 +738,26 @@
       <h3 id="mem-modal-title" style="margin-top: 0;">编辑记忆</h3>
       <input id="edit-mem-id" type="hidden" />
       <div class="field">
-        <label>记忆内容</label>
+        <label data-i18n="memModal.textLabel">记忆内容</label>
         <textarea id="edit-mem-text" style="min-height: 84px;"></textarea>
       </div>
       <div class="grid-2">
         <div class="field">
-          <label>作用域 (scope)</label>
+          <label data-i18n="memModal.scopeLabel">作用域 (scope)</label>
           <select id="edit-mem-scope">
-            <option value="shared_user">shared_user (客观个人)</option>
-            <option value="shared_work">shared_work (工作学习)</option>
-            <option value="persona">persona (角色私有)</option>
+            <option value="shared_user" data-i18n="mem.scopeSharedUser">shared_user (客观个人)</option>
+            <option value="shared_work" data-i18n="mem.scopeSharedWork">shared_work (工作学习)</option>
+            <option value="persona" data-i18n="mem.scopePersona">persona (角色私有)</option>
           </select>
         </div>
         <div class="field">
-          <label>绑定角色 (仅 persona 有效)</label>
+          <label data-i18n="memModal.personaLabel">绑定角色 (仅 persona 有效)</label>
           <select id="edit-mem-persona"></select>
         </div>
       </div>
       <div class="grid-2">
         <div class="field">
-          <label>层级 (tier)</label>
+          <label data-i18n="memModal.tierLabel">层级 (tier)</label>
           <select id="edit-mem-tier">
             <option value="core">core</option>
             <option value="long_term">long_term</option>
@@ -709,47 +766,47 @@
           </select>
         </div>
         <div class="field">
-          <label>重要度 (0 ~ 1)</label>
+          <label data-i18n="memModal.impLabel">重要度 (0 ~ 1)</label>
           <input id="edit-mem-imp" type="number" min="0" max="1" step="0.05" value="0.7" />
         </div>
       </div>
       <div class="grid-2">
         <div class="card" style="padding: 0; border: 0; background: transparent;">
           <div class="field">
-            <label>通道 (channel)</label>
+            <label data-i18n="memModal.channelLabel">通道 (channel)</label>
             <select id="edit-mem-channel">
-              <option value="default">default (通用背景)</option>
-              <option value="work_protocol">work_protocol (work 放行)</option>
-              <option value="private_relation">private_relation (私密关系)</option>
+              <option value="default" data-i18n="memModal.chDefault">default (通用背景)</option>
+              <option value="work_protocol" data-i18n="memModal.chWork">work_protocol (work 放行)</option>
+              <option value="private_relation" data-i18n="memModal.chPrivate">private_relation (私密关系)</option>
             </select>
           </div>
         </div>
         <div class="card" style="padding: 0; border: 0; background: transparent;">
           <div class="field">
-            <label>标签 (逗号分隔)</label>
-            <input id="edit-mem-tags" type="text" placeholder="例如 Unity, 习惯" />
+            <label data-i18n="memModal.tagsLabel">标签 (逗号分隔)</label>
+            <input id="edit-mem-tags" type="text" data-i18n-placeholder="memModal.tagsPlaceholder" placeholder="例如 Unity, 习惯" />
           </div>
         </div>
       </div>
       <div class="grid-2">
         <div class="field">
-          <label>认知性质 (epistemic_type)</label>
+          <label data-i18n="memModal.epistemicLabel">认知性质 (epistemic_type)</label>
           <select id="edit-mem-epistemic">
-            <option value="stated">stated (用户明确陈述)</option>
-            <option value="agreement">agreement (明确约定)</option>
-            <option value="belief">belief (有据长期认知)</option>
-            <option value="inference">inference (Agent 推测·待核实)</option>
-            <option value="unknown">unknown (来源未知)</option>
+            <option value="stated" data-i18n="memModal.epStated">stated (用户明确陈述)</option>
+            <option value="agreement" data-i18n="memModal.epAgreement">agreement (明确约定)</option>
+            <option value="belief" data-i18n="memModal.epBelief">belief (有据长期认知)</option>
+            <option value="inference" data-i18n="memModal.epInference">inference (Agent 推测·待核实)</option>
+            <option value="unknown" data-i18n="memModal.epUnknown">unknown (来源未知)</option>
           </select>
         </div>
         <div class="field">
-          <label>置信度 (0 ~ 1)</label>
+          <label data-i18n="memModal.confLabel">置信度 (0 ~ 1)</label>
           <input id="edit-mem-conf" type="number" min="0" max="1" step="0.05" value="0.95" />
         </div>
       </div>
       <div class="row" style="justify-content: flex-end; margin-top: 12px;">
-        <button id="btn-cancel-mem">取消</button>
-        <button id="btn-save-mem" class="primary">保存</button>
+        <button id="btn-cancel-mem" data-i18n="common.cancel">取消</button>
+        <button id="btn-save-mem" class="primary" data-i18n="common.save">保存</button>
       </div>
     </div>
   </div>
@@ -757,15 +814,582 @@
   <div id="toast" class="toast"></div>
 
   <script>
+    const I18N = {
+      zh: {
+        "app.title": "Anima Core 工作台",
+        "app.brand": "Anima Core 工作台",
+        "topbar.connecting": "连接中...",
+        "topbar.mcpApp": "MCP App",
+        "topbar.localHttp": "Local HTTP",
+        "topbar.refresh": "刷新",
+        "topbar.pillMode": "场景: {scenario}",
+        "topbar.pillPersona": "人设: {persona}",
+        "tab.overview": "总览与模式",
+        "tab.memories": "记忆管理与召回测试",
+        "tab.diaries": "日记本",
+        "tab.personas": "人设与风格/语料",
+        "tab.affect": "多维情感面板",
+        "ov.modeTitle": "场景模式与激活人设",
+        "ov.targetLabel": "作用目标：",
+        "ov.globalDefault": "全局默认模板（新会话继承）",
+        "ov.sessionOpt": "会话 {id}… ({scenario}/{persona})",
+        "ov.sessionsActive": "当前活跃会话 ({count}): ",
+        "ov.sessionsEmpty": "当前无记录在册的活跃会话；上方切换将更新新会话默认模板。",
+        "ov.scenarioLabel": "场景：",
+        "ov.scWork": "work（工作学习：可纯工具人，或保留当前人设工作态与工作约定）",
+        "ov.scDaily": "daily（日常对话：当前人设 + 客观个人背景）",
+        "ov.scRp": "rp（角色扮演：严格隔离，仅当前人设记忆）",
+        "ov.personaLabel": "人设：",
+        "ov.apply": "应用切换",
+        "ov.runtimeTitle": "运行时信息与维护",
+        "ov.dbPath": "数据库路径: {path}",
+        "ov.backfill": "补全缺失向量 (ONNX)",
+        "ov.statTotalMem": "活跃记忆总数",
+        "ov.statTotalMemSub": "跨作用域合计",
+        "ov.statPersonaMem": "角色私有 (persona)",
+        "ov.statPersonaMemSub": "按角色严格隔离",
+        "ov.statUserMem": "客观个人 (shared_user)",
+        "ov.statUserMemSub": "daily / work 可见",
+        "ov.statWorkMem": "工作学习 (shared_work)",
+        "ov.statWorkMemSub": "仅 work 模式优先召回",
+        "ov.statDiaries": "日记与日志总数",
+        "ov.statDiariesSub": "SQLite + Markdown 双写",
+        "ov.statPersonas": "已注册人设",
+        "ov.statPersonasEmpty": "无",
+        "ov.statOnnx": "本地 ONNX 向量",
+        "ov.statOnnxReady": "已就绪",
+        "ov.statOnnxUncached": "未缓存",
+        "ov.statOnnxEnabled": "512维混合检索启用",
+        "ov.statOnnxBm25": "仅 BM25",
+        "mem.recallTitle": "混合召回测试（BM25 + ONNX 语义向量 RRF）",
+        "mem.recallPlaceholder": "输入测试句子，如：他在学什么游戏引擎 / 我们之间的约定",
+        "mem.recallFollowSc": "跟随当前场景",
+        "mem.recallWork": "按 work 场景测试",
+        "mem.recallDaily": "按 daily 场景测试",
+        "mem.recallRp": "按 rp 场景测试",
+        "mem.recallFollowPer": "跟随当前激活人设",
+        "mem.recallBtn": "测试召回",
+        "mem.recallHead": "测试场景: {scenario} · 人设: {persona} · 作用域: [{scopes}] · ONNX: {onnx}",
+        "mem.onnxOn": "启用",
+        "mem.onnxOff": "未启用",
+        "mem.recallEmpty": "未命中任何非核心记忆。",
+        "mem.recallHitMeta": "RRF={score} | BM25排名={bm25} | 向量余弦={vec} | {scope}",
+        "mem.bm25Miss": "未命中",
+        "mem.vecNone": "无",
+        "mem.listTitle": "记忆列表",
+        "mem.count": "{shown} / {total} 条",
+        "mem.clearFilters": "清空筛选",
+        "mem.newBtn": "+ 新增记忆",
+        "mem.searchPlaceholder": "实时关键词筛选（内容 / 标签 / 来源）...",
+        "mem.scopeAll": "全部作用域",
+        "mem.scopePersona": "persona (角色私有)",
+        "mem.scopeSharedUser": "shared_user (客观个人)",
+        "mem.scopeSharedWork": "shared_work (工作学习)",
+        "mem.allPersonas": "全部角色",
+        "mem.sharedOnly": "仅共享域 (无角色绑定)",
+        "mem.nonePersona": "none（不使用人设）",
+        "mem.tierAll": "全部层级",
+        "mem.sortUpdated": "按最近更新 ↓",
+        "mem.sortCreatedDesc": "按创建时间 新→旧",
+        "mem.sortCreatedAsc": "按创建时间 旧→新",
+        "mem.sortImp": "按重要度 高→低",
+        "mem.sortRecall": "按召回次数 多→少",
+        "mem.srcAll": "全部来源",
+        "mem.srcAgent": "对话主动保存 (agent)",
+        "mem.srcStopHook": "Stop 钩子静默捕获 (stop_hook)",
+        "mem.srcWorkbench": "工作台手动 (workbench)",
+        "mem.srcLume": "DSH 导入 (Lume)",
+        "mem.srcFish": "DSH 导入 (鱼的记忆)",
+        "mem.viewFlat": "平铺列表",
+        "mem.viewGrouped": "按作用域分组折叠",
+        "mem.showArchived": "显示已归档",
+        "mem.tagFilterLabel": "标签快筛：",
+        "mem.empty": "当前筛选条件下没有记忆。",
+        "mem.groupSummary": "{label}（{count} 条）",
+        "mem.ep.stated": "用户陈述",
+        "mem.ep.agreement": "明确约定",
+        "mem.ep.belief": "长期认知",
+        "mem.ep.inference": "推测·待核实",
+        "mem.ep.unknown": "来源未知",
+        "mem.conflictBadge": "存在待解冲突",
+        "mem.impBadge": "重要度 {val}",
+        "mem.vecBadge": "ONNX向量",
+        "mem.archBadge": "已归档",
+        "mem.tagTitle": "点击按此标签筛选",
+        "mem.cardFoot": "{id} · {time} · 召回 {count} 次 · 来源 {source}",
+        "mem.restore": "恢复",
+        "mem.archive": "归档",
+        "mem.deleteHard": "彻底删除",
+        "per.selectLabel": "选择人设：",
+        "per.newBtn": "+ 新建人设",
+        "per.delBtn": "删除当前人设",
+        "per.profileTitle": "人设基础资料与 Prompt 契约",
+        "per.idLabel": "人设 ID（英文/短横线）",
+        "per.idPlaceholder": "例如 companion-alpha",
+        "per.nameLabel": "显示名称",
+        "per.namePlaceholder": "例如 小助手",
+        "per.descLabel": "一句话简介",
+        "per.callnameLabel": "它怎么称呼你（如 大木头 / 主人）",
+        "per.callnamePlaceholder": "留空默认用「用户」",
+        "per.userPronounLabel": "记忆里指对方用（ta / 她 / 他）",
+        "per.userPronounPlaceholder": "他",
+        "per.selfPronounLabel": "它自称什么（我 / 本小姐...）",
+        "per.selfPronounPlaceholder": "我",
+        "per.promptLabel": "人设卡正文 (promptText)",
+        "per.saveBtn": "保存人设资料",
+        "per.syncMemories": "顺手同步该角色已有自动记忆的说话人前缀（如改为「大木头说：…」）",
+        "per.styleTitle": "习得风格约定 (style_rules)",
+        "per.stylePlaceholder": "新增一条语气/表达规则...",
+        "per.pinTitle": "高赞语料摘录 (corpus_pins)",
+        "per.pinUserPlaceholder": "用户说...",
+        "per.pinAssistantPlaceholder": "角色示范回复...",
+        "per.pinUserPrefix": "用户: {text}",
+        "per.pinReplyPrefix": "回复: {text}",
+        "per.revTitle": "版本快照与回滚 (persona_revisions)",
+        "per.revHint": "每次修改人设、风格规则或归档/删除前自动留存完整内容快照。",
+        "per.revEmpty": "暂无历史快照（下次更新、删改风格或归档人设时将自动生成）。",
+        "per.revItem": "v{ver} · {reason} · {time}（规则 {rules} / 核心记忆 {core}）",
+        "per.rollback": "回滚",
+        "per.rollbackConfirm": "确定将 \"{pid}\" 回滚到 v{ver}（{reason}）吗？\n当前状态会先自动保存为一个可逆快照。",
+        "per.archTitle": "已归档人设（保留记忆可恢复）",
+        "per.archEmpty": "当前没有已归档人设。",
+        "per.archItem": "{name} ({pid}) · 记忆 {mems} / 日记 {diaries}",
+        "per.archiveConfirm": "确定归档人设 \"{pid}\" 吗？\n（将保留其关联的 {mems} 条记忆、{diaries} 篇日记与风格规则，仅隐藏人设卡并解除激活，之后仍可恢复）",
+        "aff.personaLabel": "查看角色：",
+        "aff.resetBtn": "重置回性格基线",
+        "aff.saveBtn": "保存微调",
+        "aff.panelTitle": "10 维实时情感状态与关系底色",
+        "aff.reasonLabel": "本次调整备注 (reason)",
+        "aff.reasonPlaceholder": "可选：记录微调原因",
+        "aff.selectFirst": "请先选择一个角色。",
+        "aff.lastReason": "最近触发：{reason}",
+        "aff.noReason": "暂无（处于默认基线）",
+        "aff.defaultReason": "工作台手动调整",
+        "aff.affection": "好感/亲密",
+        "aff.guard": "防备/架子",
+        "dim.joy": "愉悦",
+        "dim.trust": "信任",
+        "dim.anticipation": "在意/期待",
+        "dim.surprise": "惊讶/破防",
+        "dim.sadness": "失落",
+        "dim.fear": "慌张/紧张",
+        "dim.anger": "恼火/炸毛",
+        "dim.disgust": "嫌弃/抵触",
+        "dia.title": "日记本与工作日志",
+        "dia.count": "{count} 篇",
+        "dia.newBtn": "+ 写一篇日记",
+        "dia.searchPlaceholder": "搜索日记标题、正文或标签...",
+        "dia.allOwners": "全部主体",
+        "dia.workOwner": "work (工作学习日志)",
+        "dia.workBadge": "work 日志",
+        "dia.empty": "还没有符合条件的日记，点击右上角即可写下第一篇。",
+        "dia.moodPrefix": "心境快照：{summary}",
+        "dia.delConfirm": "确定要删除属于「{owner}」的这篇日记吗？删除后会同步更新 Markdown 文件。",
+        "diaModal.titleNew": "写一篇日记",
+        "diaModal.titleEdit": "编辑日记",
+        "diaModal.ownerLabel": "归属主体 (严格隔离)",
+        "diaModal.dateLabel": "日期 (YYYY-MM-DD)",
+        "diaModal.titleLabel": "标题（可选）",
+        "diaModal.titlePlaceholder": "例如：第一次把日记系统搭起来",
+        "diaModal.contentLabel": "正文",
+        "diaModal.tagsLabel": "标签 (逗号分隔)",
+        "diaModal.tagsPlaceholder": "例如 里程碑, 心情",
+        "diaModal.saveBtn": "保存并同步 Markdown",
+        "memModal.titleNew": "新增记忆",
+        "memModal.titleEdit": "编辑记忆",
+        "memModal.textLabel": "记忆内容",
+        "memModal.scopeLabel": "作用域 (scope)",
+        "memModal.personaLabel": "绑定角色 (仅 persona 有效)",
+        "memModal.tierLabel": "层级 (tier)",
+        "memModal.impLabel": "重要度 (0 ~ 1)",
+        "memModal.channelLabel": "通道 (channel)",
+        "memModal.chDefault": "default (通用背景)",
+        "memModal.chWork": "work_protocol (work 放行)",
+        "memModal.chPrivate": "private_relation (私密关系)",
+        "memModal.tagsLabel": "标签 (逗号分隔)",
+        "memModal.tagsPlaceholder": "例如 Unity, 习惯",
+        "memModal.epistemicLabel": "认知性质 (epistemic_type)",
+        "memModal.epStated": "stated (用户明确陈述)",
+        "memModal.epAgreement": "agreement (明确约定)",
+        "memModal.epBelief": "belief (有据长期认知)",
+        "memModal.epInference": "inference (Agent 推测·待核实)",
+        "memModal.epUnknown": "unknown (来源未知)",
+        "memModal.confLabel": "置信度 (0 ~ 1)",
+        "common.add": "添加",
+        "common.edit": "编辑",
+        "common.delete": "删除",
+        "common.delShort": "删",
+        "common.cancel": "取消",
+        "common.save": "保存",
+        "toast.refreshed": "已刷新",
+        "toast.switched": "已切换 {scope} 至 {scenario} / {persona}",
+        "toast.scopeSession": "会话 {id}…",
+        "toast.scopeGlobal": "全局模板",
+        "toast.backfilled": "已补全 {count} 条向量",
+        "toast.enterQuery": "请输入查询句子",
+        "toast.memRestored": "已恢复记忆",
+        "toast.memArchived": "已归档记忆",
+        "toast.memDeleted": "已删除记忆",
+        "toast.memUpdated": "已更新记忆",
+        "toast.memCreated": "已新增记忆",
+        "toast.perRequired": "ID、名称与人设正文不能为空",
+        "toast.perSavedSynced": "已保存人设并同步了 {count} 条记忆称呼",
+        "toast.perSaved": "已保存人设",
+        "toast.perArchived": "已归档人设 {pid}（记忆与日记已完整保留）",
+        "toast.styleRequired": "请选择人设并输入规则",
+        "toast.styleSaved": "已保存风格规则",
+        "toast.styleDeleted": "已删除风格规则",
+        "toast.pinRequired": "请选择人设并填写示范回复",
+        "toast.pinAdded": "已添加语料摘录",
+        "toast.pinDeleted": "已删除语料",
+        "toast.rolledBack": "已回滚至 v{ver}",
+        "toast.perRestored": "已恢复人设 {pid}",
+        "toast.affectSaved": "已保存情感状态",
+        "toast.affectReset": "已重置回角色基线",
+        "toast.diaEmpty": "日记正文不能为空",
+        "toast.diaUpdated": "已更新日记并同步 Markdown",
+        "toast.diaCreated": "已保存日记并写入 Markdown",
+        "toast.diaDeleted": "已删除日记并同步 Markdown",
+        "toast.loadFailed": "加载数据失败: {msg}",
+      },
+      en: {
+        "app.title": "Anima Core Workbench",
+        "app.brand": "Anima Core Workbench",
+        "topbar.connecting": "Connecting...",
+        "topbar.mcpApp": "MCP App",
+        "topbar.localHttp": "Local HTTP",
+        "topbar.refresh": "Refresh",
+        "topbar.pillMode": "Scenario: {scenario}",
+        "topbar.pillPersona": "Persona: {persona}",
+        "tab.overview": "Overview & Mode",
+        "tab.memories": "Memories & Recall",
+        "tab.diaries": "Diaries",
+        "tab.personas": "Personas & Style",
+        "tab.affect": "Affect Panel",
+        "ov.modeTitle": "Scenario Mode & Active Persona",
+        "ov.targetLabel": "Target:",
+        "ov.globalDefault": "Global default template (inherited by new sessions)",
+        "ov.sessionOpt": "Session {id}… ({scenario}/{persona})",
+        "ov.sessionsActive": "Active sessions ({count}): ",
+        "ov.sessionsEmpty": "No active sessions registered; switching above updates the global default template.",
+        "ov.scenarioLabel": "Scenario:",
+        "ov.scWork": "work (Work/Study: pure assistant, or persona work mode with work_protocol)",
+        "ov.scDaily": "daily (Daily Chat: active persona + shared_user background)",
+        "ov.scRp": "rp (Roleplay: strictly isolated, active persona memories only)",
+        "ov.personaLabel": "Persona:",
+        "ov.apply": "Apply",
+        "ov.runtimeTitle": "Runtime & Maintenance",
+        "ov.dbPath": "Database path: {path}",
+        "ov.backfill": "Backfill Missing Embeddings (ONNX)",
+        "ov.statTotalMem": "Active Memories",
+        "ov.statTotalMemSub": "Across all scopes",
+        "ov.statPersonaMem": "Persona Private (persona)",
+        "ov.statPersonaMemSub": "Strictly isolated per persona",
+        "ov.statUserMem": "Shared User (shared_user)",
+        "ov.statUserMemSub": "Visible in daily / work",
+        "ov.statWorkMem": "Shared Work (shared_work)",
+        "ov.statWorkMemSub": "Prioritized in work mode",
+        "ov.statDiaries": "Diaries & Worklogs",
+        "ov.statDiariesSub": "Dual-written to SQLite + Markdown",
+        "ov.statPersonas": "Registered Personas",
+        "ov.statPersonasEmpty": "None",
+        "ov.statOnnx": "Local ONNX Embeddings",
+        "ov.statOnnxReady": "Ready",
+        "ov.statOnnxUncached": "Not cached",
+        "ov.statOnnxEnabled": "512-dim hybrid recall active",
+        "ov.statOnnxBm25": "BM25 only",
+        "mem.recallTitle": "Hybrid Recall Test (BM25 + ONNX Semantic Vector RRF)",
+        "mem.recallPlaceholder": "Enter test query, e.g. what game engine are they learning / our agreement",
+        "mem.recallFollowSc": "Follow current scenario",
+        "mem.recallWork": "Test as work scenario",
+        "mem.recallDaily": "Test as daily scenario",
+        "mem.recallRp": "Test as rp scenario",
+        "mem.recallFollowPer": "Follow active persona",
+        "mem.recallBtn": "Test Recall",
+        "mem.recallHead": "Scenario: {scenario} · Persona: {persona} · Scopes: [{scopes}] · ONNX: {onnx}",
+        "mem.onnxOn": "Enabled",
+        "mem.onnxOff": "Disabled",
+        "mem.recallEmpty": "No non-core memories matched.",
+        "mem.recallHitMeta": "RRF={score} | BM25 Rank={bm25} | Cosine={vec} | {scope}",
+        "mem.bm25Miss": "Miss",
+        "mem.vecNone": "N/A",
+        "mem.listTitle": "Memories",
+        "mem.count": "{shown} / {total}",
+        "mem.clearFilters": "Clear Filters",
+        "mem.newBtn": "+ New Memory",
+        "mem.searchPlaceholder": "Filter by keyword (content / tags / source)...",
+        "mem.scopeAll": "All Scopes",
+        "mem.scopePersona": "persona (Persona Private)",
+        "mem.scopeSharedUser": "shared_user (Shared User)",
+        "mem.scopeSharedWork": "shared_work (Shared Work)",
+        "mem.allPersonas": "All Personas",
+        "mem.sharedOnly": "Shared scopes only (no persona)",
+        "mem.nonePersona": "none (No persona)",
+        "mem.tierAll": "All Tiers",
+        "mem.sortUpdated": "Recently Updated ↓",
+        "mem.sortCreatedDesc": "Created (Newest First)",
+        "mem.sortCreatedAsc": "Created (Oldest First)",
+        "mem.sortImp": "Importance (High → Low)",
+        "mem.sortRecall": "Recall Count (High → Low)",
+        "mem.srcAll": "All Sources",
+        "mem.srcAgent": "Agent Saved (agent)",
+        "mem.srcStopHook": "Stop Hook Auto-Capture (stop_hook)",
+        "mem.srcWorkbench": "Workbench Manual (workbench)",
+        "mem.srcLume": "DSH Import (Lume)",
+        "mem.srcFish": "DSH Import (Fish Memory)",
+        "mem.viewFlat": "Flat List",
+        "mem.viewGrouped": "Group by Scope",
+        "mem.showArchived": "Show archived",
+        "mem.tagFilterLabel": "Tags:",
+        "mem.empty": "No memories match the current filters.",
+        "mem.groupSummary": "{label} ({count})",
+        "mem.ep.stated": "Stated",
+        "mem.ep.agreement": "Agreement",
+        "mem.ep.belief": "Belief",
+        "mem.ep.inference": "Inference · Unverified",
+        "mem.ep.unknown": "Unknown",
+        "mem.conflictBadge": "Conflict Candidate",
+        "mem.impBadge": "Importance {val}",
+        "mem.vecBadge": "ONNX Vector",
+        "mem.archBadge": "Archived",
+        "mem.tagTitle": "Click to filter by this tag",
+        "mem.cardFoot": "{id} · {time} · Recalled {count}x · Source {source}",
+        "mem.restore": "Restore",
+        "mem.archive": "Archive",
+        "mem.deleteHard": "Delete",
+        "per.selectLabel": "Persona:",
+        "per.newBtn": "+ New Persona",
+        "per.delBtn": "Archive Persona",
+        "per.profileTitle": "Persona Profile & Prompt Contract",
+        "per.idLabel": "Persona ID (alphanumeric / hyphens)",
+        "per.idPlaceholder": "e.g. companion-alpha",
+        "per.nameLabel": "Display Name",
+        "per.namePlaceholder": "e.g. Assistant",
+        "per.descLabel": "Short Description",
+        "per.callnameLabel": "How it addresses you (e.g. Boss / Master)",
+        "per.callnamePlaceholder": "Defaults to \"User\" if empty",
+        "per.userPronounLabel": "Third-person pronoun for you in memory",
+        "per.userPronounPlaceholder": "they",
+        "per.selfPronounLabel": "Self-pronoun (I / me...)",
+        "per.selfPronounPlaceholder": "I",
+        "per.promptLabel": "Persona Prompt (promptText)",
+        "per.saveBtn": "Save Persona",
+        "per.syncMemories": "Sync speaker prefix on existing auto-captured memories for this persona",
+        "per.styleTitle": "Learned Style Rules (style_rules)",
+        "per.stylePlaceholder": "Add a tone or expression rule...",
+        "per.pinTitle": "Pinned Dialogue Examples (corpus_pins)",
+        "per.pinUserPlaceholder": "User says...",
+        "per.pinAssistantPlaceholder": "Persona example reply...",
+        "per.pinUserPrefix": "User: {text}",
+        "per.pinReplyPrefix": "Reply: {text}",
+        "per.revTitle": "Version Snapshots & Rollback (persona_revisions)",
+        "per.revHint": "Full snapshots are automatically saved before persona edits, style changes, or archiving.",
+        "per.revEmpty": "No snapshots yet (created automatically on next update, style edit, or archive).",
+        "per.revItem": "v{ver} · {reason} · {time} (Rules {rules} / Core {core})",
+        "per.rollback": "Rollback",
+        "per.rollbackConfirm": "Rollback \"{pid}\" to v{ver} ({reason})?\nThe current state will be auto-saved as a reversible snapshot first.",
+        "per.archTitle": "Archived Personas (Memories Preserved)",
+        "per.archEmpty": "No archived personas.",
+        "per.archItem": "{name} ({pid}) · Memories {mems} / Diaries {diaries}",
+        "per.archiveConfirm": "Archive persona \"{pid}\"?\n({mems} memories, {diaries} diaries, and style rules will be preserved; only the persona card is hidden and deactivated, and it can be restored later.)",
+        "aff.personaLabel": "Persona:",
+        "aff.resetBtn": "Reset to Baseline",
+        "aff.saveBtn": "Save Adjustments",
+        "aff.panelTitle": "10-Dim Live Affect & Relationship Baseline",
+        "aff.reasonLabel": "Adjustment Note (reason)",
+        "aff.reasonPlaceholder": "Optional: note the reason for this adjustment",
+        "aff.selectFirst": "Please select a persona first.",
+        "aff.lastReason": "Last trigger: {reason}",
+        "aff.noReason": "None (at baseline)",
+        "aff.defaultReason": "Manual workbench adjustment",
+        "aff.affection": "Affection",
+        "aff.guard": "Guard",
+        "dim.joy": "Joy",
+        "dim.trust": "Trust",
+        "dim.anticipation": "Anticipation",
+        "dim.surprise": "Surprise",
+        "dim.sadness": "Sadness",
+        "dim.fear": "Fear",
+        "dim.anger": "Anger",
+        "dim.disgust": "Disgust",
+        "dia.title": "Diaries & Worklogs",
+        "dia.count": "{count} entries",
+        "dia.newBtn": "+ Write Diary",
+        "dia.searchPlaceholder": "Search diary title, content, or tags...",
+        "dia.allOwners": "All Owners",
+        "dia.workOwner": "work (Work & Study Log)",
+        "dia.workBadge": "work log",
+        "dia.empty": "No matching diary entries yet. Click the top-right button to write one.",
+        "dia.moodPrefix": "Mood snapshot: {summary}",
+        "dia.delConfirm": "Delete this diary entry for \"{owner}\"? The synced Markdown file will be updated.",
+        "diaModal.titleNew": "Write Diary",
+        "diaModal.titleEdit": "Edit Diary",
+        "diaModal.ownerLabel": "Owner (Strictly Isolated)",
+        "diaModal.dateLabel": "Date (YYYY-MM-DD)",
+        "diaModal.titleLabel": "Title (Optional)",
+        "diaModal.titlePlaceholder": "e.g. First day setting up the diary system",
+        "diaModal.contentLabel": "Content",
+        "diaModal.tagsLabel": "Tags (comma-separated)",
+        "diaModal.tagsPlaceholder": "e.g. milestone, mood",
+        "diaModal.saveBtn": "Save & Sync Markdown",
+        "memModal.titleNew": "New Memory",
+        "memModal.titleEdit": "Edit Memory",
+        "memModal.textLabel": "Memory Content",
+        "memModal.scopeLabel": "Scope",
+        "memModal.personaLabel": "Persona (for persona scope)",
+        "memModal.tierLabel": "Tier",
+        "memModal.impLabel": "Importance (0 ~ 1)",
+        "memModal.channelLabel": "Channel",
+        "memModal.chDefault": "default (General Background)",
+        "memModal.chWork": "work_protocol (Allowed in work)",
+        "memModal.chPrivate": "private_relation (Private Relation)",
+        "memModal.tagsLabel": "Tags (comma-separated)",
+        "memModal.tagsPlaceholder": "e.g. Unity, habit",
+        "memModal.epistemicLabel": "Epistemic Type",
+        "memModal.epStated": "stated (User stated)",
+        "memModal.epAgreement": "agreement (Explicit agreement)",
+        "memModal.epBelief": "belief (Derived belief)",
+        "memModal.epInference": "inference (Agent inference · unverified)",
+        "memModal.epUnknown": "unknown (Unknown source)",
+        "memModal.confLabel": "Confidence (0 ~ 1)",
+        "common.add": "Add",
+        "common.edit": "Edit",
+        "common.delete": "Delete",
+        "common.delShort": "Del",
+        "common.cancel": "Cancel",
+        "common.save": "Save",
+        "toast.refreshed": "Refreshed",
+        "toast.switched": "Switched {scope} to {scenario} / {persona}",
+        "toast.scopeSession": "session {id}…",
+        "toast.scopeGlobal": "global template",
+        "toast.backfilled": "Backfilled {count} embeddings",
+        "toast.enterQuery": "Please enter a query",
+        "toast.memRestored": "Memory restored",
+        "toast.memArchived": "Memory archived",
+        "toast.memDeleted": "Memory deleted",
+        "toast.memUpdated": "Memory updated",
+        "toast.memCreated": "Memory created",
+        "toast.perRequired": "ID, display name, and prompt text are required",
+        "toast.perSavedSynced": "Saved persona and synced {count} memory prefixes",
+        "toast.perSaved": "Persona saved",
+        "toast.perArchived": "Archived persona {pid} (memories & diaries preserved)",
+        "toast.styleRequired": "Select a persona and enter a rule",
+        "toast.styleSaved": "Style rule saved",
+        "toast.styleDeleted": "Style rule deleted",
+        "toast.pinRequired": "Select a persona and enter an example reply",
+        "toast.pinAdded": "Corpus pin added",
+        "toast.pinDeleted": "Corpus pin deleted",
+        "toast.rolledBack": "Rolled back to v{ver}",
+        "toast.perRestored": "Restored persona {pid}",
+        "toast.affectSaved": "Affect state saved",
+        "toast.affectReset": "Reset to persona baseline",
+        "toast.diaEmpty": "Diary content cannot be empty",
+        "toast.diaUpdated": "Diary updated & Markdown synced",
+        "toast.diaCreated": "Diary saved & Markdown written",
+        "toast.diaDeleted": "Diary deleted & Markdown synced",
+        "toast.loadFailed": "Failed to load data: {msg}",
+      },
+    };
+
+    const LANG_STORAGE_KEY = "anima-core-lang";
+
+    function normalizeLang(raw) {
+      if (!raw || typeof raw !== "string") return "";
+      const lower = raw.trim().toLowerCase();
+      if (lower.startsWith("zh")) return "zh";
+      if (lower.startsWith("en")) return "en";
+      return "";
+    }
+
+    function readSavedLang() {
+      try {
+        return normalizeLang(window.localStorage.getItem(LANG_STORAGE_KEY));
+      } catch (_err) {
+        return "";
+      }
+    }
+
+    function detectInitialLang() {
+      try {
+        const qp = new URLSearchParams(window.location.search).get("lang");
+        const fromQuery = normalizeLang(qp);
+        if (fromQuery) return fromQuery;
+      } catch (_err) {}
+      const saved = readSavedLang();
+      if (saved) return saved;
+      const nav = normalizeLang(navigator.language || (navigator.languages && navigator.languages[0]) || "");
+      return nav === "zh" ? "zh" : "en";
+    }
+
     const state = {
       dashboard: null,
-      transport: "http",
+      lastRecallResult: null,
+      transport: "connecting",
+      lang: detectInitialLang(),
       rpcSeq: 1,
       pendingRpc: new Map(),
       editingPersonaNew: false,
       activeTag: "",
       searchTimer: null,
     };
+
+    function t(key, vars = null) {
+      const dict = I18N[state.lang] || I18N.zh;
+      let str = dict[key];
+      if (str === undefined) str = I18N.zh[key];
+      if (str === undefined) return key;
+      if (vars) {
+        for (const [k, v] of Object.entries(vars)) {
+          str = str.replaceAll(`{${k}}`, String(v ?? ""));
+        }
+      }
+      return str;
+    }
+
+    function applyStaticI18n() {
+      document.documentElement.lang = state.lang === "en" ? "en" : "zh-CN";
+      document.title = t("app.title");
+      document.querySelectorAll("[data-i18n]").forEach((el) => {
+        el.textContent = t(el.dataset.i18n);
+      });
+      document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+        el.placeholder = t(el.dataset.i18nPlaceholder);
+      });
+      document.querySelectorAll(".lang-btn").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.lang === state.lang);
+      });
+      const pillT = document.getElementById("pill-transport");
+      if (pillT) {
+        if (state.transport === "mcp-app") pillT.textContent = t("topbar.mcpApp");
+        else if (state.transport === "http") pillT.textContent = t("topbar.localHttp");
+        else pillT.textContent = t("topbar.connecting");
+      }
+      const diaModalTitle = document.getElementById("dia-modal-title");
+      if (diaModalTitle) {
+        diaModalTitle.textContent = document.getElementById("edit-dia-id").value
+          ? t("diaModal.titleEdit")
+          : t("diaModal.titleNew");
+      }
+      const memModalTitle = document.getElementById("mem-modal-title");
+      if (memModalTitle) {
+        memModalTitle.textContent = document.getElementById("edit-mem-id").value
+          ? t("memModal.titleEdit")
+          : t("memModal.titleNew");
+      }
+    }
+
+    function setLang(lang, persist = true) {
+      const next = normalizeLang(lang) || "zh";
+      state.lang = next;
+      if (persist) {
+        try {
+          window.localStorage.setItem(LANG_STORAGE_KEY, next);
+        } catch (_err) {}
+      }
+      applyStaticI18n();
+      if (state.dashboard) renderAll();
+      if (state.lastRecallResult) renderRecallResults();
+    }
 
     function showToast(msg, isError = false) {
       const el = document.getElementById("toast");
@@ -780,6 +1404,12 @@
       if (!ctx) return;
       if (ctx.theme === "dark" || ctx.theme === "light") {
         document.documentElement.setAttribute("data-theme", ctx.theme);
+      }
+      if (ctx.locale && !readSavedLang()) {
+        const hostLang = normalizeLang(ctx.locale);
+        if (hostLang && hostLang !== state.lang) {
+          setLang(hostLang, false);
+        }
       }
       if (ctx.styles && ctx.styles.variables) {
         const root = document.documentElement.style;
@@ -844,14 +1474,14 @@
           if (initRes && initRes.hostContext) applyHostContext(initRes.hostContext);
           sendPostMessageNotif("ui/notifications/initialized", {});
           state.transport = "mcp-app";
-          document.getElementById("pill-transport").textContent = "MCP App";
+          document.getElementById("pill-transport").textContent = t("topbar.mcpApp");
           return;
         } catch (_err) {
           // 回落到本地 HTTP 模式
         }
       }
       state.transport = "http";
-      document.getElementById("pill-transport").textContent = "Local HTTP";
+      document.getElementById("pill-transport").textContent = t("topbar.localHttp");
     }
 
     async function callAction(action, payload = {}) {
@@ -900,19 +1530,19 @@
       if (opts.includeAll) {
         const o = document.createElement("option");
         o.value = "all";
-        o.textContent = opts.allLabel || "全部角色";
+        o.textContent = opts.allLabel || t("mem.allPersonas");
         selectEl.appendChild(o);
       }
       if (opts.includeShared) {
         const o = document.createElement("option");
         o.value = "__shared__";
-        o.textContent = "仅共享域 (无角色绑定)";
+        o.textContent = t("mem.sharedOnly");
         selectEl.appendChild(o);
       }
       if (opts.includeNone) {
         const o = document.createElement("option");
         o.value = "none";
-        o.textContent = "none（不使用人设）";
+        o.textContent = t("mem.nonePersona");
         selectEl.appendChild(o);
       }
       for (const p of personas) {
@@ -930,8 +1560,8 @@
       const d = state.dashboard;
       if (!d) return;
       const st = d.status;
-      document.getElementById("pill-mode").textContent = `场景: ${st.scenario}`;
-      document.getElementById("pill-persona").textContent = `人设: ${st.active_persona}`;
+      document.getElementById("pill-mode").textContent = t("topbar.pillMode", { scenario: st.scenario });
+      document.getElementById("pill-persona").textContent = t("topbar.pillPersona", { persona: st.active_persona });
 
       // Overview
       const targetSel = document.getElementById("ov-target");
@@ -939,13 +1569,17 @@
       targetSel.innerHTML = "";
       const oGlobal = document.createElement("option");
       oGlobal.value = "";
-      oGlobal.textContent = "全局默认模板（新会话继承）";
+      oGlobal.textContent = t("ov.globalDefault");
       targetSel.appendChild(oGlobal);
       const sessions = st.active_sessions || [];
       for (const s of sessions) {
         const o = document.createElement("option");
         o.value = s.conversation_id;
-        o.textContent = `会话 ${s.conversation_id.slice(0, 8)}… (${s.scenario}/${s.active_persona})`;
+        o.textContent = t("ov.sessionOpt", {
+          id: s.conversation_id.slice(0, 8),
+          scenario: s.scenario,
+          persona: s.active_persona,
+        });
         targetSel.appendChild(o);
       }
       if (prevTarget && [...targetSel.options].some((o) => o.value === prevTarget)) {
@@ -954,10 +1588,10 @@
       const sessInfo = document.getElementById("ov-sessions");
       if (sessions.length > 0) {
         sessInfo.textContent =
-          `当前活跃会话 (${sessions.length}): ` +
+          t("ov.sessionsActive", { count: sessions.length }) +
           sessions.map((s) => `${s.conversation_id.slice(0, 8)}…[${s.scenario}/${s.active_persona}]`).join(" · ");
       } else {
-        sessInfo.textContent = "当前无记录在册的活跃会话；上方切换将更新新会话默认模板。";
+        sessInfo.textContent = t("ov.sessionsEmpty");
       }
 
       document.getElementById("ov-scenario").value = st.scenario;
@@ -971,13 +1605,17 @@
       const dc = st.diary_counts || {};
       const totalDiaries = Object.values(dc).reduce((a, b) => a + b, 0);
       const cards = [
-        ["活跃记忆总数", totalActive, "跨作用域合计"],
-        ["角色私有 (persona)", mc.persona || 0, "按角色严格隔离"],
-        ["客观个人 (shared_user)", mc.shared_user || 0, "daily / work 可见"],
-        ["工作学习 (shared_work)", mc.shared_work || 0, "仅 work 模式优先召回"],
-        ["日记与日志总数", totalDiaries, "SQLite + Markdown 双写"],
-        ["已注册人设", d.personas.length, d.personas.map((p) => p.persona_id).join(", ") || "无"],
-        ["本地 ONNX 向量", st.embedding_model_cached ? "已就绪" : "未缓存", st.embedding_enabled ? "512维混合检索启用" : "仅 BM25"],
+        [t("ov.statTotalMem"), totalActive, t("ov.statTotalMemSub")],
+        [t("ov.statPersonaMem"), mc.persona || 0, t("ov.statPersonaMemSub")],
+        [t("ov.statUserMem"), mc.shared_user || 0, t("ov.statUserMemSub")],
+        [t("ov.statWorkMem"), mc.shared_work || 0, t("ov.statWorkMemSub")],
+        [t("ov.statDiaries"), totalDiaries, t("ov.statDiariesSub")],
+        [t("ov.statPersonas"), d.personas.length, d.personas.map((p) => p.persona_id).join(", ") || t("ov.statPersonasEmpty")],
+        [
+          t("ov.statOnnx"),
+          st.embedding_model_cached ? t("ov.statOnnxReady") : t("ov.statOnnxUncached"),
+          st.embedding_enabled ? t("ov.statOnnxEnabled") : t("ov.statOnnxBm25"),
+        ],
       ];
       for (const [title, val, sub] of cards) {
         const c = document.createElement("div");
@@ -994,10 +1632,14 @@
         c.append(h, n, s);
         statsEl.appendChild(c);
       }
-      document.getElementById("ov-runtime").textContent = `数据库路径: ${st.db_path}`;
+      document.getElementById("ov-runtime").textContent = t("ov.dbPath", { path: st.db_path });
 
       // Memories selects
-      fillPersonaSelect(document.getElementById("recall-persona"), d.personas, { includeAll: true, allLabel: "跟随当前激活人设", includeNone: true });
+      fillPersonaSelect(document.getElementById("recall-persona"), d.personas, {
+        includeAll: true,
+        allLabel: t("mem.recallFollowPer"),
+        includeNone: true,
+      });
       fillPersonaSelect(document.getElementById("mem-persona"), d.personas, { includeAll: true, includeShared: true });
       fillPersonaSelect(document.getElementById("edit-mem-persona"), d.personas, {});
       renderTagBar(d.available_tags || []);
@@ -1031,12 +1673,12 @@
       if (includeAll) {
         const oAll = document.createElement("option");
         oAll.value = "all";
-        oAll.textContent = "全部主体";
+        oAll.textContent = t("dia.allOwners");
         selectEl.appendChild(oAll);
       }
       const oWork = document.createElement("option");
       oWork.value = "work";
-      oWork.textContent = "work (工作学习日志)";
+      oWork.textContent = t("dia.workOwner");
       selectEl.appendChild(oWork);
       for (const p of personas) {
         const o = document.createElement("option");
@@ -1049,14 +1691,34 @@
       }
     }
 
+    function formatDiaryMood(d) {
+      if (state.lang === "zh") return d.mood_summary || "";
+      const snap = d.mood_snapshot;
+      if (!snap || typeof snap !== "object" || Object.keys(snap).length === 0) return "";
+      const parts = [];
+      if (snap.affection !== undefined && snap.guard !== undefined) {
+        parts.push(`Affection ${Number(snap.affection).toFixed(2)} / Guard ${Number(snap.guard).toFixed(2)}`);
+      }
+      const topDims = snap.top_dims || [];
+      if (topDims.length > 0) {
+        parts.push(
+          topDims.map((td) => `${t("dim." + td.dim) || td.label || td.dim} (${Number(td.value).toFixed(2)})`).join(", ")
+        );
+      }
+      if (snap.last_reason) {
+        parts.push(`Trigger: ${snap.last_reason}`);
+      }
+      return parts.join(" | ");
+    }
+
     function renderDiaryList(diaries) {
-      document.getElementById("dia-count").textContent = `${diaries.length} 篇`;
+      document.getElementById("dia-count").textContent = t("dia.count", { count: diaries.length });
       const container = document.getElementById("dia-list");
       container.innerHTML = "";
       if (diaries.length === 0) {
         const empty = document.createElement("div");
         empty.className = "card muted";
-        empty.textContent = "还没有符合条件的日记，点击右上角即可写下第一篇。";
+        empty.textContent = t("dia.empty");
         container.appendChild(empty);
         return;
       }
@@ -1074,7 +1736,7 @@
 
         const bOwner = document.createElement("span");
         bOwner.className = d.owner_key === "work" ? "badge scope-shared_work" : "badge scope-persona";
-        bOwner.textContent = d.owner_key === "work" ? "work 日志" : d.owner_key;
+        bOwner.textContent = d.owner_key === "work" ? t("dia.workBadge") : d.owner_key;
         meta.appendChild(bOwner);
 
         for (const tag of d.tags || []) {
@@ -1093,11 +1755,12 @@
           card.append(meta);
         }
 
-        if (d.mood_summary) {
+        const moodText = formatDiaryMood(d);
+        if (moodText) {
           const mood = document.createElement("div");
           mood.className = "muted";
           mood.style.marginBottom = "6px";
-          mood.textContent = `心境快照：${d.mood_summary}`;
+          mood.textContent = t("dia.moodPrefix", { summary: moodText });
           card.appendChild(mood);
         }
 
@@ -1118,19 +1781,19 @@
         const btns = document.createElement("div");
         btns.className = "row";
         const btnEdit = document.createElement("button");
-        btnEdit.textContent = "编辑";
+        btnEdit.textContent = t("common.edit");
         btnEdit.onclick = () => openDiaryModal(d);
 
         const btnDel = document.createElement("button");
         btnDel.className = "danger";
-        btnDel.textContent = "删除";
+        btnDel.textContent = t("common.delete");
         btnDel.onclick = async () => {
-          if (d.owner_key !== "work" && !confirm(`确定要删除属于「${d.owner_key}」的这篇日记吗？删除后会同步更新 Markdown 文件。`)) {
+          if (d.owner_key !== "work" && !confirm(t("dia.delConfirm", { owner: d.owner_key }))) {
             return;
           }
           try {
             await callAction("delete_diary", { id: d.id });
-            showToast("已删除日记并同步 Markdown");
+            showToast(t("toast.diaDeleted"));
             await refreshDashboard();
           } catch (e) { showToast(e.message, true); }
         };
@@ -1144,7 +1807,7 @@
 
     function openDiaryModal(d) {
       const today = new Date().toISOString().slice(0, 10);
-      document.getElementById("dia-modal-title").textContent = d ? "编辑日记" : "写一篇日记";
+      document.getElementById("dia-modal-title").textContent = d ? t("diaModal.titleEdit") : t("diaModal.titleNew");
       document.getElementById("edit-dia-id").value = d ? d.id : "";
       const ownerSel = document.getElementById("edit-dia-owner");
       ownerSel.disabled = Boolean(d);
@@ -1175,7 +1838,7 @@
 
       const label = document.createElement("span");
       label.className = "muted";
-      label.textContent = "标签快筛：";
+      label.textContent = t("mem.tagFilterLabel");
       bar.appendChild(label);
 
       if (state.activeTag) {
@@ -1224,48 +1887,43 @@
       bChan.textContent = m.channel || "default";
       meta.appendChild(bChan);
 
-      const epLabels = {
-        stated: "用户陈述",
-        agreement: "明确约定",
-        belief: "长期认知",
-        inference: "推测·待核实",
-        unknown: "来源未知",
-      };
+      const epType = m.epistemic_type || "unknown";
+      const epLabel = t("mem.ep." + epType);
       const bEp = document.createElement("span");
       bEp.className = "badge";
-      bEp.textContent = `${epLabels[m.epistemic_type] || m.epistemic_type || "unknown"} · ${Math.round((m.confidence ?? 1) * 100)}%`;
+      bEp.textContent = `${epLabel !== "mem.ep." + epType ? epLabel : epType} · ${Math.round((m.confidence ?? 1) * 100)}%`;
       meta.appendChild(bEp);
 
       if ((m.evidence || []).some((e) => e && e.type === "conflict_candidate")) {
         const bConf = document.createElement("span");
         bConf.className = "badge";
         bConf.style.color = "var(--danger)";
-        bConf.textContent = "存在待解冲突";
+        bConf.textContent = t("mem.conflictBadge");
         meta.appendChild(bConf);
       }
 
       const bImp = document.createElement("span");
       bImp.className = "badge";
-      bImp.textContent = `重要度 ${m.importance}`;
+      bImp.textContent = t("mem.impBadge", { val: m.importance });
       meta.appendChild(bImp);
 
       if (m.has_embedding) {
         const bVec = document.createElement("span");
         bVec.className = "badge";
-        bVec.textContent = "ONNX向量";
+        bVec.textContent = t("mem.vecBadge");
         meta.appendChild(bVec);
       }
       if (m.archived) {
         const bArch = document.createElement("span");
         bArch.className = "badge";
-        bArch.textContent = "已归档";
+        bArch.textContent = t("mem.archBadge");
         meta.appendChild(bArch);
       }
       for (const tag of m.tags || []) {
         const bTag = document.createElement("span");
         bTag.className = "badge tag-badge";
         bTag.textContent = `#${tag}`;
-        bTag.title = "点击按此标签筛选";
+        bTag.title = t("mem.tagTitle");
         bTag.onclick = () => {
           state.activeTag = state.activeTag === tag ? "" : tag;
           refreshDashboard().catch((e) => showToast(e.message, true));
@@ -1283,31 +1941,36 @@
 
       const info = document.createElement("span");
       info.className = "muted";
-      info.textContent = `${m.id} · ${formatShortTime(m.updated_at)} · 召回 ${m.recall_count} 次 · 来源 ${m.source}`;
+      info.textContent = t("mem.cardFoot", {
+        id: m.id,
+        time: formatShortTime(m.updated_at),
+        count: m.recall_count,
+        source: m.source,
+      });
 
       const btns = document.createElement("div");
       btns.className = "row";
       const btnEdit = document.createElement("button");
-      btnEdit.textContent = "编辑";
+      btnEdit.textContent = t("common.edit");
       btnEdit.onclick = () => openMemoryModal(m);
 
       const btnArch = document.createElement("button");
-      btnArch.textContent = m.archived ? "恢复" : "归档";
+      btnArch.textContent = m.archived ? t("mem.restore") : t("mem.archive");
       btnArch.onclick = async () => {
         try {
           await callAction("update_memory", { id: m.id, archived: !m.archived });
-          showToast(m.archived ? "已恢复记忆" : "已归档记忆");
+          showToast(m.archived ? t("toast.memRestored") : t("toast.memArchived"));
           await refreshDashboard();
         } catch (e) { showToast(e.message, true); }
       };
 
       const btnDel = document.createElement("button");
       btnDel.className = "danger";
-      btnDel.textContent = "彻底删除";
+      btnDel.textContent = t("mem.deleteHard");
       btnDel.onclick = async () => {
         try {
           await callAction("delete_memory", { id: m.id, hard_delete: true });
-          showToast("已删除记忆");
+          showToast(t("toast.memDeleted"));
           await refreshDashboard();
         } catch (e) { showToast(e.message, true); }
       };
@@ -1319,13 +1982,13 @@
     }
 
     function renderMemoryList(memories, totalCount = 0) {
-      document.getElementById("mem-count").textContent = `${memories.length} / ${totalCount} 条`;
+      document.getElementById("mem-count").textContent = t("mem.count", { shown: memories.length, total: totalCount });
       const container = document.getElementById("mem-list");
       container.innerHTML = "";
       if (memories.length === 0) {
         const empty = document.createElement("div");
         empty.className = "muted";
-        empty.textContent = "当前筛选条件下没有记忆。";
+        empty.textContent = t("mem.empty");
         container.appendChild(empty);
         return;
       }
@@ -1343,7 +2006,7 @@
           det.className = "mem-group";
           det.open = true;
           const sum = document.createElement("summary");
-          sum.textContent = `${label}（${items.length} 条）`;
+          sum.textContent = t("mem.groupSummary", { label, count: items.length });
           det.appendChild(sum);
           for (const m of items) det.appendChild(buildMemoryCard(m));
           container.appendChild(det);
@@ -1357,7 +2020,7 @@
     }
 
     function openMemoryModal(m) {
-      document.getElementById("mem-modal-title").textContent = m ? "编辑记忆" : "新增记忆";
+      document.getElementById("mem-modal-title").textContent = m ? t("memModal.titleEdit") : t("memModal.titleNew");
       document.getElementById("edit-mem-id").value = m ? m.id : "";
       document.getElementById("edit-mem-text").value = m ? m.text : "";
       document.getElementById("edit-mem-scope").value = m ? m.scope : "shared_user";
@@ -1395,11 +2058,11 @@
         span.textContent = `[${r.channel || "default"}] ${r.rule}`;
         const del = document.createElement("button");
         del.className = "danger";
-        del.textContent = "删";
+        del.textContent = t("common.delShort");
         del.onclick = async () => {
           try {
             await callAction("delete_style_rule", { id: r.id });
-            showToast("已删除风格规则");
+            showToast(t("toast.styleDeleted"));
             await refreshDashboard();
           } catch (e) { showToast(e.message, true); }
         };
@@ -1414,14 +2077,14 @@
         row.className = "list-item";
         const txt = document.createElement("div");
         txt.style.whiteSpace = "pre-wrap";
-        txt.textContent = (pin.user ? `用户: ${pin.user}\n` : "") + `回复: ${pin.assistant}`;
+        txt.textContent = (pin.user ? `${t("per.pinUserPrefix", { text: pin.user })}\n` : "") + t("per.pinReplyPrefix", { text: pin.assistant });
         const del = document.createElement("button");
         del.className = "danger";
-        del.textContent = "删";
+        del.textContent = t("common.delShort");
         del.onclick = async () => {
           try {
             await callAction("delete_corpus_pin", { id: pin.id });
-            showToast("已删除语料");
+            showToast(t("toast.pinDeleted"));
             await refreshDashboard();
           } catch (e) { showToast(e.message, true); }
         };
@@ -1434,21 +2097,27 @@
       if (!(p.revisions || []).length) {
         const emptyRev = document.createElement("div");
         emptyRev.className = "muted";
-        emptyRev.textContent = "暂无历史快照（下次更新、删改风格或归档人设时将自动生成）。";
+        emptyRev.textContent = t("per.revEmpty");
         revEl.appendChild(emptyRev);
       } else {
         for (const rev of p.revisions || []) {
           const row = document.createElement("div");
           row.className = "list-item";
           const txt = document.createElement("span");
-          txt.textContent = `v${rev.version} · ${rev.change_reason || rev.source} · ${formatShortTime(rev.created_at)}（规则 ${rev.style_count} / 核心记忆 ${rev.core_count}）`;
+          txt.textContent = t("per.revItem", {
+            ver: rev.version,
+            reason: rev.change_reason || rev.source,
+            time: formatShortTime(rev.created_at),
+            rules: rev.style_count,
+            core: rev.core_count,
+          });
           const rbBtn = document.createElement("button");
-          rbBtn.textContent = "回滚";
+          rbBtn.textContent = t("per.rollback");
           rbBtn.onclick = async () => {
-            if (!window.confirm(`确定将 "${p.persona_id}" 回滚到 v${rev.version}（${rev.change_reason || rev.source}）吗？\n当前状态会先自动保存为一个可逆快照。`)) return;
+            if (!window.confirm(t("per.rollbackConfirm", { pid: p.persona_id, ver: rev.version, reason: rev.change_reason || rev.source }))) return;
             try {
               await callAction("rollback_persona", { persona_id: p.persona_id, rev_id: rev.rev_id });
-              showToast(`已回滚至 v${rev.version}`);
+              showToast(t("toast.rolledBack", { ver: rev.version }));
               await refreshDashboard();
             } catch (e) { showToast(e.message, true); }
           };
@@ -1463,7 +2132,7 @@
       if (!archList.length) {
         const emptyArch = document.createElement("div");
         emptyArch.className = "muted";
-        emptyArch.textContent = "当前没有已归档人设。";
+        emptyArch.textContent = t("per.archEmpty");
         archEl.appendChild(emptyArch);
       } else {
         for (const ap of archList) {
@@ -1471,14 +2140,19 @@
           row.className = "list-item";
           const txt = document.createElement("span");
           const cnt = ap.related_counts || {};
-          txt.textContent = `${ap.display_name} (${ap.persona_id}) · 记忆 ${cnt.total_memories || 0} / 日记 ${cnt.diaries || 0}`;
+          txt.textContent = t("per.archItem", {
+            name: ap.display_name,
+            pid: ap.persona_id,
+            mems: cnt.total_memories || 0,
+            diaries: cnt.diaries || 0,
+          });
           const resBtn = document.createElement("button");
           resBtn.className = "primary";
-          resBtn.textContent = "恢复";
+          resBtn.textContent = t("mem.restore");
           resBtn.onclick = async () => {
             try {
               await callAction("restore_persona", { persona_id: ap.persona_id });
-              showToast(`已恢复人设 ${ap.persona_id}`);
+              showToast(t("toast.perRestored", { pid: ap.persona_id }));
               await refreshDashboard();
             } catch (e) { showToast(e.message, true); }
           };
@@ -1494,18 +2168,27 @@
       const barsEl = document.getElementById("aff-bars");
       barsEl.innerHTML = "";
       if (!p || !p.affect) {
-        document.getElementById("aff-reason").textContent = "请先选择一个角色。";
+        document.getElementById("aff-reason").textContent = t("aff.selectFirst");
         return;
       }
 
       const aff = p.affect;
+      const backendLabels = state.lang === "zh" ? (state.dashboard.dim_labels || {}) : {};
       const labels = {
-        affection: "好感/亲密",
-        guard: "防备/架子",
-        ...(state.dashboard.dim_labels || {}),
+        affection: t("aff.affection"),
+        guard: t("aff.guard"),
+        joy: backendLabels.joy || t("dim.joy"),
+        trust: backendLabels.trust || t("dim.trust"),
+        anticipation: backendLabels.anticipation || t("dim.anticipation"),
+        surprise: backendLabels.surprise || t("dim.surprise"),
+        sadness: backendLabels.sadness || t("dim.sadness"),
+        fear: backendLabels.fear || t("dim.fear"),
+        anger: backendLabels.anger || t("dim.anger"),
+        disgust: backendLabels.disgust || t("dim.disgust"),
       };
-      document.getElementById("aff-reason").textContent =
-        `最近触发：${aff.last_reason || "暂无（处于默认基线）"}`;
+      document.getElementById("aff-reason").textContent = t("aff.lastReason", {
+        reason: aff.last_reason || t("aff.noReason"),
+      });
 
       const entries = [
         ["affection", aff.affection],
@@ -1567,7 +2250,7 @@
     });
 
     document.getElementById("btn-refresh").onclick = () => {
-      refreshDashboard().then(() => showToast("已刷新")).catch((e) => showToast(e.message, true));
+      refreshDashboard().then(() => showToast(t("toast.refreshed"))).catch((e) => showToast(e.message, true));
     };
 
     document.getElementById("btn-apply-mode").onclick = async () => {
@@ -1576,8 +2259,10 @@
         const scenario = document.getElementById("ov-scenario").value;
         const persona_id = document.getElementById("ov-persona").value;
         await callAction("switch_mode", { scenario, persona_id, conversation_id });
-        const scopeLabel = conversation_id ? `会话 ${conversation_id.slice(0, 8)}…` : "全局模板";
-        showToast(`已切换 ${scopeLabel} 至 ${scenario} / ${persona_id}`);
+        const scopeLabel = conversation_id
+          ? t("toast.scopeSession", { id: conversation_id.slice(0, 8) })
+          : t("toast.scopeGlobal");
+        showToast(t("toast.switched", { scope: scopeLabel, scenario, persona: persona_id }));
         await refreshDashboard();
       } catch (e) { showToast(e.message, true); }
     };
@@ -1585,46 +2270,61 @@
     document.getElementById("btn-backfill").onclick = async () => {
       try {
         const res = await callAction("backfill_embeddings", {});
-        showToast(`已补全 ${res.backfilled || 0} 条向量`);
+        showToast(t("toast.backfilled", { count: res.backfilled || 0 }));
         await refreshDashboard();
       } catch (e) { showToast(e.message, true); }
     };
 
+    function renderRecallResults() {
+      const res = state.lastRecallResult;
+      if (!res) return;
+      const out = document.getElementById("recall-results");
+      out.innerHTML = "";
+      const head = document.createElement("div");
+      head.className = "muted";
+      head.style.marginBottom = "8px";
+      head.textContent = t("mem.recallHead", {
+        scenario: res.scenario,
+        persona: res.persona_id,
+        scopes: res.scopes.join(", "),
+        onnx: res.embedding_active ? t("mem.onnxOn") : t("mem.onnxOff"),
+      });
+      out.appendChild(head);
+
+      if ((res.hits || []).length === 0) {
+        const none = document.createElement("div");
+        none.className = "muted";
+        none.textContent = t("mem.recallEmpty");
+        out.appendChild(none);
+        return;
+      }
+      for (const h of res.hits) {
+        const item = document.createElement("div");
+        item.className = "mem-item";
+        const meta = document.createElement("div");
+        meta.className = "mem-meta";
+        meta.textContent = t("mem.recallHitMeta", {
+          score: h.score,
+          bm25: h.bm25_rank ?? t("mem.bm25Miss"),
+          vec: h.vector_score ?? t("mem.vecNone"),
+          scope: `${h.scope}${h.persona_id ? "·" + h.persona_id : ""}`,
+        });
+        const txt = document.createElement("div");
+        txt.textContent = h.text;
+        item.append(meta, txt);
+        out.appendChild(item);
+      }
+    }
+
     document.getElementById("btn-recall-test").onclick = async () => {
       const query = document.getElementById("recall-query").value.trim();
-      if (!query) return showToast("请输入查询句子", true);
+      if (!query) return showToast(t("toast.enterQuery"), true);
       try {
         const scenario = document.getElementById("recall-scenario").value || undefined;
         let persona_id = document.getElementById("recall-persona").value;
         if (!persona_id || persona_id === "all") persona_id = undefined;
-        const res = await callAction("recall_test", { query, scenario, persona_id, limit: 8 });
-
-        const out = document.getElementById("recall-results");
-        out.innerHTML = "";
-        const head = document.createElement("div");
-        head.className = "muted";
-        head.style.marginBottom = "8px";
-        head.textContent = `测试场景: ${res.scenario} · 人设: ${res.persona_id} · 作用域: [${res.scopes.join(", ")}] · ONNX: ${res.embedding_active ? "启用" : "未启用"}`;
-        out.appendChild(head);
-
-        if ((res.hits || []).length === 0) {
-          const none = document.createElement("div");
-          none.className = "muted";
-          none.textContent = "未命中任何非核心记忆。";
-          out.appendChild(none);
-          return;
-        }
-        for (const h of res.hits) {
-          const item = document.createElement("div");
-          item.className = "mem-item";
-          const meta = document.createElement("div");
-          meta.className = "mem-meta";
-          meta.textContent = `RRF=${h.score} | BM25排名=${h.bm25_rank ?? "未命中"} | 向量余弦=${h.vector_score ?? "无"} | ${h.scope}${h.persona_id ? "·" + h.persona_id : ""}`;
-          const t = document.createElement("div");
-          t.textContent = h.text;
-          item.append(meta, t);
-          out.appendChild(item);
-        }
+        state.lastRecallResult = await callAction("recall_test", { query, scenario, persona_id, limit: 8 });
+        renderRecallResults();
       } catch (e) { showToast(e.message, true); }
     };
 
@@ -1677,10 +2377,10 @@
       try {
         if (id) {
           await callAction("update_memory", { id, text, scope, persona_id, tier, channel, epistemic_type, confidence, importance, tags });
-          showToast("已更新记忆");
+          showToast(t("toast.memUpdated"));
         } else {
           await callAction("create_memory", { text, scope, persona_id, tier, channel, epistemic_type, confidence, importance, tags, allow_relational: scope === "persona" });
-          showToast("已新增记忆");
+          showToast(t("toast.memCreated"));
         }
         document.getElementById("mem-modal-mask").style.display = "none";
         await refreshDashboard();
@@ -1699,8 +2399,8 @@
       document.getElementById("per-name").value = "";
       document.getElementById("per-desc").value = "";
       document.getElementById("per-callname").value = "";
-      document.getElementById("per-user-pronoun").value = "他";
-      document.getElementById("per-self-pronoun").value = "我";
+      document.getElementById("per-user-pronoun").value = state.lang === "en" ? "they" : "他";
+      document.getElementById("per-self-pronoun").value = state.lang === "en" ? "I" : "我";
       document.getElementById("per-prompt").value = "";
       document.getElementById("style-list").innerHTML = "";
       document.getElementById("pin-list").innerHTML = "";
@@ -1712,12 +2412,12 @@
         const display_name = document.getElementById("per-name").value.trim();
         const description = document.getElementById("per-desc").value.trim();
         const user_callname = document.getElementById("per-callname").value.trim();
-        const user_pronoun = document.getElementById("per-user-pronoun").value.trim() || "他";
-        const self_pronoun = document.getElementById("per-self-pronoun").value.trim() || "我";
+        const user_pronoun = document.getElementById("per-user-pronoun").value.trim() || (state.lang === "en" ? "they" : "他");
+        const self_pronoun = document.getElementById("per-self-pronoun").value.trim() || (state.lang === "en" ? "I" : "我");
         const prompt_text = document.getElementById("per-prompt").value.trim();
         const sync_memories = document.getElementById("per-sync-memories").checked;
         if (!persona_id || !display_name || !prompt_text) {
-          return showToast("ID、名称与人设正文不能为空", true);
+          return showToast(t("toast.perRequired"), true);
         }
         const existing = (state.dashboard?.personas || []).find((x) => x.persona_id === persona_id);
         const res = await callAction("save_persona", {
@@ -1734,7 +2434,7 @@
         });
         state.editingPersonaNew = false;
         const synced = res?.synced_memories || 0;
-        showToast(synced > 0 ? `已保存人设并同步了 ${synced} 条记忆称呼` : "已保存人设");
+        showToast(synced > 0 ? t("toast.perSavedSynced", { count: synced }) : t("toast.perSaved"));
         await refreshDashboard();
         document.getElementById("per-select").value = persona_id;
         renderSelectedPersona();
@@ -1746,11 +2446,15 @@
       if (!pid) return;
       const p = (state.dashboard?.personas || []).find((x) => x.persona_id === pid);
       const cnt = p?.related_counts || {};
-      const msg = `确定归档人设 "${pid}" 吗？\n（将保留其关联的 ${cnt.total_memories || 0} 条记忆、${cnt.diaries || 0} 篇日记与风格规则，仅隐藏人设卡并解除激活，之后仍可恢复）`;
+      const msg = t("per.archiveConfirm", {
+        pid,
+        mems: cnt.total_memories || 0,
+        diaries: cnt.diaries || 0,
+      });
       if (!window.confirm(msg)) return;
       try {
         await callAction("delete_persona", { persona_id: pid, hard_delete: false });
-        showToast(`已归档人设 ${pid}（记忆与日记已完整保留）`);
+        showToast(t("toast.perArchived", { pid }));
         await refreshDashboard();
       } catch (e) { showToast(e.message, true); }
     };
@@ -1759,11 +2463,11 @@
       const pid = document.getElementById("per-select").value;
       const rule = document.getElementById("new-style-input").value.trim();
       const channel = document.getElementById("new-style-channel").value || "default";
-      if (!pid || !rule) return showToast("请选择人设并输入规则", true);
+      if (!pid || !rule) return showToast(t("toast.styleRequired"), true);
       try {
         await callAction("add_style_rule", { persona_id: pid, rule, channel });
         document.getElementById("new-style-input").value = "";
-        showToast("已保存风格规则");
+        showToast(t("toast.styleSaved"));
         await refreshDashboard();
       } catch (e) { showToast(e.message, true); }
     };
@@ -1772,12 +2476,12 @@
       const pid = document.getElementById("per-select").value;
       const user = document.getElementById("new-pin-user").value.trim();
       const assistant = document.getElementById("new-pin-assistant").value.trim();
-      if (!pid || !assistant) return showToast("请选择人设并填写示范回复", true);
+      if (!pid || !assistant) return showToast(t("toast.pinRequired"), true);
       try {
         await callAction("add_corpus_pin", { persona_id: pid, user, assistant });
         document.getElementById("new-pin-user").value = "";
         document.getElementById("new-pin-assistant").value = "";
-        showToast("已添加语料摘录");
+        showToast(t("toast.pinAdded"));
         await refreshDashboard();
       } catch (e) { showToast(e.message, true); }
     };
@@ -1797,11 +2501,11 @@
         else if (k === "guard") guard = v;
         else dims[k] = v;
       });
-      const reason = document.getElementById("aff-edit-reason").value.trim();
+      const reason = document.getElementById("aff-edit-reason").value.trim() || t("aff.defaultReason");
       try {
         await callAction("set_affect", { persona_id: pid, dims, affection, guard, reason });
         document.getElementById("aff-edit-reason").value = "";
-        showToast("已保存情感状态");
+        showToast(t("toast.affectSaved"));
         await refreshDashboard();
       } catch (e) { showToast(e.message, true); }
     };
@@ -1811,7 +2515,7 @@
       if (!pid) return;
       try {
         await callAction("reset_affect", { persona_id: pid });
-        showToast("已重置回角色基线");
+        showToast(t("toast.affectReset"));
         await refreshDashboard();
       } catch (e) { showToast(e.message, true); }
     };
@@ -1834,27 +2538,32 @@
       const title = document.getElementById("edit-dia-title").value.trim();
       const content = document.getElementById("edit-dia-content").value.trim();
       const tags = document.getElementById("edit-dia-tags").value.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
-      if (!content) return showToast("日记正文不能为空", true);
+      if (!content) return showToast(t("toast.diaEmpty"), true);
       try {
         if (id) {
           await callAction("update_diary", { id, title, content, tags, entry_date });
-          showToast("已更新日记并同步 Markdown");
+          showToast(t("toast.diaUpdated"));
         } else {
           await callAction("write_diary", { owner_key, title, content, tags, entry_date });
-          showToast("已保存日记并写入 Markdown");
+          showToast(t("toast.diaCreated"));
         }
         document.getElementById("dia-modal-mask").style.display = "none";
         await refreshDashboard();
       } catch (e) { showToast(e.message, true); }
     };
 
+    document.querySelectorAll(".lang-btn").forEach((btn) => {
+      btn.onclick = () => setLang(btn.dataset.lang, true);
+    });
+
     (async function boot() {
+      applyStaticI18n();
       await initTransport();
       if (!state.dashboard) {
         try {
           await refreshDashboard();
         } catch (e) {
-          showToast("加载数据失败: " + e.message, true);
+          showToast(t("toast.loadFailed", { msg: e.message }), true);
         }
       }
     })();

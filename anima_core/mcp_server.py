@@ -43,7 +43,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 },
                 "date_from": {"type": "string", "description": "diary 模式可选起始日期 YYYY-MM-DD"},
                 "date_to": {"type": "string", "description": "diary 模式可选结束日期 YYYY-MM-DD"},
-                "owner_key": {"type": "string", "description": "diary 模式一般留空只读当前角色或 work"},
+                "owner_key": {"type": "string", "description": "可选：diary 模式归属主体；仅允许与当前会话一致的 owner_key（留空自动绑定当前人设或 work）"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 6},
             },
         },
@@ -105,7 +105,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 "ttl_days": {"type": "number"},
                 "title": {"type": "string", "description": "diary 短标题"},
                 "entry_date": {"type": "string", "description": "diary 日期 YYYY-MM-DD"},
-                "owner_key": {"type": "string", "description": "diary 归属主体，默认绑定当前人设或 work"},
+                "owner_key": {"type": "string", "description": "可选：diary 归属主体；仅允许与当前会话一致的 owner_key（留空自动绑定当前人设或 work）"},
                 "persona_id": {"type": "string", "description": "style/memory/affect 可选目标人设 ID"},
                 "deltas": {
                     "type": "object",
@@ -407,15 +407,17 @@ class AnimaMcpServer:
             "error": {"code": -32601, "message": f"Method not found: {method}"},
         }
 
-    def _dispatch_tool(self, name: str, args: dict[str, Any]) -> tuple[str, dict[str, Any] | None]:
+    def _dispatch_tool(
+        self, name: str, args: dict[str, Any], *, allow_internal: bool = False
+    ) -> tuple[str, dict[str, Any] | None]:
         if name == "anima_query":
             mode = args.get("mode", "recall")
             if mode == "status":
-                return self._dispatch_tool("anima_status", args)
+                return self._dispatch_tool("anima_status", args, allow_internal=True)
             if mode == "personas":
-                return self._dispatch_tool("anima_list_personas", args)
+                return self._dispatch_tool("anima_list_personas", args, allow_internal=True)
             if mode == "diary":
-                return self._dispatch_tool("anima_read_diary", args)
+                return self._dispatch_tool("anima_read_diary", args, allow_internal=True)
             if mode == "candidates":
                 scope_arg = args.get("scope", "all")
                 sc_filter = None if scope_arg == "all" else scope_arg
@@ -431,7 +433,7 @@ class AnimaMcpServer:
                     raise ValueError("lineage mode requires 'memory_id'")
                 res = self.engine.get_memory_lineage(mid)
                 return json.dumps(res, ensure_ascii=False, indent=2), None
-            return self._dispatch_tool("anima_recall", {"query": args.get("query", ""), **args})
+            return self._dispatch_tool("anima_recall", {"query": args.get("query", ""), **args}, allow_internal=True)
 
         if name == "anima_save":
             kind = args.get("kind", "memory")
@@ -446,6 +448,7 @@ class AnimaMcpServer:
                         "owner_key": args.get("owner_key"),
                         "conversation_id": args.get("conversation_id"),
                     },
+                    allow_internal=True,
                 )
             if kind == "style":
                 return self._dispatch_tool(
@@ -456,6 +459,7 @@ class AnimaMcpServer:
                         "channel": args.get("channel"),
                         "conversation_id": args.get("conversation_id"),
                     },
+                    allow_internal=True,
                 )
             if kind == "affect":
                 return self._dispatch_tool(
@@ -468,8 +472,9 @@ class AnimaMcpServer:
                         "reason": args.get("reason") or args.get("text", ""),
                         "conversation_id": args.get("conversation_id"),
                     },
+                    allow_internal=True,
                 )
-            return self._dispatch_tool("anima_remember", args)
+            return self._dispatch_tool("anima_remember", args, allow_internal=True)
 
         if name == "anima_open_workbench":
             dash = build_dashboard(self.engine)
@@ -483,8 +488,24 @@ class AnimaMcpServer:
             return json.dumps(summary, ensure_ascii=False), {**dash, "initial_tab": tab}
 
         if name == "anima_app_action":
-            res = handle_workbench_action(self.engine, args["action"], args.get("payload") or {})
+            action = str(args.get("action") or "")
+            payload = args.get("payload") or {}
+            if action == "delete_persona" and bool(payload.get("hard_delete", False)):
+                raise ValueError("Hard-deleting a persona is not permitted via anima_app_action")
+            res = handle_workbench_action(self.engine, action, payload)
             return json.dumps(res, ensure_ascii=False), res
+
+        if not allow_internal and name in {
+            "anima_remember",
+            "anima_recall",
+            "anima_write_diary",
+            "anima_read_diary",
+            "anima_update_affect",
+            "anima_add_style_rule",
+            "anima_status",
+            "anima_list_personas",
+        }:
+            raise ValueError(f"Legacy/internal tool '{name}' is not directly callable; use anima_query / anima_save")
 
         if name == "anima_remember":
             resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
@@ -694,9 +715,7 @@ class AnimaMcpServer:
 
         if name == "anima_write_diary":
             resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
-            if warning is not None and (
-                warning.get("code") == "UNKNOWN_CONVERSATION_ID" or not args.get("owner_key")
-            ):
+            if warning is not None:
                 return json.dumps(
                     {
                         "saved": False,
@@ -705,12 +724,18 @@ class AnimaMcpServer:
                     },
                     ensure_ascii=False,
                 ), None
+            allowed_owner, sc = self.engine.resolve_diary_owner(None, conversation_id=resolved_cid)
+            req_owner = str(args.get("owner_key") or "").strip()
+            if req_owner and req_owner != allowed_owner:
+                raise ValueError(
+                    f"Diary isolation violation: active session ({sc}/{allowed_owner}) cannot write owner_key='{req_owner}'"
+                )
             rec, md_path = self.engine.write_diary(
                 args["content"],
                 title=args.get("title", ""),
                 entry_date=args.get("entry_date"),
                 tags=args.get("tags"),
-                owner_key=args.get("owner_key"),
+                owner_key=allowed_owner,
                 conversation_id=resolved_cid,
             )
             payload = {
@@ -721,15 +746,11 @@ class AnimaMcpServer:
                 "md_path": md_path,
                 "mood_snapshot": rec.mood_snapshot,
             }
-            if warning is not None:
-                payload["concurrency_warning"] = warning
             return json.dumps(payload, ensure_ascii=False, indent=2), None
 
         if name == "anima_read_diary":
             resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
-            if warning is not None and (
-                warning.get("code") == "UNKNOWN_CONVERSATION_ID" or not args.get("owner_key")
-            ):
+            if warning is not None:
                 return json.dumps(
                     {
                         "blocked": True,
@@ -740,8 +761,14 @@ class AnimaMcpServer:
                     ensure_ascii=False,
                     indent=2,
                 ), None
+            allowed_owner, sc = self.engine.resolve_diary_owner(None, conversation_id=resolved_cid)
+            req_owner = str(args.get("owner_key") or "").strip()
+            if req_owner and req_owner != allowed_owner:
+                raise ValueError(
+                    f"Diary isolation violation: active session ({sc}/{allowed_owner}) cannot read owner_key='{req_owner}'"
+                )
             entries = self.engine.read_diary(
-                owner_key=args.get("owner_key"),
+                owner_key=allowed_owner,
                 conversation_id=resolved_cid,
                 date_from=args.get("date_from"),
                 date_to=args.get("date_to"),

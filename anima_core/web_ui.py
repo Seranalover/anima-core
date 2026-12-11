@@ -52,10 +52,15 @@ def create_http_server(
     engine: AnimaEngine | None = None,
     *,
     max_body_bytes: int = MAX_BODY_BYTES,
+    allow_remote: bool = False,
 ) -> ThreadingHTTPServer:
+    bind_host_norm = host.strip().lower()
+    if not allow_remote and bind_host_norm not in _LOOPBACK_HOSTS:
+        raise ValueError(
+            f"Refusing to bind non-loopback host '{host}' without allow_remote=True"
+        )
     shared_engine = engine or AnimaEngine()
     auth_token = secrets.token_urlsafe(24)
-    bind_host_norm = host.strip().lower()
     allowed_hosts = set(_LOOPBACK_HOSTS) if bind_host_norm in _LOOPBACK_HOSTS else {bind_host_norm, *_LOOPBACK_HOSTS}
 
     class Handler(BaseHTTPRequestHandler):
@@ -135,6 +140,13 @@ def create_http_server(
             if path != "/api/call":
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
                 return
+            ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+            if ctype != "application/json":
+                self._send_json(
+                    HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
+                    {"ok": False, "error": "Content-Type must be application/json"},
+                )
+                return
             raw_len = (self.headers.get("Content-Length") or "0").strip()
             try:
                 length = int(raw_len)
@@ -170,10 +182,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Start Anima Core local Web UI.")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--allow-remote", action="store_true", help="Allow binding non-loopback host")
     parser.add_argument("--open", action="store_true", help="Open browser automatically")
     args = parser.parse_args()
 
-    server = create_http_server(host=args.host, port=args.port)
+    server = create_http_server(host=args.host, port=args.port, allow_remote=args.allow_remote)
     actual_port = server.server_address[1]
     url = f"http://{args.host}:{actual_port}/"
     print(f"Anima Core Web UI listening at {url}", flush=True)

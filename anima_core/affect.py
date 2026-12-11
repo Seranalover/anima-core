@@ -64,9 +64,27 @@ CROSS_INHIBITION: dict[str, dict[str, float]] = {
 
 # 轻量规则感知（用于 Stop hook 快速无阻塞更新；细粒度更新优先走 MCP tool）
 _POSITIVE_RE = re.compile(r"谢谢|辛苦|厉害|喜欢你|完美|开心|不错|干得好|好棒|夸|笑死")
-_TEASE_RE = re.compile(r"笨|呆|猪|外号|脸红|破防|口是心非|嘴硬|傲娇|欺负")
-_RUDE_RE = re.compile(r"滚|闭嘴|蠢|废物|讨厌你|烦死|有病|去死")
+_POSITIVE_EN_RE = re.compile(
+    r"\b(?:thanks|thank you|awesome|great job|well done|love you|amazing|nice work|good job|perfect|proud of you)\b",
+    re.I,
+)
+_TEASE_RE = re.compile(r"大笨蛋|笨蛋|小呆瓜|呆子|呆头|猪头|猪蹄子|外号|脸红|破防|口是心非|嘴硬|傲娇|欺负")
+_TEASE_EN_RE = re.compile(r"\b(?:dummy|baka|tsundere|blushing|teasing|stubborn)\b", re.I)
+_RUDE_RE = re.compile(
+    r"(?:^|[，,。！!\s])(?:你|快)?滚(?:蛋|开|吧|出去)?(?:$|[，,。！!\s])|给我滚|滚蛋|滚开|"
+    r"闭嘴|(?:你|真|好|太|够)?蠢(?:货|猪|东西|死了)|笨蠢|"
+    r"(?:你个|真是|就是个|纯|一整个)?废物(?!利用|处理|回收|分类|清理|排放|堆)|"
+    r"讨厌你|烦死|(?:你|真|是不是)?有病(?!毒|理|例|症|因|历|房|菌|变)|去死"
+)
+_RUDE_EN_RE = re.compile(
+    r"\b(?:shut up|fuck off|stfu|idiot|moron|get lost|hate you|you(?:'re| are) useless)\b",
+    re.I,
+)
 _WARM_RE = re.compile(r"想你|陪我|晚安|早安|别走|抱歉|对不起|原谅")
+_WARM_EN_RE = re.compile(
+    r"\b(?:miss you|good night|goodnight|good morning|sorry|apologize|forgive me|stay with me)\b",
+    re.I,
+)
 
 
 def _clamp(v: float, lo: float = 0.0, hi: float = 1.0) -> float:
@@ -116,7 +134,7 @@ class AffectSnapshot:
         # 2. 挑出最显著的 1~2 个内在情绪，转为口语化体感（不写数值）
         feel_map = {
             "joy": "心情轻快" if self.dims.get("joy", 0.0) < 0.72 else "心情相当不错",
-            "trust": "心里踏实，愿意信他几分",
+            "trust": "心里踏实，愿意信对方几分",
             "anticipation": "嘴上不说但心里有点上心",
             "surprise": "还带点刚被戳中或意外的劲儿",
             "sadness": "心里多少有点发闷失落",
@@ -264,13 +282,13 @@ class AffectEngine:
         grd_d = 0.0
         reasons: list[str] = []
 
-        if _RUDE_RE.search(text):
+        if _RUDE_RE.search(text) or _RUDE_EN_RE.search(text):
             deltas["anger"] = 0.22
             deltas["disgust"] = 0.14
             aff_d -= 0.03
             grd_d += 0.10
             reasons.append("对方出言不客气")
-        elif _TEASE_RE.search(text):
+        elif _TEASE_RE.search(text) or _TEASE_EN_RE.search(text):
             deltas["surprise"] = 0.16
             deltas["fear"] = 0.12
             deltas["anger"] = 0.10
@@ -278,14 +296,14 @@ class AffectEngine:
             grd_d += 0.06
             reasons.append("被对方拿话戳或打趣")
 
-        if _WARM_RE.search(text):
+        if _WARM_RE.search(text) or _WARM_EN_RE.search(text):
             deltas["trust"] = deltas.get("trust", 0.0) + 0.12
             deltas["anticipation"] = deltas.get("anticipation", 0.0) + 0.10
             aff_d += 0.02
             grd_d -= 0.05
             reasons.append("对方表达了关心或告别")
 
-        if _POSITIVE_RE.search(text):
+        if _POSITIVE_RE.search(text) or _POSITIVE_EN_RE.search(text):
             deltas["joy"] = deltas.get("joy", 0.0) + 0.14
             deltas["trust"] = deltas.get("trust", 0.0) + 0.06
             aff_d += 0.015

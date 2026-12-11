@@ -12,7 +12,17 @@ from .config import AnimaConfig
 
 logger = logging.getLogger(__name__)
 
-_BGE_QUERY_PREFIX = "为这个句子生成表示以用于检索相关文章："
+_BGE_QUERY_PREFIX_ZH = "为这个句子生成表示以用于检索相关文章："
+_BGE_QUERY_PREFIX_EN = "Represent this sentence for searching relevant passages: "
+
+
+def _resolve_query_prefix(repo_id: str) -> str:
+    lower = repo_id.lower()
+    if "bge-" in lower and "-zh" in lower:
+        return _BGE_QUERY_PREFIX_ZH
+    if "bge-" in lower and "-en" in lower:
+        return _BGE_QUERY_PREFIX_EN
+    return ""
 
 
 def _l2_normalize(vec: np.ndarray) -> np.ndarray:
@@ -124,7 +134,8 @@ class LocalOnnxEmbedder:
             return None
 
         assert self._tokenizer is not None and self._session is not None
-        prepared = [(_BGE_QUERY_PREFIX + t) if is_query else t for t in text_list]
+        prefix = _resolve_query_prefix(self.config.embedding_repo)
+        prepared = [(prefix + t) if (is_query and prefix) else t for t in text_list]
         encodings = self._tokenizer.encode_batch(prepared)
 
         input_ids = np.array([enc.ids for enc in encodings], dtype=np.int64)
