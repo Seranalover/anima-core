@@ -9,8 +9,15 @@
   - **Turn-End Recency Anchor (`engine.py`)**: Appends a compact one-line `[内核锚点: ...]` (up to 4 invariants, truncated at 16 chars each) at the end of `build_turn_context` to counter long-context drift.
   - **Symmetric Invariant Write Guard (`persona.py` / `engine.py`)**: Adds mechanism-neutral `detect_invariant_conflict` checks to `add_style_rule` and `remember(scope="persona")` (including `Stop` hook auto-captures), blocking rules or memories that directly negate configured invariants while remaining transparent when no invariants are set.
   - **MCP, Presets & Workbench**: Added the 4 optional parameters to `anima_upsert_persona`; added starter examples (`aria-mentor` and `momo-daily` with invariants + `rp_keep_core=true`; `nox-chronicle` with `core_invariants=[]` and `rp_keep_core=false`); added bilingual Workbench Persona editor fields and live assertions.
+- **Time & Per-Persona Interaction Gap Awareness in Turn Headers (`engine.py`, `storage.py`, `config.py`)**:
+  - Appends `[时间=YYYY-MM-DD HH:MM]` to `build_turn_context` headers and conditionally surfaces `| 距上次=...` once when the gap since that persona's previous real turn meets `gap_hint_hours` (default `2.0`, configurable in `config.json`, `0` disables).
+  - Tracks per-persona `last_turn_at:<persona_id>` in `runtime_state` (with legacy fallback to `session_states.last_seen_at` via `get_last_persona_seen_at`) so `SessionStart`, `/animacore` mode switches, and concurrent windows in other scenarios/personas do not mask or inflate interaction gaps.
 
 ### Fixed & Improved
+- **Retrieval Unigram Noise, Thresholds & `daily` Scope Weighting (`tokenizer.py`, `retrieval.py`, `engine.py`)**:
+  - Updated `bm25_rank` to reject documents that match zero strong tokens (bigrams, alphanumerics, or standalone 1-char CJK words) and only collide on isolated `_ch` unigrams below `max(2, ceil(0.5 * unigrams))`, preventing stray character collisions across unrelated memories.
+  - Raised solo-vector recall threshold (`vector_solo_threshold=0.42` vs `vector_threshold=0.36` with BM25 agreement), added relative top-score tail pruning (`min_score_ratio=0.50`), and strengthened `episodic` time decay (30-day half-life, freshness `0.78 + 0.22 * importance + 0.28 * decay`).
+  - Added `daily` scope weighting in `AnimaEngine.recall` (`persona=1.15`, `shared_user=0.90`) so active-persona memories outrank generic user background at comparable relevance.
 - **Workbench Diary JSON Serialization**: Convert `md_path` (`pathlib.Path`) to `str` in `write_diary` and `update_diary` workbench responses, fixing `Object of type WindowsPath is not JSON serializable` on Windows when saving or editing diaries.
 - **Unified `Stop` Hook L0 Capture Across Scopes**:
   - Aligned `shared_user` and `shared_work` heuristic captures with `persona` using uniform `{speaker}说：「...」` attribution instead of brittle pronoun rewriting or bare clauses.

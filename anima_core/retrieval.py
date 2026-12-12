@@ -45,11 +45,12 @@ def _credibility_boost(rec: MemoryRecord) -> float:
 
 
 def _freshness_boost(rec: MemoryRecord, now: float) -> float:
-    """鲜活度与重要度微调因子（范围约 0.85 ~ 1.25），避免纯时间淹没相关性。"""
-    age_days = max(0.0, (now - rec.created_at) / 86400.0)
-    half_life = 45.0 if rec.tier == "episodic" else 180.0
+    """鲜活度与重要度因子：拉开长期记忆与陈旧碎片的时间衰减差距。"""
+    ref_ts = max(rec.created_at, rec.updated_at)
+    age_days = max(0.0, (now - ref_ts) / 86400.0)
+    half_life = 30.0 if rec.tier == "episodic" else 180.0
     decay = 0.5 ** (age_days / half_life) if rec.tier != "core" else 1.0
-    return 0.85 + 0.25 * rec.importance + 0.15 * decay
+    return 0.78 + 0.22 * rec.importance + 0.28 * decay
 
 
 def hybrid_recall(
@@ -58,7 +59,9 @@ def hybrid_recall(
     candidates: list[MemoryRecord],
     embedder: LocalOnnxEmbedder | None,
     limit: int = 5,
-    vector_threshold: float = 0.34,
+    vector_threshold: float = 0.36,
+    vector_solo_threshold: float = 0.42,
+    min_score_ratio: float = 0.50,
     rrf_k: int = 40,
     scope_weights: dict[str, float] | None = None,
 ) -> list[ScoredMemory]:
@@ -92,7 +95,8 @@ def hybrid_recall(
                 continue
             sim = float(np.dot(q_vec, rec.embedding))
             vec_scores[rec.id] = sim
-            if sim >= vector_threshold:
+            req_thresh = vector_threshold if rec.id in bm25_pos else max(vector_threshold, vector_solo_threshold)
+            if sim >= req_thresh:
                 scored_vecs.append((rec.id, sim))
         scored_vecs.sort(key=lambda x: x[1], reverse=True)
         for idx, (mid, _) in enumerate(scored_vecs):
@@ -130,4 +134,7 @@ def hybrid_recall(
             )
 
     results.sort(key=lambda s: s.score, reverse=True)
+    if results and min_score_ratio > 0:
+        cutoff = results[0].score * min_score_ratio
+        results = [s for s in results if s.score >= cutoff]
     return results[:limit]

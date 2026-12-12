@@ -98,21 +98,34 @@ def bm25_rank(
 
     n_docs = len(doc_list)
     avgdl = sum(doc_lens) / n_docs
+    strong_q = {t for t in q_weights if not t.startswith("_")}
+    unigram_q = {t for t in q_weights if t.startswith("_")}
+    min_unigram_only = max(2, math.ceil(len(unigram_q) * 0.5)) if unigram_q else 1
 
     results: list[tuple[T, float]] = []
     for item, c, dl in zip(doc_list, doc_counters, doc_lens):
         score = 0.0
+        strong_hits = 0
+        unigram_hits = 0
         for tok, qw in q_weights.items():
             tf = c.get(tok, 0)
             if tf == 0:
                 continue
+            if tok.startswith("_"):
+                unigram_hits += 1
+            else:
+                strong_hits += 1
             n_qi = df[tok]
             idf = math.log(1.0 + (n_docs - n_qi + 0.5) / (n_qi + 0.5))
             denom = tf + k1 * (1.0 - b + b * (dl / avgdl))
             tf_norm = (tf * (k1 + 1.0)) / denom
             score += qw * idf * tf_norm
-        if score > 0.0:
-            results.append((item, score))
+        if score <= 0.0:
+            continue
+        # 防止仅因单个高频汉字（如“德拉科妮娅”撞上“科学”的“科”）把无关文档拉入召回
+        if strong_hits == 0 and strong_q and unigram_hits < min_unigram_only:
+            continue
+        results.append((item, score))
 
     results.sort(key=lambda x: x[1], reverse=True)
     return results

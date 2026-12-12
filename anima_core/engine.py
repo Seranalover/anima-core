@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import shutil
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,7 @@ from .storage import (
     MemoryRecord,
     PersonaProfile,
     PersonaRevision,
+    SessionState,
 )
 from .tokenizer import jaccard_similarity, tokenize
 
@@ -146,6 +148,23 @@ def _rewrite_first_person_to_user(clause: str) -> str:
     clean = re.sub(r"\bmy\b", "user's", clean, flags=re.I)
     clean = re.sub(r"\bI\b", "User", clean)
     return clean
+
+
+def _format_local_time(ts: float) -> str:
+    return datetime.fromtimestamp(ts).strftime("%Y-%m-%d %H:%M")
+
+
+def _format_gap_label(gap_seconds: float, min_gap_seconds: float) -> str | None:
+    if min_gap_seconds <= 0 or gap_seconds < min_gap_seconds:
+        return None
+    if gap_seconds < 86400.0:
+        return f"{max(1, int(gap_seconds // 3600.0))}小时"
+    days = int(gap_seconds // 86400.0)
+    if days < 30:
+        return f"{days}天"
+    if days < 365:
+        return f"{max(1, days // 30)}个月"
+    return f"{max(1, days // 365)}年"
 
 
 def _format_memory_for_prompt(rec: MemoryRecord) -> str:
@@ -465,11 +484,16 @@ class AnimaEngine:
                 limit=None,
             )
             search_pool = [rec for rec in all_active if rec.tier != "core"]
-            scope_weights = (
-                {"shared_work": 1.25, "shared_user": 1.0, "persona": 0.90}
-                if sc == "work"
-                else None
-            )
+            if sc == "work":
+                scope_weights: dict[str, float] | None = {
+                    "shared_work": 1.25,
+                    "shared_user": 1.0,
+                    "persona": 0.90,
+                }
+            elif sc == "daily":
+                scope_weights = {"persona": 1.15, "shared_user": 0.90}
+            else:
+                scope_weights = None
             hits = hybrid_recall(
                 query=query,
                 candidates=search_pool,
@@ -1139,6 +1163,35 @@ class AnimaEngine:
 
         return "\n\n".join(sections)
 
+    def _resolve_and_record_turn_gap(
+        self,
+        *,
+        cid: str | None,
+        persona_id: str,
+        prev_session: SessionState | None,
+        now_ts: float,
+    ) -> str | None:
+        pid = (persona_id or "none").strip() or "none"
+        state_key = f"last_turn_at:{pid}"
+        raw_last = self.storage.get_state(state_key)
+        candidates: list[float] = []
+        if isinstance(raw_last, (int, float)):
+            candidates.append(float(raw_last))
+        if prev_session is not None and prev_session.turn_count > 0 and prev_session.active_persona == pid:
+            candidates.append(prev_session.last_seen_at)
+        elif raw_last is None:
+            other_ts = self.storage.get_last_persona_seen_at(pid, exclude_conversation_id=cid)
+            if other_ts is not None:
+                candidates.append(other_ts)
+
+        valid_prev = [ts for ts in candidates if ts <= now_ts]
+        prev_ts = max(valid_prev) if valid_prev else None
+        self.storage.set_state(state_key, now_ts)
+        if prev_ts is None:
+            return None
+        min_gap_sec = max(0.0, float(self.config.gap_hint_hours)) * 3600.0
+        return _format_gap_label(now_ts - prev_ts, min_gap_sec)
+
     def build_turn_context(
         self,
         user_input: str,
@@ -1146,18 +1199,28 @@ class AnimaEngine:
         session_id: str = "default",
         *,
         conversation_id: str | None = None,
+        now: float | None = None,
     ) -> str:
         """PreInvocation 钩子用：精简注入本轮相关记忆 + 多维情绪快照 + 风格示例。"""
+        now_ts = float(now) if now is not None else time.time()
         cid = (conversation_id or "").strip() or None
+        prev_session = self.storage.get_session_state(cid) if cid else None
         sc, pid = self.personas.resolve_session_context(
             self.config.default_scenario,
             self.config.default_persona,
             conversation_id=cid,
             touch=bool(cid),
             bump_turn=bool(cid),
+            now=now_ts,
         )
         persona = self.storage.get_persona(pid, include_archived=False) if pid and pid != "none" else None
         eff_pid = persona.persona_id if persona is not None else "none"
+        gap_label = self._resolve_and_record_turn_gap(
+            cid=cid,
+            persona_id=eff_pid,
+            prev_session=prev_session,
+            now_ts=now_ts,
+        )
 
         res = self.recall(
             user_input,
@@ -1170,7 +1233,11 @@ class AnimaEngine:
         )
         hits: list[ScoredMemory] = res["hits"]
 
-        header = f"[Anima场景={sc} | 人设={eff_pid} | 会话={cid}]" if cid else f"[Anima场景={sc} | 人设={eff_pid}]"
+        base_header = f"[Anima场景={sc} | 人设={eff_pid} | 会话={cid}]" if cid else f"[Anima场景={sc} | 人设={eff_pid}]"
+        time_parts = [f"时间={_format_local_time(now_ts)}"]
+        if gap_label:
+            time_parts.append(f"距上次={gap_label}")
+        header = f"{base_header} [{' | '.join(time_parts)}]"
         parts: list[str] = [header]
 
         if hits:
@@ -1181,7 +1248,7 @@ class AnimaEngine:
 
         if persona is not None:
             if sc != "work":
-                snap = self.affect.get_state(pid)
+                snap = self.affect.get_state(pid, now=now_ts)
                 parts.append(snap.format_prompt_line(persona.affect_baseline))
 
             rules, samples = self.personas.select_style_and_samples(
@@ -1304,16 +1371,24 @@ class AnimaEngine:
         return captured_ids
 
     def process_turn_end(
-        self, user_input: str, *, conversation_id: str | None = None
+        self,
+        user_input: str,
+        *,
+        conversation_id: str | None = None,
+        now: float | None = None,
     ) -> dict[str, Any]:
         """Stop 钩子用：非阻塞快速感知情绪信号并静默捕获高置信度记忆。"""
+        now_ts = float(now) if now is not None else time.time()
         cid = (conversation_id or "").strip() or None
         sc, pid = self.personas.resolve_session_context(
             self.config.default_scenario,
             self.config.default_persona,
             conversation_id=cid,
             touch=bool(cid),
+            now=now_ts,
         )
+        eff_pid = pid if (pid and pid != "none") else "none"
+        self.storage.set_state(f"last_turn_at:{eff_pid}", now_ts)
         captured = self._auto_capture_turn_memories(user_input, sc, pid)
         if sc == "work" or not pid or pid == "none":
             return {
@@ -1324,7 +1399,7 @@ class AnimaEngine:
                 "conversation_id": cid,
                 "captured_memories": captured,
             }
-        snap = self.affect.quick_sense_turn(pid, user_input)
+        snap = self.affect.quick_sense_turn(pid, user_input, now=now_ts)
         return {
             "updated": snap is not None,
             "scenario": sc,

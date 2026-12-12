@@ -39,6 +39,7 @@ class AnimaConfig:
     recall_limit: int = 5
     core_limit: int = 4
     style_limit: int = 6
+    gap_hint_hours: float = 2.0
 
     def __post_init__(self) -> None:
         self.data_dir = Path(self.data_dir)
@@ -75,6 +76,7 @@ class AnimaConfig:
                     "recall_limit",
                     "core_limit",
                     "style_limit",
+                    "gap_hint_hours",
                 ):
                     if key in raw:
                         kwargs[key] = raw[key]

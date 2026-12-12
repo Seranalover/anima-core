@@ -785,6 +785,42 @@ class AnimaStorage:
 
         return self._exec_read(_op)
 
+    def get_last_persona_seen_at(
+        self, persona_id: str, *, exclude_conversation_id: str | None = None
+    ) -> float | None:
+        """查询某人设在过往其他会话中最近一次真实互动的时间戳。"""
+        pid = persona_id.strip() or "none"
+        ex_cid = (exclude_conversation_id or "").strip()
+
+        def _op() -> float | None:
+            if ex_cid:
+                row = self.conn.execute(
+                    """
+                    SELECT last_seen_at AS ts
+                    FROM session_states
+                    WHERE active_persona = ? AND conversation_id != ?
+                    ORDER BY (turn_count > 0) DESC, last_seen_at DESC
+                    LIMIT 1
+                    """,
+                    (pid, ex_cid),
+                ).fetchone()
+            else:
+                row = self.conn.execute(
+                    """
+                    SELECT last_seen_at AS ts
+                    FROM session_states
+                    WHERE active_persona = ?
+                    ORDER BY (turn_count > 0) DESC, last_seen_at DESC
+                    LIMIT 1
+                    """,
+                    (pid,),
+                ).fetchone()
+            if row and row["ts"] is not None:
+                return float(row["ts"])
+            return None
+
+        return self._exec_read(_op)
+
     def list_active_sessions(
         self, within_seconds: float = 1800.0, now: float | None = None
     ) -> list[SessionState]:

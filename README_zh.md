@@ -16,9 +16,9 @@ Anima Core 试图解决传统插件“工程记忆没灵魂、陪伴角色不能
 
 - **三场景、多会话与通道硬隔离 (`work` / `daily` / `rp`)**
   - **`work`（工作学习 + 通道硬过滤）**：支持“纯工程工具人（`persona=none`）”，也支持“**同一个角色进入工作态**”——收起括号动作、撒娇和闲聊起哄，同时无论 `SessionStart` 常驻核心还是混合召回都只放行 `channel='work_protocol'` 的工作协议，私密关系与日常规则彻底零泄露。
-  - **`daily`（日常对话）**：检索当前角色私有 `persona` + 客观个人背景 `shared_user`。
+  - **`daily`（日常对话）**：检索当前角色私有 `persona`（权重 `1.15`）+ 客观个人背景 `shared_user`（权重 `0.90`）。
   - **`rp`（角色扮演）**：严格只读当前角色自己的 `persona` 记忆，新建角色卡天然零污染。
-  - **多会话状态隔离**：生命周期 Hooks 通过宿主 `conversationId` 在 `session_states` 表中独立绑定各窗口的场景与人设，全局 `runtime_state` 仅作新会话默认模板。
+  - **多会话状态隔离与时间间隔感**：生命周期 Hooks 通过宿主 `conversationId` 在 `session_states` 表中独立绑定各窗口的场景与人设，全局 `runtime_state` 仅作新会话默认模板；`PreInvocation` 注入头自动携带本地时间，并在同人设久别重逢（默认 `>= 2.0h`，可由 `gap_hint_hours` 调节）时于首轮透出 `距上次=...`。
   - **防跨角色污染护栏**：禁止把带第一人称关系表述的记忆写入共享池。
 - **可信度体系、防推断固化与演化追溯**
   - 严格区分 `stated`（用户明确陈述）、`agreement`（双方约定）、`inference`（Agent 推测）、`belief`（多经历归纳认知）与 `unknown`（历史未知来源保持诚实标注，不强行洗白）。
@@ -27,7 +27,7 @@ Anima Core 试图解决传统插件“工程记忆没灵魂、陪伴角色不能
   - **可配置只读内核 / 骨相（四层防漂移，开源机制中立）**：每个人设可按需配置 `core_invariants`（留空则完全不锁死），配合 `rp_keep_core`（`rp` 下注入 `〔戏中戏契约〕` 保持演戏与内核边界，设为 `false` 即纯沉浸）、`recency_anchor_enabled`（每轮末尾追加单行 `[内核锚点: ...]` 对抗长对话漂移）与 `write_guard_enabled`（对称拦截与已配置内核直接冲突的 `style_rules` 及 `persona` 记忆写入）。
   - 修改人设、删改风格规则、归档/删除或回滚前自动拍照留存完整内容快照（`persona_revisions`，含内核字段、`style_rules` 与 `core` 记忆正文），支持一键可逆回滚。
   - 删除人设默认走软归档，绝不级联删除关联记忆与日记；SQLite 内置 `RLock` + `busy_timeout` + Schema 迁移前原生热备护栏；本地 HTTP Web UI 启用 `Host`/`Origin` 校验、请求体大小限制与随机会话 `X-Anima-Token` 防护。
-- **零外部 API 费用的本地混合检索**：改良中英文 BM25 + 本地量化 ONNX 句向量（默认 `Xenova/bge-small-zh-v1.5`，512 维；英文或多语用户可通过 `ANIMA_EMBEDDING_REPO=Xenova/bge-small-en-v1.5` 等切换）+ RRF 融合排序；无模型或离线时毫秒级自动降级纯 BM25。
+- **零外部 API 费用的本地混合检索**：改良中英文 BM25（过滤纯单字误碰撞）+ 本地量化 ONNX 句向量（默认 `Xenova/bge-small-zh-v1.5`，512 维；英文或多语用户可通过 `ANIMA_EMBEDDING_REPO=Xenova/bge-small-en-v1.5` 等切换）+ RRF 融合排序，配合双/单通道向量门槛（`0.36`/`0.42`）、相对主命中尾部截断（`0.50`）与 `episodic` 30 天衰减；无模型或离线时毫秒级自动降级纯 BM25。
 - **无数字叙事心境 + 后台 10 维情感**：后台维护 Plutchik 8 维基础情绪与 `affection`/`guard` 供工作台可视化和后台时间消化；注入给模型时彻底剥离小数与仪表盘术语，只给纯自然语言心境便签（`【此刻心境】`），防止模型照表表演。
 - **SQLite + Markdown 双写日记本与工作记录分工**：碎片化技术事实与协作约定存进 SQLite（`shared_work`，`work_protocol` 通道）按需混合召回；角色日记与 `work` 每日工作日志则双写为 `.anima-core/diaries/<owner_key>/YYYY-MM-DD.md`。角色日记在 `.md` 文件及 MCP 查询返回（`mood_summary`）中统一呈现**无数字自然语言心境描写**，避免将原始情感数值回传给模型。
 - **双端零构建可视化工作台**：单文件 HTML（支持界面中英文一键切换）同时适配 **Antigravity 侧边栏 / 左栏全屏（MCP App）** 与 **独立本地 HTTP 控制台**，人设卡与情绪面板默认跟随当前活跃会话人设（`effective_persona`），内置排序、标签快筛、分组折叠、混合召回调试、人设编辑与情感滑块。

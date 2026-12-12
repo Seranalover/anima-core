@@ -185,6 +185,7 @@ class PersonaManager:
         conversation_id: str | None = None,
         touch: bool = False,
         bump_turn: bool = False,
+        now: float | None = None,
     ) -> tuple[str, str]:
         cid = (conversation_id or "").strip()
         if cid:
@@ -194,6 +195,7 @@ class PersonaManager:
                     default_scenario=default_scenario,
                     default_persona=default_persona,
                     bump_turn=bump_turn,
+                    now=now,
                 )
             else:
                 st = self.storage.get_session_state(cid)

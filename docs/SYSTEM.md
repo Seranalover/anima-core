@@ -184,23 +184,23 @@ sequenceDiagram
 针对不同场景按以下作用域与通道过滤活跃记忆候选池（核心记忆 `core` 独立加载，普通检索池全量参与）：
 - `work` + `none`：`scopes=["shared_work", "shared_user"]` 且 **硬过滤 `channel == "work_protocol"`**（屏蔽 `persona` 及一切非工作通道记忆）
 - `work` + 激活人设：`scopes=["shared_work", "shared_user", "persona"]` 且 **硬过滤 `channel == "work_protocol"`**（`shared_work` 权重 `1.25`，仅放行显式工作协议，私密关系与日常记忆零泄漏）
-- `daily`：`scopes=["persona", "shared_user"]`（仅附加客观三次元背景，屏蔽 `shared_work` 与其他角色记忆）
+- `daily`：`scopes=["persona", "shared_user"]`（`persona` 权重 `1.15`、`shared_user` 权重 `0.90`，优先贴合当前对话对象，仅附加客观三次元背景，屏蔽 `shared_work` 与其他角色记忆）
 - `rp`：`scopes=["persona"]`（纯角色扮演严格只读当前角色的私有记忆，实现跨角色零污染）
 
 检索双通道与融合流程：
 1. **分词与 BM25 通道（`tokenizer.py`）**：
    - 保留完整英文单词/数字/下划线标识符（如 `unity`、`python`、`rrf`），对中文连续串切分 CJK 二元组（权重 `1.0`）并补充单字（权重 `0.35`），过滤极高频停用词。
-   - 计算标准 BM25（$k_1 = 1.5, b = 0.75$），自动适配长短记忆差异。
+   - 计算标准 BM25（$k_1 = 1.5, b = 0.75$），自动适配长短记忆差异；当查询含强词元（bigram/英文词/独立单字）时，拦截“零强词元命中且仅靠少数补充单字碰撞”的无关噪声文档。
 2. **本地 ONNX 向量通道（`embeddings.py`）**：
    - 使用 `Xenova/bge-small-zh-v1.5` 的量化版 `model_quantized.onnx`（CPU `CPUExecutionProvider`，线程数 `intra_op=2, inter_op=1`）。
-   - 查询侧自动拼接 BGE 标准中文检索指令前缀 `"为这个句子生成表示以用于检索相关文章："`，取输出向量做 L2 归一化，输出 **512 维 `float32`** 向量；余弦相似度阈值默认 `0.34`。
+   - 查询侧自动拼接 BGE 标准中文检索指令前缀 `"为这个句子生成表示以用于检索相关文章："`，取输出向量做 L2 归一化，输出 **512 维 `float32`** 向量；与 BM25 双通道同时命中时余弦相似度门槛为 `0.36`，仅靠向量单边召回时提高至 `0.42`（`vector_solo_threshold`）。
 3. **RRF 融合、鲜活度与可信度加权（`retrieval.py`）**：
    - 倒数排名融合（$k = 40$）：
      $$\text{RRF} = \frac{1_{\text{bm25}}}{40 + r_{\text{bm25}}} + \frac{1.15 \cdot 1_{\text{vec}}}{40 + r_{\text{vec}}}$$
-   - 乘以鲜活度因子与可信度因子：
-     $$\text{freshness} = 0.85 + 0.25 \cdot \text{importance} + 0.15 \cdot \text{decay}$$
+   - 乘以鲜活度因子与可信度因子（`episodic` 半衰期 `30` 天，`long_term` `180` 天）：
+     $$\text{freshness} = 0.78 + 0.22 \cdot \text{importance} + 0.28 \cdot \text{decay}$$
      $$\text{credibility} = (0.65 + 0.35 \cdot \text{confidence}) \cdot w_{\text{epistemic}}$$
-     其中 `stated` / `agreement` 权重 `1.0`、`belief` `0.98`、`unknown` `0.90`、`inference` `0.78`；最终默认取 Top-5 注入本轮上下文，并为推断/未知/冲突记忆附加显式语义前缀。
+     其中 `stated` / `agreement` 权重 `1.0`、`belief` `0.98`、`unknown` `0.90`、`inference` `0.78`；排序后执行相对第一名得分的尾部截断（默认 `min_score_ratio = 0.50`），最终默认取 Top-5 注入本轮上下文，并为推断/未知/冲突记忆附加显式语义前缀。
 
 ### 4.3 多维情感状态机（`affect.py`）
 
@@ -269,7 +269,7 @@ sequenceDiagram
 - **协议局限**：Antigravity 的 MCP Stdio `tools/call` 请求报文不包含宿主 `conversationId`（不同于生命周期 Hooks 的 stdin JSON），因此 MCP 侧传入的 `conversation_id` 属于调用方声明参数、不具备宿主级独立身份认证（当多窗口并发省略该参数时可阻断猜测，但无法阻止显式传入另一个已存在有效 ID）。
 - **防串台策略（不阉割单窗口体验，同时严防并发读穿与幻觉 ID）**：
   1. Hook 侧（`session_start.py` / `pre_invocation.py` / `stop.py`）读取 stdin 的 `conversationId`，在 `session_states` 表中维护各会话独立的 `scenario`、`active_persona` 与 `last_seen_at`；全局 `runtime_state` 仅作新会话默认模板。
-  2. `PreInvocation` 在注入头中透出 `[Anima场景=... | 人设=... | 会话=<conversationId>]`，MCP 工具开放可选参数 `conversation_id`。
+  2. `PreInvocation` 在注入头中透出 `[Anima场景=... | 人设=... | 会话=<conversationId>] [时间=YYYY-MM-DD HH:MM]`（当同一人设距上一次真实互动间隔达到 `gap_hint_hours` 默认 `2.0` 小时时，在该轮额外附带 `| 距上次=...`，随后轮次自动收起），MCP 工具开放可选参数 `conversation_id`。
   3. 显式传入 `conversation_id` 时若库里已有其他已注册会话而该 ID 不存在，直接以 `UNKNOWN_CONVERSATION_ID` 拒绝，防止模型幻觉编造或错拼产生孤儿会话。
   4. 调用 MCP 工具且未传 `conversation_id` 时：
      - **0 个活跃会话**：使用全局 `runtime_state` 模板（兼容无 Hook 的纯 MCP/CLI 场景）；
@@ -283,7 +283,7 @@ sequenceDiagram
   - 严格检查 `invocationNum == 0`，同一轮次内多次工具调用不重复注入；
   - 支持消息前缀免授权按会话切换模式：`/animacore work|daily|rp`（或 `#animacore ...`，可选附带 `persona_id` 与正文），仅更新当前 `conversationId` 的 `session_states` 而不污染其他窗口或全局模板；
   - 在 `artifactDirectoryPath/scratch/.anima_hook_state.json` 按 `conversationId` 递增记录 `turn_index`；
-  - 输出 `injectSteps`（`systemMessage`），注入头携带 `会话=<conversationId>`。
+  - 输出 `injectSteps`（`systemMessage`），注入头携带 `会话=<conversationId>`、本地时间与按人设隔离的离线间隔提示（`last_turn_at:<persona_id>`，兼容回退读取既有 `session_states`）。
 - **`Stop`**（[hooks/stop.py](../hooks/stop.py)）：读取 `conversationId`，仅在 `terminationReason == "NO_TOOL_CALL"` 且 `not continuationActive` 时按该会话的场景/人设执行快速情绪感知与收敛型 L0 捕获（跳过代码块/引用/假设句，默认写进 `episodic` 并带原文摘录 `evidence`）。
 - **独立 HTTP Web UI 安全控制**（[anima_core/web_ui.py](../anima_core/web_ui.py)）：`do_GET` 保持只读并注入随机内存 `X-Anima-Token` 到 `<meta>`；`do_POST /api/call` 强制校验 `Host` 白名单、`Origin`/`Referer` 同源、`X-Anima-Token`（恒定时间比对）与 `MAX_BODY_BYTES`（默认 `2 MiB`，超限返回 `413`）。
 
@@ -303,6 +303,7 @@ sequenceDiagram
 | `ANIMA_AUTO_DOWNLOAD` / `auto_download_model` | `0` (`false`) | 是否允许运行时自动联网下载缺失模型 |
 | `recall_limit` | `5` | 每轮自动注入的记忆条数上限 |
 | `core_limit` | `4` | 会话启动时注入的核心档案条数上限 |
+| `gap_hint_hours` | `2.0` | 同人设互动间隔达到该小时数时在注入头显示 `距上次=...`（设为 `0` 关闭） |
 
 ---
 

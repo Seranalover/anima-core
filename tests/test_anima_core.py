@@ -2165,6 +2165,178 @@ class AnimaCoreTests(unittest.TestCase):
         finally:
             st.close()
 
+    def test_turn_header_time_and_gap_awareness(self) -> None:
+        from datetime import datetime
+
+        self.engine.upsert_persona(
+            persona_id="neko-time",
+            display_name="时感猫",
+            prompt_text="有时间感。",
+        )
+        t0 = datetime(2026, 12, 10, 2, 15).timestamp()
+        self.engine.switch_scenario("daily", persona_id="neko-time", conversation_id="conv-t1")
+
+        # 1. 首轮仅带本地时间，不误报距上次
+        c0 = self.engine.build_turn_context("夜深了", turn_index=0, conversation_id="conv-t1", now=t0)
+        first_line_0 = c0.splitlines()[0]
+        self.assertIn("[Anima场景=daily | 人设=neko-time | 会话=conv-t1]", first_line_0)
+        self.assertIn("[时间=2026-12-10 02:15]", first_line_0)
+        self.assertNotIn("距上次=", first_line_0)
+
+        # 2. 短间隔（30分钟 < 默认2小时）不啰嗦提示距上次
+        t_short = t0 + 1800
+        c_short = self.engine.build_turn_context("还在写", turn_index=1, conversation_id="conv-t1", now=t_short)
+        self.assertIn("[时间=2026-12-10 02:45]", c_short.splitlines()[0])
+        self.assertNotIn("距上次=", c_short.splitlines()[0])
+
+        # Stop hook 记录本轮结束时间
+        self.engine.process_turn_end("去睡了", conversation_id="conv-t1", now=t_short + 60)
+
+        # 3. 隔了 5 小时继续同会话 -> 显示 距上次=5小时，紧接着下一轮自动收起
+        t_5h = t_short + 60 + 5 * 3600 + 120
+        c_5h = self.engine.build_turn_context("早安", turn_index=2, conversation_id="conv-t1", now=t_5h)
+        self.assertIn("距上次=5小时]", c_5h.splitlines()[0])
+
+        c_next = self.engine.build_turn_context("继续", turn_index=3, conversation_id="conv-t1", now=t_5h + 90)
+        self.assertNotIn("距上次=", c_next.splitlines()[0])
+
+        # 4. 期间在 work/none 窗口聊天，不应抹掉 neko-time 的离线时长
+        self.engine.switch_scenario("work", persona_id="none", conversation_id="conv-work")
+        self.engine.build_turn_context("查一下配置", turn_index=0, conversation_id="conv-work", now=t_5h + 2 * 86400)
+
+        # 5. 三天后新开窗口 conv-t2 并先经过 SessionStart，仍能准确识别 neko-time 距上次=3天
+        t_3d = t_5h + 90 + 3 * 86400 + 600
+        self.engine.switch_scenario("daily", persona_id="neko-time", conversation_id="conv-t2")
+        self.engine.build_session_start_context(conversation_id="conv-t2")
+        c_new = self.engine.build_turn_context("我回来啦", turn_index=0, conversation_id="conv-t2", now=t_3d)
+        self.assertIn("距上次=3天]", c_new.splitlines()[0])
+
+        # 6. 关闭 gap_hint_hours=0 时不再注入距上次
+        self.engine.config.gap_hint_hours = 0.0
+        c_disabled = self.engine.build_turn_context("又隔一周", turn_index=1, conversation_id="conv-t2", now=t_3d + 7 * 86400)
+        self.assertIn("[时间=", c_disabled.splitlines()[0])
+        self.assertNotIn("距上次=", c_disabled.splitlines()[0])
+
+    def test_turn_gap_falls_back_to_legacy_session_states(self) -> None:
+        from datetime import datetime
+
+        self.engine.upsert_persona(
+            persona_id="legacy-p",
+            display_name="存量猫",
+            prompt_text="兼容性测试",
+        )
+        old_ts = datetime(2026, 12, 1, 10, 0).timestamp()
+        self.engine.storage.touch_session(
+            "conv-old",
+            default_scenario="daily",
+            default_persona="legacy-p",
+            bump_turn=True,
+            now=old_ts,
+        )
+        self.engine.storage.upsert_session_state(
+            "conv-old",
+            scenario="daily",
+            active_persona="legacy-p",
+            now=old_ts,
+        )
+
+        # 新开会话且尚无 runtime_state["last_turn_at:legacy-p"]，应无缝回退读取 session_states
+        new_ts = old_ts + 4 * 86400 + 300
+        self.engine.storage.upsert_session_state(
+            "conv-new",
+            scenario="daily",
+            active_persona="legacy-p",
+            now=new_ts,
+        )
+        ctx = self.engine.build_turn_context("好久不见", turn_index=0, conversation_id="conv-new", now=new_ts)
+        self.assertIn("距上次=4天]", ctx.splitlines()[0])
+
+    def test_retrieval_unigram_noise_solo_threshold_ratio_and_daily_weights(self) -> None:
+        # 1. BM25 拒绝仅靠单个汉字碰撞的无关文档（如“德拉科妮娅”撞上“科学”）
+        docs = [
+            {"id": "target", "text": "德拉科妮娅·马尔福是霍格沃茨纯血大小姐"},
+            {"id": "noise", "text": "他认同绝对唯物主义，认为科学能解释一切"},
+        ]
+        hits = bm25_rank("德拉科妮娅", docs, lambda d: d["text"])
+        self.assertEqual([h[0]["id"] for h in hits], ["target"])
+
+        # 两字短词拆开命中（如“茶馆”->“茶”+“馆”）仍保留可用性
+        split_docs = [
+            {"id": "split_ok", "text": "周末去喝茶顺便逛了老馆子"},
+            {"id": "single_bad", "text": "周末去图书馆看书"},
+        ]
+        split_hits = bm25_rank("茶馆", split_docs, lambda d: d["text"])
+        self.assertEqual([h[0]["id"] for h in split_hits], ["split_ok"])
+
+        # 2. 向量单边命中提高门槛（0.38 无关键词重叠应拦截，0.46 应保留）+ 相对主命中截断尾部噪声
+        class _VecEmb:
+            def encode_one(self, text: str, is_query: bool = False) -> np.ndarray:
+                return np.array([1.0, 0.0], dtype=np.float32)
+
+        now = time.time()
+        r_dual = self.engine.storage.insert_memory(
+            text="独立游戏设计方案确定",
+            scope="shared_user",
+            embedding=np.array([0.85, 0.526], dtype=np.float32),
+            created_at=now,
+        )
+        r_solo_mid = self.engine.storage.insert_memory(
+            text="完全无关的话题甲",
+            scope="shared_user",
+            embedding=np.array([0.38, 0.925], dtype=np.float32),
+            created_at=now,
+        )
+        r_solo_high = self.engine.storage.insert_memory(
+            text="高语义近似但无同词表达",
+            scope="shared_user",
+            embedding=np.array([0.46, 0.888], dtype=np.float32),
+            created_at=now,
+        )
+        r_tail = self.engine.storage.insert_memory(
+            text="早年随便提过一句游戏",
+            scope="shared_user",
+            tier="episodic",
+            importance=0.3,
+            confidence=0.6,
+            epistemic_type="inference",
+            embedding=np.array([0.10, 0.995], dtype=np.float32),
+            created_at=now - 120 * 86400,
+        )
+        res = hybrid_recall(
+            query="独立游戏设计方案",
+            candidates=[r_dual, r_solo_mid, r_solo_high, r_tail],
+            embedder=_VecEmb(),  # type: ignore[arg-type]
+            limit=5,
+        )
+        res_ids = [h.record.id for h in res]
+        self.assertIn(r_dual.id, res_ids)
+        self.assertIn(r_solo_high.id, res_ids)
+        self.assertNotIn(r_solo_mid.id, res_ids)
+        self.assertNotIn(r_tail.id, res_ids)
+
+        # 3. daily 模式下同等匹配优先召回当前人设 persona 记忆，而非 shared_user
+        self.engine.upsert_persona(persona_id="neko-w", display_name="权重猫", prompt_text="测试")
+        self.engine.switch_scenario("daily", "neko-w")
+        r_user, _ = self.engine.remember(
+            "用户平时周末习惯散步",
+            scope="shared_user",
+            epistemic_type="stated",
+            source="user",
+            compute_embedding=False,
+        )
+        r_persona, _ = self.engine.remember(
+            "我和大木头约定周末散步后买奶茶",
+            scope="persona",
+            persona_id="neko-w",
+            epistemic_type="stated",
+            source="user",
+            compute_embedding=False,
+        )
+        recalled = self.engine.recall("周末散步", limit=5)
+        hit_ids = [h.record.id for h in recalled["hits"]]
+        self.assertEqual(hit_ids[0], r_persona.id)
+        self.assertIn(r_user.id, hit_ids)
+
 
 if __name__ == "__main__":
     unittest.main()
