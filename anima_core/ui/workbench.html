@@ -480,11 +480,17 @@
           </span>
           <button id="btn-save-distill" class="primary" data-i18n="ov.distillSave">保存蒸馏设置</button>
         </div>
-        <div id="ov-distill-presets" class="row" style="margin-top: 8px; gap: 6px;">
+        <div id="ov-distill-presets" class="row" style="margin-top: 8px; gap: 6px; flex-wrap: wrap;">
           <span class="muted" style="font-size: 12px;" data-i18n="ov.distillPresetLabel">快捷预设：</span>
-          <button type="button" id="btn-preset-deepseek" style="padding: 4px 10px; font-size: 12px;">DeepSeek</button>
-          <button type="button" id="btn-preset-ollama" style="padding: 4px 10px; font-size: 12px;">Ollama</button>
-          <button type="button" id="btn-preset-lms" style="padding: 4px 10px; font-size: 12px;">LM Studio</button>
+          <button type="button" class="distill-preset-btn" data-preset="deepseek" style="padding: 4px 10px; font-size: 12px;">DeepSeek</button>
+          <button type="button" class="distill-preset-btn" data-preset="gemini" style="padding: 4px 10px; font-size: 12px;">Gemini API</button>
+          <button type="button" class="distill-preset-btn" data-preset="openai" style="padding: 4px 10px; font-size: 12px;">OpenAI</button>
+          <button type="button" class="distill-preset-btn" data-preset="qwen" style="padding: 4px 10px; font-size: 12px;">Qwen (百炼)</button>
+          <button type="button" class="distill-preset-btn" data-preset="kimi" style="padding: 4px 10px; font-size: 12px;">Kimi (Moonshot)</button>
+          <button type="button" class="distill-preset-btn" data-preset="siliconflow" style="padding: 4px 10px; font-size: 12px;">SiliconFlow</button>
+          <button type="button" class="distill-preset-btn" data-preset="openrouter" style="padding: 4px 10px; font-size: 12px;">OpenRouter</button>
+          <button type="button" class="distill-preset-btn" data-preset="ollama" style="padding: 4px 10px; font-size: 12px;">Ollama</button>
+          <button type="button" class="distill-preset-btn" data-preset="lms" style="padding: 4px 10px; font-size: 12px;">LM Studio</button>
           <button type="button" id="btn-clear-distill-key" style="padding: 4px 10px; font-size: 12px; display: none;" data-i18n="ov.distillClearKey">清除已存 Key</button>
         </div>
         <div id="ov-distill-endpoint-row" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-top: 10px;">
@@ -502,6 +508,17 @@
           </div>
         </div>
         <div id="ov-distill-hint" class="muted" style="margin-top: 8px; font-size: 12px;" data-i18n="ov.distillHint">host 模式适合不在意主模型 Token 消耗、追求最高蒸馏质量；auto/local 适合后台零打扰省额度。</div>
+      </div>
+
+      <div class="card">
+        <div class="row" style="justify-content: space-between; align-items: center;">
+          <h3 style="margin: 0;" data-i18n="ov.dreamTitle">梦境整理与待拍板 (Sleep Cycle)</h3>
+          <button type="button" id="btn-run-dream" class="primary" data-i18n="ov.dreamRun">立即做梦 (API)</button>
+        </div>
+        <div id="ov-dream-summary" class="muted" style="margin-top: 8px; font-size: 12px;"></div>
+        <div id="ov-dream-last" style="display: none; margin-top: 8px; padding: 10px; border-radius: 8px; border: 1px solid var(--border, #334155); font-size: 12.5px; line-height: 1.55; white-space: pre-wrap;"></div>
+        <div id="ov-dream-proposals" style="margin-top: 10px; display: flex; flex-direction: column; gap: 8px;"></div>
+        <div class="muted" style="margin-top: 8px; font-size: 12px;" data-i18n="ov.dreamHint">说明：也支持 host 主模型做梦——达到条件时会在开场提示，或在聊天里随时让我直接整理；此按钮仅手动触发云端 API 批处理。</div>
       </div>
 
       <div class="grid-3" id="ov-stats"></div>
@@ -921,6 +938,20 @@
         "ov.distillPresetApplied": "已填入 {name} 预设，确认后请点「保存蒸馏设置」",
         "ov.distillKeyCleared": "已清除保存的 API Key",
         "ov.distillSaved": "蒸馏设置已保存：{mode}",
+        "ov.dreamTitle": "梦境整理与待拍板 (Sleep Cycle)",
+        "ov.dreamRun": "立即做梦 (API)",
+        "ov.dreamSummary": "待消化碎片：{count} 条 · 待拍板提案：{pending} 条 · 就绪状态：{state}",
+        "ov.dreamLast": "上次梦境复盘：\n{summary}",
+        "ov.dreamHint": "说明：同样支持 host 主模型做梦（达标时会在开场提示，也可随时在聊天里直接让我整理）；此按钮仅手动触发云端 API 批处理。",
+        "ov.dreamNoPending": "当前无高敏改动待拍板。",
+        "ov.dreamOldPrefix": "原内容：",
+        "ov.dreamReasonPrefix": "理由：",
+        "ov.dreamApprove": "批准修改",
+        "ov.dreamReject": "驳回",
+        "ov.dreamDone": "梦境整理完成：整合 {beliefs} 条认知，归档 {sup} 条碎片，留下 {thoughts} 条念头，新增 {props} 条待拍板。",
+        "ov.dreamHostOnly": "当前未配置云端 API Key/端点（梦境整理不降级至本地 4B 小模型），请配置 DeepSeek API 或直接在对话中让主模型做梦。",
+        "ov.dreamApprovedToast": "已批准并生效",
+        "ov.dreamRejectedToast": "已驳回该提案",
         "ov.runtimeTitle": "运行时信息与维护",
         "ov.dbPath": "数据库路径: {path}",
         "ov.backfill": "补全缺失向量 (ONNX)",
@@ -1186,6 +1217,20 @@
         "ov.distillPresetApplied": "Applied {name} preset. Click Save to persist.",
         "ov.distillKeyCleared": "Saved API Key cleared.",
         "ov.distillSaved": "Distill settings saved: {mode}",
+        "ov.dreamTitle": "Sleep Cycle & Pending Proposals",
+        "ov.dreamRun": "Run Sleep Cycle (API)",
+        "ov.dreamSummary": "Unprocessed episodic: {count} · Pending proposals: {pending} · Readiness: {state}",
+        "ov.dreamLast": "Last dream reflection:\n{summary}",
+        "ov.dreamHint": "Note: host mode is also supported (auto-prompted on session start or triggered directly in chat); this button manually invokes the cloud API batch job.",
+        "ov.dreamNoPending": "No pending high-sensitivity proposals.",
+        "ov.dreamOldPrefix": "Current: ",
+        "ov.dreamReasonPrefix": "Reason: ",
+        "ov.dreamApprove": "Approve",
+        "ov.dreamReject": "Reject",
+        "ov.dreamDone": "Sleep cycle finished: {beliefs} beliefs, {sup} superseded, {thoughts} thoughts, {props} proposals.",
+        "ov.dreamHostOnly": "No cloud API endpoint/key configured (Sleep Cycle skips 4B local models). Configure DeepSeek API or ask the host model in chat.",
+        "ov.dreamApprovedToast": "Proposal approved and applied",
+        "ov.dreamRejectedToast": "Proposal rejected",
         "ov.runtimeTitle": "Runtime & Maintenance",
         "ov.dbPath": "Database path: {path}",
         "ov.backfill": "Backfill Missing Embeddings (ONNX)",
@@ -1735,6 +1780,7 @@
       keyInput.value = "";
       keyInput.placeholder = dst.has_api_key ? t("ov.distillKeyKeepPh") : t("ov.distillKeyPh");
       syncDistillEndpointVisibility();
+      renderDreamPanel(st.dream || {});
 
       const mc = st.memory_counts || {};
       const totalActive = (mc.persona || 0) + (mc.shared_user || 0) + (mc.shared_work || 0);
@@ -2442,19 +2488,28 @@
     document.getElementById("ov-distill-model").oninput = syncDistillEndpointVisibility;
     document.getElementById("ov-distill-key").oninput = syncDistillEndpointVisibility;
 
-    function applyDistillPreset(name, mode, url, model) {
-      document.getElementById("ov-distill-mode").value = mode;
-      document.getElementById("ov-distill-url").value = url;
-      document.getElementById("ov-distill-model").value = model;
-      syncDistillEndpointVisibility();
-      showToast(t("ov.distillPresetApplied", { name }));
-    }
-    document.getElementById("btn-preset-deepseek").onclick = () =>
-      applyDistillPreset("DeepSeek", "api", "https://api.deepseek.com/v1", "deepseek-chat");
-    document.getElementById("btn-preset-ollama").onclick = () =>
-      applyDistillPreset("Ollama", "local", "http://127.0.0.1:11434/v1", "");
-    document.getElementById("btn-preset-lms").onclick = () =>
-      applyDistillPreset("LM Studio", "local", "http://127.0.0.1:1234/v1", "");
+    const DISTILL_PRESETS = {
+      deepseek: { name: "DeepSeek", mode: "api", url: "https://api.deepseek.com/v1", model: "deepseek-chat" },
+      gemini: { name: "Gemini Developer API", mode: "api", url: "https://generativelanguage.googleapis.com/v1beta/openai", model: "gemini-3.5-flash-lite" },
+      openai: { name: "OpenAI", mode: "api", url: "https://api.openai.com/v1", model: "gpt-4o-mini" },
+      qwen: { name: "Qwen (DashScope)", mode: "api", url: "https://dashscope.aliyuncs.com/compatible-mode/v1", model: "qwen-plus" },
+      kimi: { name: "Kimi (Moonshot)", mode: "api", url: "https://api.moonshot.cn/v1", model: "moonshot-v1-8k" },
+      siliconflow: { name: "SiliconFlow", mode: "api", url: "https://api.siliconflow.cn/v1", model: "deepseek-ai/DeepSeek-V3" },
+      openrouter: { name: "OpenRouter", mode: "api", url: "https://openrouter.ai/api/v1", model: "google/gemini-2.5-flash" },
+      ollama: { name: "Ollama", mode: "local", url: "http://127.0.0.1:11434/v1", model: "" },
+      lms: { name: "LM Studio", mode: "local", url: "http://127.0.0.1:1234/v1", model: "" },
+    };
+    document.querySelectorAll(".distill-preset-btn").forEach((btn) => {
+      btn.onclick = () => {
+        const p = DISTILL_PRESETS[btn.dataset.preset];
+        if (!p) return;
+        document.getElementById("ov-distill-mode").value = p.mode;
+        document.getElementById("ov-distill-url").value = p.url;
+        document.getElementById("ov-distill-model").value = p.model;
+        syncDistillEndpointVisibility();
+        showToast(t("ov.distillPresetApplied", { name: p.name }));
+      };
+    });
 
     document.getElementById("btn-clear-distill-key").onclick = async () => {
       try {
@@ -2492,6 +2547,129 @@
         });
         showToast(t("ov.distillSaved", { mode: distill_mode }));
         await refreshDashboard();
+      } catch (e) { showToast(e.message, true); }
+    };
+
+    function renderDreamPanel(dreamCtx) {
+      const rd = dreamCtx.readiness || {};
+      const props = dreamCtx.pending_proposals || [];
+      const sumEl = document.getElementById("ov-dream-summary");
+      const lastEl = document.getElementById("ov-dream-last");
+      const lastRep = dreamCtx.last_report;
+      sumEl.textContent = t("ov.dreamSummary", {
+        count: rd.new_episodic_count ?? 0,
+        pending: props.length,
+        state: rd.ready ? `ready (${rd.reason})` : (rd.reason || "idle"),
+      });
+      if (lastRep && lastRep.summary) {
+        lastEl.style.display = "block";
+        lastEl.textContent = t("ov.dreamLast", { summary: lastRep.summary });
+      } else {
+        lastEl.style.display = "none";
+        lastEl.textContent = "";
+      }
+
+      const listEl = document.getElementById("ov-dream-proposals");
+      listEl.innerHTML = "";
+      if (props.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "muted";
+        empty.style.fontSize = "12px";
+        empty.textContent = t("ov.dreamNoPending");
+        listEl.appendChild(empty);
+        return;
+      }
+
+      for (const p of props) {
+        const box = document.createElement("div");
+        box.style.border = "1px solid var(--border, #334155)";
+        box.style.borderRadius = "8px";
+        box.style.padding = "10px";
+
+        const head = document.createElement("div");
+        head.className = "row";
+        head.style.justifyContent = "space-between";
+        head.style.alignItems = "center";
+
+        const badge = document.createElement("span");
+        badge.className = "pill";
+        badge.textContent = `${p.kind} · ${p.scope || ""}${p.touches_core ? " · CORE" : ""}`;
+
+        const btns = document.createElement("div");
+        btns.className = "row";
+        btns.style.gap = "6px";
+        const btnOk = document.createElement("button");
+        btnOk.type = "button";
+        btnOk.className = "primary";
+        btnOk.textContent = t("ov.dreamApprove");
+        btnOk.onclick = async () => {
+          try {
+            const conversation_id = document.getElementById("ov-target").value || undefined;
+            await callAction("resolve_dream_proposal", { proposal_id: p.id, decision: "approve", conversation_id });
+            showToast(t("ov.dreamApprovedToast"));
+            await refreshDashboard();
+          } catch (e) { showToast(e.message, true); }
+        };
+        const btnNo = document.createElement("button");
+        btnNo.type = "button";
+        btnNo.textContent = t("ov.dreamReject");
+        btnNo.onclick = async () => {
+          try {
+            const conversation_id = document.getElementById("ov-target").value || undefined;
+            await callAction("resolve_dream_proposal", { proposal_id: p.id, decision: "reject", conversation_id });
+            showToast(t("ov.dreamRejectedToast"));
+            await refreshDashboard();
+          } catch (e) { showToast(e.message, true); }
+        };
+        btns.append(btnOk, btnNo);
+        head.append(badge, btns);
+
+        const body = document.createElement("div");
+        body.style.marginTop = "6px";
+        body.style.fontSize = "13px";
+        body.textContent = p.proposed_text || "";
+        box.append(head, body);
+
+        if (p.old_text) {
+          const oldEl = document.createElement("div");
+          oldEl.className = "muted";
+          oldEl.style.fontSize = "12px";
+          oldEl.style.marginTop = "4px";
+          oldEl.textContent = t("ov.dreamOldPrefix") + p.old_text;
+          box.appendChild(oldEl);
+        }
+        const reasonEl = document.createElement("div");
+        reasonEl.className = "muted";
+        reasonEl.style.fontSize = "12px";
+        reasonEl.style.marginTop = "4px";
+        reasonEl.textContent = t("ov.dreamReasonPrefix") + (p.reason || "");
+        box.appendChild(reasonEl);
+
+        listEl.appendChild(box);
+      }
+    }
+
+    document.getElementById("btn-run-dream").onclick = async () => {
+      try {
+        const conversation_id = document.getElementById("ov-target").value || undefined;
+        const resp = await callAction("run_dream_cycle", { conversation_id, force: true });
+        const res = resp.result || {};
+        if (res.status === "host_required") {
+          showToast(t("ov.dreamHostOnly"), true);
+          return;
+        }
+        if (res.status === "completed") {
+          const r = res.report || {};
+          showToast(t("ov.dreamDone", {
+            beliefs: r.consolidated_count || 0,
+            sup: r.superseded_count || 0,
+            thoughts: r.thoughts_count || 0,
+            props: r.proposals_count || 0,
+          }));
+          await refreshDashboard();
+        } else {
+          showToast(res.reason || res.status || "skipped", true);
+        }
       } catch (e) { showToast(e.message, true); }
     };
 

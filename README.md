@@ -61,8 +61,9 @@ Open a new Antigravity conversation (or restart the MCP server) and open **Anima
 
 Anima Core minimizes confirmation popups out of the box:
 1. **6 Cohesive Tools**: All everyday reads and non-destructive writes are consolidated into **`anima_query`** (supporting `detail="index"` compact summaries and `mode="detail"` on-demand expansion) and **`anima_save`**. Click **Always Allow** once on each (or add them under *Settings → Permission Grants*), while keeping **`anima_forget`** and **`anima_upsert_persona`** protected.
-2. **5-Mode Adaptive Extraction & Async `Stop` Hook Distillation**: Configurable via `distill_mode` (`auto` | `host` | `local` | `api` | `off`, selectable in the Workbench Overview tab). After a free L0 gate, `auto` dispatches non-blocking background distillation to local Ollama/LM Studio or an OpenAI-compatible API (`ADD`/`UPDATE`/`NOOP` with verbatim quote verification, attribution filtering, optional `ttl_days`, and read-only `core` dedup) and gracefully falls back to hardened L0 capture when offline; `host` delegates distillation directly to the main chat model.
-3. **Hook Mode Shortcuts**: Type `/animacore work`, `/animacore work none`, `/animacore daily <persona_id>`, or `/animacore rp <persona_id>` to switch only the current session with zero permission prompts.
+2. **5-Mode Adaptive Extraction & Async `Stop` Hook Distillation**: Configurable via `distill_mode` (`auto` | `host` | `local` | `api` | `off`, with one-click presets in the Workbench Overview tab for DeepSeek, Gemini API, OpenAI, Qwen, Kimi, SiliconFlow, OpenRouter, Ollama, and LM Studio). After a free L0 gate (which also passes context-backed short confirmations), `auto` dispatches non-blocking background distillation to local or cloud OpenAI-compatible APIs (`ADD`/`UPDATE`/`NOOP` with verbatim quote verification, strict attribution/agreement downgrades, optional `ttl_days`, and read-only `core` dedup) and gracefully falls back to hardened L0 capture when offline; `host` delegates directly to the main chat model.
+3. **Sleep Cycle Consolidation & Dual-Channel Approval**: Low-frequency batch reflection gated by backlog (`>=18h` + `>=6` episodic memories) or overnight idle (`>=8h` + `>=2` episodic memories) with a `12h` global cooldown and `600s` lock-owner guard. Runs solely on cloud APIs or the `host` model (never 4B local models), consolidating `belief` records, short-TTL `dream_thought` cues (surfaced on `SessionStart` inside isolation bounds), and reflection diaries while queuing high-sensitivity updates for approval in chat (`anima_save(kind="dream_decision")`) or the Workbench.
+4. **Hook Mode Shortcuts**: Type `/animacore work`, `/animacore work none`, `/animacore daily <persona_id>`, or `/animacore rp <persona_id>` to switch only the current session with zero permission prompts.
 
 ---
 
@@ -74,8 +75,8 @@ Anima Core minimizes confirmation popups out of the box:
   - [x] Multi-session isolation (`session_states`), hard `work_protocol` channel filtering & SQLite hot backups
   - [x] Epistemic credibility labels, persona revision rollback & cognitive lineage
   - [x] 5-mode adaptive async distillation (Ollama/LM Studio/API/`host`/L0 fallback) & `anima_query` progressive disclosure
+  - [x] Backlog/overnight Sleep Cycle memory consolidation, short-TTL thoughts & dual-channel proposal approval
   - [ ] DeepSeek Harness (`dsh`) Cordis plugin adapter
-  - [ ] Scheduled review & periodic memory consolidation triggers
 
 ---
 

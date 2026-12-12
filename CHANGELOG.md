@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### Added
+- **Sleep Cycle Consolidation & Pending Proposals (`dreamer.py`, `engine.py`, `mcp_server.py`, `hooks/session_start.py`, `hooks/stop.py`, `workbench.py`, `ui/workbench.html`)**:
+  - Added conditional low-frequency Sleep Cycle orchestration (`evaluate_dream_readiness`) gated by a `12h` global cooldown and `600s` lock-owner concurrency guard, triggering either on backlog (`>= 18h` and `>= 6` unprocessed `episodic` memories) or overnight cold start (`>= 8h` idle and `>= 2` `episodic` memories).
+  - Restricts background execution (`resolve_dream_endpoint`) to explicitly configured cloud APIs (never falling back to local 4B models) or delegates to the host chat model (`anima_query(mode="dream_context")` + `anima_save(kind="dream")`).
+  - Synthesizes `belief` records (`derived_from` provenance + non-core `supersede_ids` cleanup), short-lived `dream_thought` cues (`tier="temporary"`, injected on `SessionStart` within scenario/persona isolation), and `dream_reflection` diary entries; routes any high-sensitivity `core`/persona/protocol/style changes into `dream_proposals` for explicit approval via chat (`anima_save(kind="dream_decision")`) or Workbench Overview (`run_dream_cycle`, `resolve_dream_proposal`).
 - **5-Mode Memory Distillation Engine, Quality Guards & Workbench UI (`distiller.py`, `engine.py`, `config.py`, `hooks/stop.py`, `workbench.py`, `ui/workbench.html`)**:
   - Added zero-dependency OpenAI-compatible background distiller supporting 5 configurable modes (`distill_mode`: `auto` | `host` | `local` | `api` | `off`): `auto` uses configured API or probes local Ollama (`11434`) / LM Studio (`1234`), falling back cleanly to Tier 0 L0 rules; `host` skips external LLM calls and injects a gated `[记忆蒸馏模式=host]` cue so the main chat model distills directly via `anima_save`.
   - Added free L0 pre-filter gate (`should_distill_turn`), `Stop` hook detached subprocess dispatch with tail transcript reading (`extract_latest_assistant_from_transcript`), and `ADD`/`UPDATE`/`NOOP` deduplication with read-only `core` visibility and overwrite protection.
@@ -21,6 +25,12 @@
   - Tracks per-persona `last_turn_at:<persona_id>` in `runtime_state` (with legacy fallback to `session_states.last_seen_at` via `get_last_persona_seen_at`) so `SessionStart`, `/animacore` mode switches, and concurrent windows in other scenarios/personas do not mask or inflate interaction gaps.
 
 ### Fixed & Improved
+- **Distiller P0 Attribution & Confirmation Gate Hardening (`distiller.py`, `engine.py`, `hooks/stop.py`)**:
+  - `parse_distill_actions` now strictly drops unknown `attribution` values instead of defaulting to `user`; `distill_turn_memories` downgrades assistant-quoted `agreement` claims to `inference` unless the user turn is an explicit short confirmation (`is_short_confirmation`).
+  - `hooks/stop.py` selectively loads the latest assistant reply to let valid short confirmations (`同意`, `按这个来`, `ok`, etc.) enter distillation when backed by a substantive assistant proposal, while prompts explicitly forbid upgrading tentative ideas (`考虑`/`打算`/`试试`) into long-term preferences.
+- **Workbench Presets & Full Dream Reflection Rendering (`ui/workbench.html`, `engine.py`)**:
+  - Expanded quick presets with `Gemini API` (`gemini-3.5-flash-lite`), `OpenAI`, `Qwen (DashScope)`, `Kimi (Moonshot)`, `SiliconFlow`, and `OpenRouter` alongside `DeepSeek`, `Ollama`, and `LM Studio`.
+  - Removed the 120-character truncation on `dream_last_report.summary`, added full-diary backfill when loading older truncated reports (with isolation checks), and clarified `host` vs cloud API triggers on the Sleep Cycle card.
 - **Workbench Distillation UI Layout & Validation Guards (`ui/workbench.html`, `workbench.py`)**:
   - Replaced cramped single-row endpoint inputs with a responsive CSS grid with explicit field labels to prevent placeholder/text clipping on narrow side panes.
   - Added quick-fill preset buttons (`DeepSeek`, `Ollama`, `LM Studio`), a `Clear Saved Key` action (`clear_api_key`), and bidirectional validation blocking incomplete `api` or `auto`+key configurations (missing `Base URL` or `Model`).

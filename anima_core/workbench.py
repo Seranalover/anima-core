@@ -502,4 +502,22 @@ def handle_workbench_action(engine: AnimaEngine, action: str, payload: dict[str,
         label = str(args.get("label") or "workbench").strip() or "workbench"
         return engine.backup_data(label=label, include_diaries=bool(args.get("include_diaries", True)))
 
+    if action == "run_dream_cycle":
+        cid = args.get("conversation_id") or None
+        res = engine.run_dream_cycle(
+            conversation_id=cid,
+            force=bool(args.get("force", True)),
+        )
+        return {"ok": res.get("status") == "completed", "result": res, "status": engine.status_summary(conversation_id=cid)}
+
+    if action == "resolve_dream_proposal":
+        cid = args.get("conversation_id") or None
+        prop_id = str(args.get("proposal_id") or "").strip()
+        decision = str(args.get("decision") or "").strip().lower()
+        note = str(args.get("note") or "")
+        if not prop_id or decision not in ("approve", "reject"):
+            raise ValueError("proposal_id and valid decision ('approve'|'reject') are required")
+        res = engine.resolve_dream_proposal(prop_id, decision, note=note, conversation_id=cid)
+        return {"ok": True, "result": res, "status": engine.status_summary(conversation_id=cid)}
+
     raise ValueError(f"Unknown workbench action: {action}")

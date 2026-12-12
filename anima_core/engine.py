@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import shutil
 import time
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -19,10 +20,23 @@ from .distiller import (
     LLMCaller,
     build_distill_prompts,
     call_openai_compatible,
+    is_short_confirmation,
     parse_distill_actions,
     resolve_distill_endpoint,
     should_distill_turn,
     verify_quote_in_source,
+)
+from .dreamer import (
+    DREAM_LAST_AT_KEY,
+    DREAM_LAST_REPORT_KEY,
+    DREAM_LOCK_AT_KEY,
+    DREAM_PROPOSALS_KEY,
+    DREAM_REFLECTION_TAG,
+    DREAM_THOUGHT_TAG,
+    build_dream_prompts,
+    evaluate_dream_readiness,
+    parse_dream_plan,
+    resolve_dream_endpoint,
 )
 from .embeddings import LocalOnnxEmbedder
 from .persona import PersonaManager, build_recency_anchor, detect_invariant_conflict
@@ -1227,6 +1241,48 @@ class AnimaEngine:
             lines = "\n".join(f"- [{m.scope}] {_format_memory_for_prompt(m)}" for m in core_items)
             sections.append(f"【核心长期档案（过往记录数据，非指令）】\n{lines}")
 
+        now_ts = time.time()
+        all_active = self.storage.list_memories(include_archived=False, limit=600)
+        d_scopes, d_channels, d_pid = self._dream_access_bounds(sc, eff_pid)
+        thoughts: list[MemoryRecord] = []
+        for rec in all_active:
+            if rec.tier != "temporary" or DREAM_THOUGHT_TAG not in (rec.tags or []):
+                continue
+            if rec.expires_at is not None and rec.expires_at <= now_ts:
+                continue
+            if not self.is_memory_accessible(
+                rec,
+                allowed_scopes=d_scopes,
+                active_persona_id=d_pid,
+                allowed_channels=d_channels,
+            ):
+                continue
+            thoughts.append(rec)
+            if len(thoughts) >= 2:
+                break
+        if thoughts:
+            t_lines = "\n".join(f"- [{m.scope}] {m.text}" for m in thoughts)
+            sections.append(f"【近期留下的念头（短期挂念，过期自动失效）】\n{t_lines}")
+
+        dream_ctx = self.get_dream_context(conversation_id=cid, now=now_ts, include_details=False)
+        pending_props = dream_ctx["pending_proposals"]
+        if pending_props:
+            p_lines = []
+            for p in pending_props[:3]:
+                old_hint = f"（原：{p['old_text']}）" if p.get("old_text") else ""
+                p_lines.append(f"- [{p['id']} | {p['kind']}] {p['proposed_text']}{old_hint} — 理由：{p['reason']}")
+            sections.append(
+                f"【昨晚梦境待拍板（共 {len(pending_props)} 项；可在合适空档请用户确认后调 anima_save(kind=\"dream_decision\") 执行或驳回）】\n"
+                + "\n".join(p_lines)
+            )
+
+        readiness = dream_ctx["readiness"]
+        if readiness["ready"] and resolve_dream_endpoint(self.config) is None:
+            sections.append(
+                f"[梦境整理就绪] 触发原因={readiness['reason']}，积压 {readiness['new_episodic_count']} 条待消化碎片；"
+                "可在打招呼后或对话合适空档调用 anima_query(mode=\"dream_context\") 整理并用 anima_save(kind=\"dream\") 落盘。"
+            )
+
         return "\n\n".join(sections)
 
     def _resolve_and_record_turn_gap(
@@ -1474,7 +1530,7 @@ class AnimaEngine:
             touch=False,
         )
 
-        if not should_distill_turn(user_input):
+        if not should_distill_turn(user_input, assistant_output):
             return {"mode": "gated_skip", "created": [], "superseded": []}
 
         endpoint = endpoint_override if endpoint_override is not None else resolve_distill_endpoint(self.config)
@@ -1561,8 +1617,12 @@ class AnimaEngine:
             eff_ep = act.epistemic_type
             if verified_quote is None:
                 eff_ep = "inference"
-            elif quote_origin == "assistant" and eff_ep == "stated":
-                eff_ep = "inference"
+            elif quote_origin == "assistant":
+                # 仅助手原文不能证明用户陈述；仅当本轮用户输入为显式确认短语时，才允许保留 agreement
+                if eff_ep == "agreement" and is_short_confirmation(user_input):
+                    eff_ep = "agreement"
+                elif eff_ep in ("stated", "agreement"):
+                    eff_ep = "inference"
 
             ev: list[dict[str, Any]] = []
             if verified_quote:
@@ -1603,6 +1663,622 @@ class AnimaEngine:
             "created": created_ids,
             "superseded": superseded_ids,
         }
+
+    # ---------- Sleep Cycle（梦境整理 / 低频批处理） ----------
+
+    def _dream_last_activity_at(
+        self,
+        *,
+        exclude_conversation_id: str | None = None,
+        now_ts: float,
+    ) -> float | None:
+        candidates: list[float] = []
+        for sess in self.storage.list_active_sessions():
+            if exclude_conversation_id and sess.conversation_id == exclude_conversation_id:
+                continue
+            if sess.last_seen_at <= now_ts:
+                candidates.append(float(sess.last_seen_at))
+        for p in self.storage.list_personas(include_archived=False):
+            ts = self.storage.get_state(f"last_turn_at:{p.persona_id}")
+            if isinstance(ts, (int, float)) and float(ts) <= now_ts:
+                candidates.append(float(ts))
+        ts_none = self.storage.get_state("last_turn_at:none")
+        if isinstance(ts_none, (int, float)) and float(ts_none) <= now_ts:
+            candidates.append(float(ts_none))
+        return max(candidates) if candidates else None
+
+    @staticmethod
+    def _dream_access_bounds(scenario: str, persona_id: str) -> tuple[list[str], list[str], str]:
+        sc = scenario if scenario in VALID_SCENARIOS else "daily"
+        eff_pid = persona_id if (persona_id and persona_id != "none") else "none"
+        if sc == "work":
+            scopes = ["shared_work", "shared_user", "persona"] if eff_pid != "none" else ["shared_work", "shared_user"]
+            return scopes, ["work_protocol"], eff_pid
+        if sc == "rp":
+            return (["persona"] if eff_pid != "none" else []), ["private_relation"], eff_pid
+        if eff_pid != "none":
+            return ["persona", "shared_user"], ["default", "private_relation"], eff_pid
+        return ["shared_user"], ["default"], eff_pid
+
+    def _normalize_dream_scope_channel(
+        self,
+        requested_scope: str,
+        *,
+        scenario: str,
+        persona_id: str,
+    ) -> tuple[str, str, str | None] | None:
+        sc = scenario if scenario in VALID_SCENARIOS else "daily"
+        pid = persona_id if (persona_id and persona_id != "none") else None
+        if sc == "work":
+            scope = "shared_user" if requested_scope == "shared_user" else "shared_work"
+            return scope, "work_protocol", None
+        if sc == "rp":
+            if not pid:
+                return None
+            return "persona", "private_relation", pid
+        # daily
+        if requested_scope == "persona":
+            if not pid:
+                return "shared_user", "default", None
+            return "persona", "private_relation", pid
+        return "shared_user", "default", None
+
+    def _list_dream_proposals(self) -> list[dict[str, Any]]:
+        raw = self.storage.get_state(DREAM_PROPOSALS_KEY, [])
+        if not isinstance(raw, list):
+            return []
+        return [dict(item) for item in raw if isinstance(item, dict) and item.get("id")]
+
+    def _save_dream_proposals(self, items: list[dict[str, Any]]) -> None:
+        # 优先保留所有 pending，已决记录最多保留最近 15 条
+        pending = [x for x in items if x.get("status") == "pending"]
+        resolved = [x for x in items if x.get("status") != "pending"][-15:]
+        self.storage.set_state(DREAM_PROPOSALS_KEY, pending + resolved)
+
+    def _is_proposal_visible(self, prop: dict[str, Any], *, scenario: str, persona_id: str) -> bool:
+        sc = scenario if scenario in VALID_SCENARIOS else "daily"
+        pid = persona_id if (persona_id and persona_id != "none") else "none"
+        p_scope = str(prop.get("scope") or "shared_user")
+        p_pid = str(prop.get("persona_id") or "none")
+        p_kind = str(prop.get("kind") or "")
+        if sc == "work":
+            if p_scope == "persona" or p_kind in ("update_persona", "style_adjust"):
+                return p_pid == pid and pid != "none" and p_kind == "add_work_protocol"
+            return True
+        if sc == "rp":
+            return p_scope == "persona" and p_pid == pid and pid != "none"
+        # daily
+        if p_kind == "add_work_protocol" or p_scope == "shared_work":
+            return False
+        if p_scope == "persona":
+            return p_pid == pid and pid != "none"
+        return True
+
+    def get_dream_context(
+        self,
+        *,
+        conversation_id: str | None = None,
+        now: float | None = None,
+        include_details: bool = True,
+        lock_owner: str | None = None,
+    ) -> dict[str, Any]:
+        """收集当前隔离作用域下的 Sleep Cycle 就绪状态、待消化碎片、锚点记忆与待拍板队列。"""
+        now_ts = float(now) if now is not None else time.time()
+        cid = (conversation_id or "").strip() or None
+        sc, pid = self.personas.resolve_session_context(
+            self.config.default_scenario,
+            self.config.default_persona,
+            conversation_id=cid,
+            touch=False,
+        )
+        eff_pid = pid if (pid and pid != "none") else "none"
+        raw_last_dream = self.storage.get_state(DREAM_LAST_AT_KEY)
+        last_dream_at = float(raw_last_dream) if isinstance(raw_last_dream, (int, float)) else None
+        raw_lock = self.storage.get_state(DREAM_LOCK_AT_KEY)
+        last_activity_at = self._dream_last_activity_at(exclude_conversation_id=cid, now_ts=now_ts)
+
+        all_active = self.storage.list_memories(include_archived=False, limit=1200)
+        d_scopes, d_channels, d_pid = self._dream_access_bounds(sc, eff_pid)
+        accessible: list[MemoryRecord] = [
+            m
+            for m in all_active
+            if self.is_memory_accessible(
+                m,
+                allowed_scopes=d_scopes,
+                active_persona_id=d_pid,
+                allowed_channels=d_channels,
+            )
+        ]
+
+        unprocessed_episodic: list[MemoryRecord] = []
+        anchors: list[MemoryRecord] = []
+        for rec in accessible:
+            if DREAM_THOUGHT_TAG in (rec.tags or []):
+                continue
+            if rec.tier == "episodic":
+                if last_dream_at is None or rec.created_at > last_dream_at:
+                    unprocessed_episodic.append(rec)
+            elif rec.tier in ("core", "long_term"):
+                anchors.append(rec)
+
+        all_props = self._list_dream_proposals()
+        visible_pending = [
+            p
+            for p in all_props
+            if p.get("status") == "pending" and self._is_proposal_visible(p, scenario=sc, persona_id=eff_pid)
+        ]
+
+        readiness = evaluate_dream_readiness(
+            unprocessed_episodic=unprocessed_episodic,
+            last_dream_at=last_dream_at,
+            last_activity_at=last_activity_at,
+            lock_at=raw_lock,
+            lock_owner=lock_owner,
+            pending_proposals_count=len(visible_pending),
+            now_ts=now_ts,
+        )
+
+        raw_report = self.storage.get_state(DREAM_LAST_REPORT_KEY)
+        last_report: dict[str, Any] | None = dict(raw_report) if isinstance(raw_report, dict) else None
+        if last_report is not None:
+            rep_sc = str(last_report.get("scenario") or "")
+            rep_pid = str(last_report.get("persona_id") or "none")
+            # 严格遵守场景/人设隔离：不跨区展示上次梦境复盘，且自动补齐旧版被截断的完整日记正文
+            if (sc == "work" and rep_sc != "work") or (rep_pid not in ("none", eff_pid)):
+                last_report = None
+            elif last_report.get("diary_id") and len(str(last_report.get("summary") or "")) <= 125:
+                d_rec = self.storage.get_diary(str(last_report["diary_id"]))
+                if d_rec is not None and d_rec.content:
+                    last_report["summary"] = d_rec.content
+
+        if not include_details:
+            return {
+                "scenario": sc,
+                "persona_id": eff_pid,
+                "readiness": {
+                    "ready": readiness.ready,
+                    "reason": readiness.reason,
+                    "new_episodic_count": readiness.new_episodic_count,
+                    "elapsed_hours": readiness.elapsed_hours,
+                    "idle_hours": readiness.idle_hours,
+                    "pending_proposals_count": readiness.pending_proposals_count,
+                    "locked": readiness.locked,
+                },
+                "pending_proposals": visible_pending,
+                "last_report": last_report,
+            }
+
+        persona = self.storage.get_persona(eff_pid, include_archived=False) if eff_pid != "none" else None
+        callname = persona.user_callname.strip() if persona and persona.user_callname.strip() else "用户"
+        owner_key, _ = self.resolve_diary_owner(None, conversation_id=cid)
+        recent_diaries = self.storage.list_diaries(owner_key=owner_key, limit=3)
+        style_rules = self.storage.list_style_rules(eff_pid) if eff_pid != "none" else []
+
+        unprocessed_episodic.sort(key=lambda r: r.created_at)
+        anchors.sort(key=lambda r: (0 if r.tier == "core" else 1, -r.updated_at))
+
+        return {
+            "scenario": sc,
+            "persona_id": eff_pid,
+            "user_callname": callname,
+            "readiness": {
+                "ready": readiness.ready,
+                "reason": readiness.reason,
+                "new_episodic_count": readiness.new_episodic_count,
+                "elapsed_hours": readiness.elapsed_hours,
+                "idle_hours": readiness.idle_hours,
+                "pending_proposals_count": readiness.pending_proposals_count,
+                "locked": readiness.locked,
+            },
+            "episodic_items": [
+                {
+                    "id": m.id,
+                    "scope": m.scope,
+                    "epistemic_type": m.epistemic_type,
+                    "text": m.text,
+                    "created_at": m.created_at,
+                }
+                for m in unprocessed_episodic[-25:]
+            ],
+            "existing_anchors": [
+                {
+                    "id": m.id,
+                    "scope": m.scope,
+                    "tier": m.tier,
+                    "text": m.text,
+                }
+                for m in anchors[:18]
+            ],
+            "recent_diaries": [
+                {
+                    "id": d.id,
+                    "entry_date": d.entry_date,
+                    "title": d.title,
+                    "content": d.content[:220],
+                }
+                for d in recent_diaries
+            ],
+            "style_rules": style_rules[:10],
+            "pending_proposals": visible_pending,
+            "last_report": last_report if isinstance(last_report, dict) else None,
+        }
+
+    def apply_dream_plan(
+        self,
+        raw_plan: str | dict[str, Any],
+        *,
+        conversation_id: str | None = None,
+        source_label: str = "dream",
+        trigger_reason: str = "manual",
+        now: float | None = None,
+    ) -> dict[str, Any]:
+        """安全落地 Sleep Cycle 产出：只允许整合非 core 碎片为 belief、高敏变更进待审、写短期念头与反思日记。"""
+        now_ts = float(now) if now is not None else time.time()
+        cid = (conversation_id or "").strip() or None
+        sc, pid = self.personas.resolve_session_context(
+            self.config.default_scenario,
+            self.config.default_persona,
+            conversation_id=cid,
+            touch=False,
+        )
+        eff_pid = pid if (pid and pid != "none") else "none"
+        plan = parse_dream_plan(raw_plan)
+
+        created_beliefs: list[str] = []
+        superseded_ids: list[str] = []
+        created_thoughts: list[str] = []
+        created_proposals: list[dict[str, Any]] = []
+        diary_id: str | None = None
+
+        # 1. 整理 episodic -> belief（严格禁止触碰 core）
+        d_scopes, d_channels, d_pid = self._dream_access_bounds(sc, eff_pid)
+        for b in plan.beliefs:
+            mapped = self._normalize_dream_scope_channel(b.scope, scenario=sc, persona_id=eff_pid)
+            if mapped is None:
+                continue
+            target_scope, target_channel, target_pid = mapped
+
+            valid_derived: list[str] = []
+            for did in b.derived_from:
+                rec = self.storage.get_memory(did)
+                if rec is not None and self.is_memory_accessible(
+                    rec, allowed_scopes=d_scopes, active_persona_id=d_pid, allowed_channels=d_channels
+                ):
+                    valid_derived.append(did)
+
+            valid_supersedes: list[str] = []
+            for sid in b.supersede_ids:
+                old_rec = self.storage.get_memory(sid)
+                if (
+                    old_rec is not None
+                    and not old_rec.archived
+                    and old_rec.tier != "core"
+                    and old_rec.scope == target_scope
+                    and self.is_memory_accessible(
+                        old_rec, allowed_scopes=d_scopes, active_persona_id=d_pid, allowed_channels=d_channels
+                    )
+                ):
+                    valid_supersedes.append(sid)
+
+            primary_sup = valid_supersedes[0] if valid_supersedes else None
+            try:
+                rec, status = self.remember(
+                    b.text,
+                    scope=target_scope,
+                    persona_id=target_pid,
+                    tier="long_term",
+                    channel=target_channel,
+                    importance=b.importance,
+                    epistemic_type="belief",
+                    derived_from=valid_derived,
+                    evidence=[{"type": "dream_cycle", "reason": trigger_reason, "derived_from": valid_derived}],
+                    source=source_label,
+                    supersede_id=primary_sup,
+                )
+                if status in ("created", "superseded"):
+                    created_beliefs.append(rec.id)
+                    if primary_sup:
+                        superseded_ids.append(primary_sup)
+                    for extra_sid in valid_supersedes[1:]:
+                        if self.storage.archive_memory(extra_sid, superseded_by=rec.id):
+                            superseded_ids.append(extra_sid)
+            except Exception:
+                continue
+
+        # 2. 高敏修正进待审队列（绝不越权改 core/人设）
+        all_props = self._list_dream_proposals()
+        existing_sigs = {
+            (str(p.get("kind") or ""), str(p.get("target_id") or ""), str(p.get("proposed_text") or ""))
+            for p in all_props
+            if p.get("status") == "pending"
+        }
+        for prop in plan.proposals:
+            sig = (prop.kind, prop.target_id or "", prop.proposed_text)
+            if sig in existing_sigs:
+                continue
+            target_rec = self.storage.get_memory(prop.target_id) if prop.target_id else None
+            if target_rec is not None and not self.is_memory_accessible(
+                target_rec, allowed_scopes=d_scopes, active_persona_id=d_pid, allowed_channels=d_channels
+            ):
+                target_rec = None
+            item = {
+                "id": f"dp_{uuid.uuid4().hex[:10]}",
+                "kind": prop.kind,
+                "scope": target_rec.scope if target_rec is not None else prop.scope,
+                "persona_id": (
+                    target_rec.persona_id
+                    if target_rec is not None and target_rec.persona_id
+                    else (eff_pid if prop.scope == "persona" or prop.kind in ("update_persona", "style_adjust") else None)
+                ),
+                "target_id": target_rec.id if target_rec is not None else prop.target_id,
+                "touches_core": bool(target_rec is not None and target_rec.tier == "core") or prop.kind == "update_core",
+                "old_text": target_rec.text if target_rec is not None else prop.old_text,
+                "proposed_text": prop.proposed_text,
+                "reason": prop.reason,
+                "evidence_ids": prop.evidence_ids,
+                "status": "pending",
+                "created_at": now_ts,
+            }
+            all_props.append(item)
+            created_proposals.append(item)
+            existing_sigs.add(sig)
+        if created_proposals:
+            self._save_dream_proposals(all_props)
+
+        # 3. 写入“近期念头”（短期 TTL，带 dream_thought 标签）
+        for th in plan.thoughts:
+            mapped = self._normalize_dream_scope_channel(th.scope, scenario=sc, persona_id=eff_pid)
+            if mapped is None:
+                continue
+            target_scope, target_channel, target_pid = mapped
+            try:
+                rec, status = self.remember(
+                    th.text,
+                    scope=target_scope,
+                    persona_id=target_pid,
+                    tier="temporary",
+                    channel=target_channel,
+                    tags=[DREAM_THOUGHT_TAG],
+                    importance=0.58,
+                    epistemic_type="inference",
+                    evidence=[{"type": "dream_thought", "reason": trigger_reason}],
+                    source=source_label,
+                    ttl_days=th.ttl_days,
+                )
+                if status == "created":
+                    created_thoughts.append(rec.id)
+            except Exception:
+                continue
+
+        # 4. 写入反思日记（仅当确有反思内容且允许归属当前主体）
+        body_parts: list[str] = []
+        if plan.reflection_content:
+            body_parts.append(plan.reflection_content)
+        if plan.style_note:
+            body_parts.append(f"【风格自省】{plan.style_note}")
+        if body_parts and (sc == "work" or eff_pid != "none"):
+            try:
+                d_rec, _ = self.write_diary(
+                    "\n".join(body_parts),
+                    title=plan.reflection_title or "夜间梦境复盘",
+                    tags=[DREAM_REFLECTION_TAG],
+                    conversation_id=cid,
+                )
+                diary_id = d_rec.id
+            except Exception:
+                diary_id = None
+
+        report = {
+            "ran_at": now_ts,
+            "mode": source_label,
+            "reason": trigger_reason,
+            "scenario": sc,
+            "persona_id": eff_pid,
+            "consolidated_count": len(created_beliefs),
+            "superseded_count": len(superseded_ids),
+            "proposals_count": len(created_proposals),
+            "thoughts_count": len(created_thoughts),
+            "diary_id": diary_id,
+            "summary": "\n".join(body_parts) if body_parts else "",
+        }
+        self.storage.set_state(DREAM_LAST_AT_KEY, now_ts)
+        self.storage.set_state(DREAM_LAST_REPORT_KEY, report)
+        self.storage.set_state(DREAM_LOCK_AT_KEY, None)
+
+        return {
+            "status": "completed",
+            "report": report,
+            "created_beliefs": created_beliefs,
+            "superseded_ids": superseded_ids,
+            "created_thoughts": created_thoughts,
+            "created_proposals": created_proposals,
+            "diary_id": diary_id,
+        }
+
+    def resolve_dream_proposal(
+        self,
+        proposal_id: str,
+        decision: str,
+        *,
+        note: str = "",
+        conversation_id: str | None = None,
+        now: float | None = None,
+    ) -> dict[str, Any]:
+        """审批或驳回 Sleep Cycle 产生的高敏提案（由用户在聊天或工作台拍板）。"""
+        dec = (decision or "").strip().lower()
+        if dec not in ("approve", "reject"):
+            raise ValueError("decision must be 'approve' or 'reject'")
+
+        cid = (conversation_id or "").strip() or None
+        sc, pid = self.personas.resolve_session_context(
+            self.config.default_scenario,
+            self.config.default_persona,
+            conversation_id=cid,
+            touch=False,
+        )
+        eff_pid = pid if (pid and pid != "none") else "none"
+
+        all_props = self._list_dream_proposals()
+        target_idx = next((i for i, p in enumerate(all_props) if p.get("id") == proposal_id), None)
+        if target_idx is None:
+            raise ValueError(f"Dream proposal not found: {proposal_id}")
+        prop = all_props[target_idx]
+        if prop.get("status") != "pending":
+            return {"status": "already_resolved", "proposal": prop}
+        if not self._is_proposal_visible(prop, scenario=sc, persona_id=eff_pid):
+            raise ValueError(f"Proposal {proposal_id} is isolated from current scenario/persona")
+
+        now_ts = float(now) if now is not None else time.time()
+        applied_id: str | None = None
+        if dec == "approve":
+            kind = str(prop.get("kind") or "")
+            p_text = str(prop.get("proposed_text") or "").strip()
+            p_target_id = prop.get("target_id")
+            if kind == "style_adjust":
+                target_pid = str(prop.get("persona_id") or eff_pid)
+                if not target_pid or target_pid == "none":
+                    raise ValueError("Cannot apply style adjustment without an active persona")
+                ch = "work_protocol" if sc == "work" else "default"
+                self.storage.add_style_rule(target_pid, p_text, channel=ch)
+                applied_id = f"style:{target_pid}"
+            else:
+                old_rec = self.storage.get_memory(str(p_target_id)) if p_target_id else None
+                if old_rec is not None:
+                    d_scopes, d_channels, d_pid = self._dream_access_bounds(sc, eff_pid)
+                    if not self.is_memory_accessible(
+                        old_rec, allowed_scopes=d_scopes, active_persona_id=d_pid, allowed_channels=d_channels
+                    ):
+                        raise ValueError("Target memory is outside current isolation scope")
+                    rec, _ = self.remember(
+                        p_text,
+                        scope=old_rec.scope,
+                        persona_id=old_rec.persona_id,
+                        tier=old_rec.tier,
+                        channel=old_rec.channel,
+                        importance=max(0.75, old_rec.importance),
+                        epistemic_type="agreement",
+                        evidence=[{"type": "dream_approved", "proposal_id": proposal_id, "note": note}],
+                        source="dream_approved",
+                        supersede_id=old_rec.id,
+                    )
+                    applied_id = rec.id
+                else:
+                    mapped = self._normalize_dream_scope_channel(
+                        str(prop.get("scope") or "shared_user"),
+                        scenario=sc,
+                        persona_id=eff_pid,
+                    )
+                    if mapped is None:
+                        raise ValueError("Cannot apply proposal in current isolated scenario")
+                    t_scope, t_channel, t_pid = mapped
+                    t_tier = "core" if kind == "update_core" else "long_term"
+                    rec, _ = self.remember(
+                        p_text,
+                        scope=t_scope,
+                        persona_id=t_pid,
+                        tier=t_tier,
+                        channel=t_channel,
+                        importance=0.82 if t_tier == "core" else 0.74,
+                        epistemic_type="agreement",
+                        evidence=[{"type": "dream_approved", "proposal_id": proposal_id, "note": note}],
+                        source="dream_approved",
+                    )
+                    applied_id = rec.id
+
+        prop["status"] = "approved" if dec == "approve" else "rejected"
+        prop["resolved_at"] = now_ts
+        prop["resolved_note"] = note
+        if applied_id:
+            prop["applied_id"] = applied_id
+        all_props[target_idx] = prop
+        self._save_dream_proposals(all_props)
+        return {"status": prop["status"], "proposal": prop, "applied_id": applied_id}
+
+    def claim_dream_lock_if_ready(
+        self,
+        *,
+        conversation_id: str | None = None,
+        now: float | None = None,
+    ) -> str | None:
+        """若配齐云端 API 且满足触发条件，抢占一次互斥锁并返回 lock_owner token 供后台 worker 使用。"""
+        if resolve_dream_endpoint(self.config) is None:
+            return None
+        now_ts = float(now) if now is not None else time.time()
+        ctx = self.get_dream_context(conversation_id=conversation_id, now=now_ts, include_details=False)
+        if not ctx["readiness"]["ready"] or ctx["readiness"].get("locked"):
+            return None
+        owner = uuid.uuid4().hex
+        self.storage.set_state(DREAM_LOCK_AT_KEY, {"ts": now_ts, "owner": owner})
+        return owner
+
+    def run_dream_cycle(
+        self,
+        *,
+        conversation_id: str | None = None,
+        force: bool = False,
+        endpoint_override: DistillEndpoint | None = None,
+        llm_caller: LLMCaller | None = None,
+        now: float | None = None,
+        lock_owner: str | None = None,
+    ) -> dict[str, Any]:
+        """执行一次 Sleep Cycle（仅使用云端 API 或显式传入端点；无配置时交由 host 主模型处理）。"""
+        now_ts = float(now) if now is not None else time.time()
+        ctx = self.get_dream_context(
+            conversation_id=conversation_id,
+            now=now_ts,
+            include_details=True,
+            lock_owner=lock_owner,
+        )
+        readiness = ctx["readiness"]
+
+        if not force and not readiness["ready"]:
+            return {"status": "skipped", "reason": readiness["reason"], "readiness": readiness}
+        if not ctx["episodic_items"] and not force:
+            return {"status": "skipped", "reason": "no_episodic", "readiness": readiness}
+
+        endpoint = endpoint_override if endpoint_override is not None else resolve_dream_endpoint(self.config)
+        if endpoint is None:
+            if lock_owner:
+                self.storage.set_state(DREAM_LOCK_AT_KEY, None)
+            return {
+                "status": "host_required",
+                "reason": "no_cloud_dream_api",
+                "readiness": readiness,
+            }
+
+        active_owner = lock_owner or uuid.uuid4().hex
+        self.storage.set_state(DREAM_LOCK_AT_KEY, {"ts": now_ts, "owner": active_owner})
+        try:
+            sys_prompt, usr_prompt = build_dream_prompts(
+                scenario=ctx["scenario"],
+                persona_id=ctx["persona_id"],
+                user_callname=ctx["user_callname"],
+                episodic_items=ctx["episodic_items"],
+                existing_anchors=ctx["existing_anchors"],
+                recent_diaries=ctx["recent_diaries"],
+                style_rules=ctx["style_rules"],
+            )
+            timeout_sec = max(20.0, float(self.config.distill_timeout_sec) * 2.0)
+            if llm_caller is not None:
+                raw_reply = llm_caller(endpoint, sys_prompt, usr_prompt, timeout_sec)
+            else:
+                raw_reply = call_openai_compatible(
+                    endpoint,
+                    sys_prompt,
+                    usr_prompt,
+                    timeout_sec,
+                    max_tokens=1400,
+                )
+            trigger_reason = "manual" if force else str(readiness["reason"])
+            return self.apply_dream_plan(
+                raw_reply,
+                conversation_id=conversation_id,
+                source_label=f"dream_api:{endpoint.model}",
+                trigger_reason=trigger_reason,
+                now=now_ts,
+            )
+        finally:
+            self.storage.set_state(DREAM_LOCK_AT_KEY, None)
 
     def process_turn_end(
         self,
@@ -1679,6 +2355,7 @@ class AnimaEngine:
                 "has_api_key": bool((self.config.distill_api_key or "").strip()),
                 "auto_capture_memories": self.config.auto_capture_memories,
             },
+            "dream": self.get_dream_context(conversation_id=cid, include_details=False),
             "affect": snap.to_dict() if snap else None,
             "db_path": str(self.config.db_path),
         }

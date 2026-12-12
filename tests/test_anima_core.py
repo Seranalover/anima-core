@@ -2671,6 +2671,311 @@ class AnimaCoreTests(unittest.TestCase):
         self.assertEqual(rec_real_q.evidence[0]["origin"], "user")
         self.assertEqual(rec_real_q.evidence[0]["conversation_id"], "conv_q1")
 
+    def test_distiller_p0_attribution_agreement_downgrade_and_short_confirm_gate(self) -> None:
+        from anima_core.distiller import DistillEndpoint, parse_distill_actions, should_distill_turn
+
+        # 1. 未知 attribution 严格丢弃，不再默认回退成 user
+        parsed = parse_distill_actions(
+            json.dumps(
+                {
+                    "actions": [
+                        {
+                            "action": "ADD",
+                            "scope": "shared_work",
+                            "text": "未知归属的测试记录",
+                            "attribution": "unknown_actor",
+                            "epistemic_type": "stated",
+                        },
+                        {
+                            "action": "ADD",
+                            "scope": "shared_work",
+                            "text": "缺少归属且为推断的测试记录",
+                            "epistemic_type": "inference",
+                        },
+                    ]
+                },
+                ensure_ascii=False,
+            )
+        )
+        self.assertEqual(parsed, [])
+
+        # 2. 短确认在无助手上下文时拦截，有实质助手提议时放行
+        self.assertFalse(should_distill_turn("同意"))
+        self.assertFalse(should_distill_turn("按这个来"))
+        assistant_proposal = "建议后续统一采用 SQLite WAL 模式并保留每日自动快照备份。"
+        self.assertTrue(should_distill_turn("同意", assistant_proposal))
+        self.assertTrue(should_distill_turn("按这个来", assistant_proposal))
+
+        # 3. 仅有助手原文时，非确认轮次的 agreement 必须降级为 inference；确认轮次可保留 agreement
+        self.engine.switch_scenario("work", "none")
+        ep = DistillEndpoint(base_url="http://127.0.0.1:11434/v1", model="qwen2.5:3b", provider="ollama")
+
+        def assistant_agreement_llm(_ep: DistillEndpoint, _sys: str, _usr: str, _timeout: float) -> str:
+            return json.dumps(
+                {
+                    "actions": [
+                        {
+                            "action": "ADD",
+                            "scope": "shared_work",
+                            "text": "团队约定统一采用 SQLite WAL 模式并保留每日快照备份",
+                            "attribution": "agreement",
+                            "epistemic_type": "agreement",
+                            "quote": "统一采用 SQLite WAL 模式",
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            )
+
+        # 非确认语：用户输入在问别的事，助手单方面提议被错标为 agreement -> 必须降级为 inference
+        res_unconfirmed = self.engine.distill_turn_memories(
+            "对了，帮我看看当前数据库文件是不是有点大呀",
+            assistant_output=assistant_proposal,
+            endpoint_override=ep,
+            llm_caller=assistant_agreement_llm,
+        )
+        self.assertEqual(len(res_unconfirmed["created"]), 1)
+        rec_unconfirmed = self.engine.storage.get_memory(res_unconfirmed["created"][0])
+        self.assertIsNotNone(rec_unconfirmed)
+        self.assertEqual(rec_unconfirmed.epistemic_type, "inference")
+
+        # 显式短确认：用户回“同意”确认上述提议 -> 允许保留 agreement
+        assistant_proposal_2 = "建议将所有对外接口的超时上限统一设为 15 秒并启用重试。"
+        def assistant_agreement_llm_2(_ep: DistillEndpoint, _sys: str, _usr: str, _timeout: float) -> str:
+            return json.dumps(
+                {
+                    "actions": [
+                        {
+                            "action": "ADD",
+                            "scope": "shared_work",
+                            "text": "团队约定对外接口超时上限统一设为 15 秒并启用重试",
+                            "attribution": "agreement",
+                            "epistemic_type": "agreement",
+                            "quote": "超时上限统一设为 15 秒",
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            )
+
+        res_confirmed = self.engine.distill_turn_memories(
+            "同意",
+            assistant_output=assistant_proposal_2,
+            endpoint_override=ep,
+            llm_caller=assistant_agreement_llm_2,
+        )
+        self.assertEqual(len(res_confirmed["created"]), 1)
+        rec_confirmed = self.engine.storage.get_memory(res_confirmed["created"][0])
+        self.assertIsNotNone(rec_confirmed)
+        self.assertEqual(rec_confirmed.epistemic_type, "agreement")
+
+    def test_sleep_cycle_readiness_isolation_safety_and_proposal_approval(self) -> None:
+        from anima_core.dreamer import (
+            DREAM_LAST_AT_KEY,
+            DREAM_LOCK_AT_KEY,
+            DREAM_THOUGHT_TAG,
+            resolve_dream_endpoint,
+        )
+        from anima_core.mcp_server import AnimaMcpServer
+        from anima_core.workbench import build_dashboard, handle_workbench_action
+
+        # 1. resolve_dream_endpoint 仅允许云端 API（有 key+url+model），绝不落回本地 4B
+        self.engine.config.distill_mode = "local"
+        self.engine.config.distill_base_url = "http://127.0.0.1:1234/v1"
+        self.engine.config.distill_model = "gemma-4-e4b"
+        self.engine.config.distill_api_key = ""
+        self.assertIsNone(resolve_dream_endpoint(self.engine.config))
+
+        self.engine.config.distill_mode = "auto"
+        self.engine.config.distill_base_url = "https://api.deepseek.com/v1"
+        self.engine.config.distill_model = "deepseek-chat"
+        self.engine.config.distill_api_key = "sk-dream-test"
+        ep = resolve_dream_endpoint(self.engine.config)
+        self.assertIsNotNone(ep)
+        self.assertEqual(ep.model, "deepseek-chat")
+
+        # 2. 准备测试人设、core 记忆与待消化 episodic 碎片
+        self.engine.upsert_persona(
+            persona_id="neko",
+            display_name="猫猫",
+            description="直率陪伴角色",
+            prompt_text="保持直率诚实",
+            user_callname="大木头",
+        )
+        self.engine.switch_scenario("daily", "neko")
+        base_ts = 1_700_000_000.0
+        core_rec, _ = self.engine.remember(
+            "他偏好简洁的回复风格",
+            scope="shared_user",
+            tier="core",
+            channel="default",
+            epistemic_type="stated",
+            source="user",
+            compute_embedding=False,
+        )
+        ep1, _ = self.engine.remember(
+            "他周六晚决定采用混合调度方案",
+            scope="shared_user",
+            tier="episodic",
+            channel="default",
+            epistemic_type="stated",
+            source="user",
+            compute_embedding=False,
+        )
+        ep2, _ = self.engine.remember(
+            "他要求去掉独立的凌晨 CLI 定时脚本",
+            scope="shared_user",
+            tier="episodic",
+            channel="default",
+            epistemic_type="stated",
+            source="user",
+            compute_embedding=False,
+        )
+        self.engine.storage.set_state("last_turn_at:neko", base_ts)
+
+        # 距离上次做梦不足 12h -> cooldown
+        self.engine.storage.set_state(DREAM_LAST_AT_KEY, base_ts - 3600)
+        ctx_cd = self.engine.get_dream_context(now=base_ts + 9 * 3600)
+        self.assertFalse(ctx_cd["readiness"]["ready"])
+        self.assertEqual(ctx_cd["readiness"]["reason"], "cooldown")
+
+        # 清除上次做梦记录，空转 9 小时且 >=2 条碎片 -> 跨夜触发 overnight
+        self.engine.storage.set_state(DREAM_LAST_AT_KEY, None)
+        ctx_on = self.engine.get_dream_context(now=base_ts + 9 * 3600)
+        self.assertTrue(ctx_on["readiness"]["ready"])
+        self.assertEqual(ctx_on["readiness"]["reason"], "overnight")
+
+        # 抢锁后：他人看 locked=True，持锁者自己看 ready=True
+        lock_owner = self.engine.claim_dream_lock_if_ready(now=base_ts + 9 * 3600)
+        self.assertIsNotNone(lock_owner)
+        self.assertTrue(self.engine.get_dream_context(now=base_ts + 9 * 3600 + 10)["readiness"]["locked"])
+
+        # 3. 执行梦境整理（模拟 API 返回，故意让 supersede_ids 企图覆盖 core_rec）
+        def fake_dream_llm(_ep: object, _sys: str, _usr: str, _timeout: float) -> str:
+            return json.dumps(
+                {
+                    "beliefs": [
+                        {
+                            "scope": "shared_user",
+                            "text": "大木头确定了低成本混合调度，不保留凌晨独立 CLI 脚本",
+                            "derived_from": [ep1.id, ep2.id],
+                            "supersede_ids": [ep1.id, ep2.id, core_rec.id],
+                            "importance": 0.82,
+                        }
+                    ],
+                    "proposals": [
+                        {
+                            "kind": "update_core",
+                            "scope": "shared_user",
+                            "target_id": core_rec.id,
+                            "old_text": core_rec.text,
+                            "proposed_text": "他偏好先给独立判断、再动手改的简洁风格",
+                            "reason": "多次讨论中体现出的明确协作偏好",
+                            "evidence_ids": [ep1.id],
+                        },
+                        {
+                            "kind": "update_persona",
+                            "scope": "persona",
+                            "proposed_text": "我以后可以在睡醒时主动聊昨晚未收尾的点子",
+                            "reason": "增强连续感",
+                        },
+                    ],
+                    "thoughts": [
+                        {
+                            "scope": "persona",
+                            "text": "昨晚聊完 Sleep Cycle 的架构，下次见面想问他测试效果如何。",
+                            "ttl_days": 3,
+                        }
+                    ],
+                    "reflection_diary": {
+                        "title": "夜间梦境复盘",
+                        "content": (
+                            "今晚和大木头敲定了低成本梦境调度方案：不再保留每天 0 点硬定时，"
+                            "也不在每个新窗口强行跑批，而是用跨夜冷启动加上积压阈值配冷却锁来稳住质量与成本，"
+                            "同时把快捷预设里的常用云端接口和工作台完整复盘文本一并打磨顺畅。"
+                        ),
+                        "style_note": "状态不错，少用客套过渡语。",
+                    },
+                },
+                ensure_ascii=False,
+            )
+
+        run_res = self.engine.run_dream_cycle(
+            force=False,
+            llm_caller=fake_dream_llm,
+            now=base_ts + 9 * 3600 + 20,
+            lock_owner=lock_owner,
+        )
+        self.assertEqual(run_res["status"], "completed")
+        self.assertGreaterEqual(len(run_res["report"]["summary"]), 125)
+        self.assertIn("少用客套过渡语", run_res["report"]["summary"])
+        self.assertEqual(len(run_res["created_beliefs"]), 1)
+        self.assertEqual(len(run_res["created_thoughts"]), 1)
+        self.assertEqual(len(run_res["created_proposals"]), 2)
+        self.assertIsNotNone(run_res["diary_id"])
+        self.assertIsNone(self.engine.storage.get_state(DREAM_LOCK_AT_KEY))
+
+        # core_rec 绝不能被后台梦境覆盖或归档；ep1/ep2 应已归档
+        core_after = self.engine.storage.get_memory(core_rec.id)
+        self.assertIsNotNone(core_after)
+        self.assertFalse(core_after.archived)
+        self.assertTrue(self.engine.storage.get_memory(ep1.id).archived)
+        self.assertTrue(self.engine.storage.get_memory(ep2.id).archived)
+
+        # 念头存在 temporary + dream_thought 标签
+        thought_rec = self.engine.storage.get_memory(run_res["created_thoughts"][0])
+        self.assertEqual(thought_rec.tier, "temporary")
+        self.assertIn(DREAM_THOUGHT_TAG, thought_rec.tags)
+
+        # 4. SessionStart 在 daily 下应注入念头和待拍板提案；切到 work 后不得泄露 persona 念头与 persona 提案
+        ss_daily = self.engine.build_session_start_context()
+        self.assertIn("近期留下的念头", ss_daily)
+        self.assertIn("昨晚聊完 Sleep Cycle", ss_daily)
+        self.assertIn("昨晚梦境待拍板（共 2 项", ss_daily)
+
+        self.engine.switch_scenario("work", "none")
+        ss_work = self.engine.build_session_start_context()
+        self.assertNotIn("昨晚聊完 Sleep Cycle", ss_work)
+        self.assertNotIn("主动聊昨晚未收尾的点子", ss_work)
+        self.assertIn("昨晚梦境待拍板（共 1 项", ss_work)
+
+        # 5. 通过 MCP anima_save(kind="dream_decision") 批准修改 core；通过 Workbench 驳回另一条
+        self.engine.switch_scenario("daily", "neko")
+        mcp = AnimaMcpServer(self.engine)
+        q_raw, _ = mcp._dispatch_tool("anima_query", {"mode": "dream_context"})
+        q_data = json.loads(q_raw)
+        core_prop = next(p for p in q_data["pending_proposals"] if p["kind"] == "update_core")
+        per_prop = next(p for p in q_data["pending_proposals"] if p["kind"] == "update_persona")
+
+        dec_raw, _ = mcp._dispatch_tool(
+            "anima_save",
+            {
+                "kind": "dream_decision",
+                "proposal_id": core_prop["id"],
+                "decision": "approve",
+                "reason": "大木头在聊天中确认",
+            },
+        )
+        dec_data = json.loads(dec_raw)
+        self.assertEqual(dec_data["status"], "approved")
+        updated_core = self.engine.storage.get_memory(dec_data["applied_id"])
+        self.assertIsNotNone(updated_core)
+        self.assertEqual(updated_core.tier, "core")
+        self.assertEqual(updated_core.epistemic_type, "agreement")
+        self.assertTrue(self.engine.storage.get_memory(core_rec.id).archived)
+
+        # Workbench 驳回第二条
+        dash = build_dashboard(self.engine)
+        self.assertEqual(len(dash["status"]["dream"]["pending_proposals"]), 1)
+        wb_res = handle_workbench_action(
+            self.engine,
+            "resolve_dream_proposal",
+            {"proposal_id": per_prop["id"], "decision": "reject"},
+        )
+        self.assertTrue(wb_res["ok"])
+        self.assertEqual(wb_res["result"]["status"], "rejected")
+        self.assertEqual(len(wb_res["status"]["dream"]["pending_proposals"]), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

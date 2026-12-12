@@ -22,7 +22,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "properties": {
                 "mode": {
                     "type": "string",
-                    "enum": ["recall", "detail", "diary", "status", "personas", "candidates", "lineage"],
+                    "enum": ["recall", "detail", "diary", "status", "personas", "candidates", "lineage", "dream_context"],
                     "default": "recall",
                 },
                 "query": {"type": "string", "description": "recall 或 diary 模式下的查询关键词/意图"},
@@ -68,7 +68,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "properties": {
                 "kind": {
                     "type": "string",
-                    "enum": ["memory", "diary", "style", "affect"],
+                    "enum": ["memory", "diary", "style", "affect", "dream", "dream_decision"],
                     "default": "memory",
                 },
                 "text": {
@@ -126,7 +126,17 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 },
                 "affection_delta": {"type": "number", "default": 0},
                 "guard_delta": {"type": "number", "default": 0},
-                "reason": {"type": "string", "description": "affect 触发原因"},
+                "reason": {"type": "string", "description": "affect 触发原因或 dream_decision 备注"},
+                "dream_plan": {
+                    "type": "object",
+                    "description": "kind=dream 时宿主模型提交的结构化整理方案(beliefs/proposals/thoughts/reflection_diary)",
+                },
+                "proposal_id": {"type": "string", "description": "kind=dream_decision 时的待审提案 ID (dp_...)"},
+                "decision": {
+                    "type": "string",
+                    "enum": ["approve", "reject"],
+                    "description": "kind=dream_decision 时的用户拍板结果",
+                },
             },
         },
     },
@@ -519,10 +529,65 @@ class AnimaMcpServer:
                     enforce_isolation=True,
                 )
                 return json.dumps(res, ensure_ascii=False, indent=2), None
+            if mode == "dream_context":
+                resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
+                if warning is not None:
+                    return json.dumps(
+                        {
+                            "blocked": True,
+                            "error": warning["code"].lower(),
+                            "concurrency_warning": warning,
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    ), None
+                res = self.engine.get_dream_context(conversation_id=resolved_cid, include_details=True)
+                return json.dumps(res, ensure_ascii=False, indent=2), None
             return self._dispatch_tool("anima_recall", {"query": args.get("query", ""), **args}, allow_internal=True)
 
         if name == "anima_save":
             kind = args.get("kind", "memory")
+            if kind == "dream":
+                resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
+                if warning is not None and warning.get("code") == "UNKNOWN_CONVERSATION_ID":
+                    return json.dumps(
+                        {
+                            "status": "blocked",
+                            "error": warning["code"].lower(),
+                            "concurrency_warning": warning,
+                        },
+                        ensure_ascii=False,
+                    ), None
+                plan_payload = args.get("dream_plan") or args.get("text") or {}
+                res = self.engine.apply_dream_plan(
+                    plan_payload,
+                    conversation_id=resolved_cid if warning is None else None,
+                    source_label="dream_host",
+                    trigger_reason=str(args.get("reason") or "host_session"),
+                )
+                return json.dumps(res, ensure_ascii=False, indent=2), None
+            if kind == "dream_decision":
+                resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
+                if warning is not None and warning.get("code") == "UNKNOWN_CONVERSATION_ID":
+                    return json.dumps(
+                        {
+                            "status": "blocked",
+                            "error": warning["code"].lower(),
+                            "concurrency_warning": warning,
+                        },
+                        ensure_ascii=False,
+                    ), None
+                prop_id = str(args.get("proposal_id") or "").strip()
+                dec = str(args.get("decision") or "").strip().lower()
+                if not prop_id or dec not in ("approve", "reject"):
+                    raise ValueError("dream_decision requires 'proposal_id' and decision ('approve'|'reject')")
+                res = self.engine.resolve_dream_proposal(
+                    prop_id,
+                    dec,
+                    note=str(args.get("reason") or args.get("text") or ""),
+                    conversation_id=resolved_cid if warning is None else None,
+                )
+                return json.dumps(res, ensure_ascii=False, indent=2), None
             if kind == "diary":
                 return self._dispatch_tool(
                     "anima_write_diary",

@@ -60,8 +60,9 @@ python scripts/setup.py
 ## 30 秒静默使用指南（减少授权弹窗）
 
 1. **高内聚 6 工具设计**：日常只读与非破坏性写入全部收拢进 **`anima_query`**（支持 `detail="index"` 轻量索引与 `mode="detail"` 按 ID 渐进式展开）和 **`anima_save`**。首次触发时对这两个工具各点一次 **Always Allow**（或在 *Settings → Permission Grants* 放行），日常几乎零打断；同时高危的 **`anima_forget`** 和 **`anima_upsert_persona`** 继续保留人工确认。
-2. **五档自适应提取与 `Stop` 钩子异步蒸馏**：支持 `auto` / `host` / `local` / `api` / `off` 五档模式（可在 Workbench「总览与模式」直接切换）。默认 `auto` 经过免费 L0 门控后，在后台非阻塞调用本地 Ollama/LM Studio 或轻量 OpenAI-compatible API 执行 `ADD`/`UPDATE`/`NOOP` 蒸馏（带原文 `quote` 核验、归属拦截、`ttl_days` 与 `core` 只读去重），无外部服务时自动降级回收敛型 L0 规则捕获；`host` 模式则直接由对话主模型蒸馏。
-3. **免弹窗快捷切模式**：直接输入 `/animacore work`、`/animacore work none`、`/animacore daily <人设id>` 或 `/animacore rp <人设id>`，仅切换当前会话状态。
+2. **五档自适应提取与 `Stop` 钩子异步蒸馏**：支持 `auto` / `host` / `local` / `api` / `off` 五档模式（可在 Workbench「总览与模式」使用预设一键填入 DeepSeek、Gemini API、OpenAI、百炼 Qwen、Kimi、SiliconFlow、OpenRouter、Ollama 或 LM Studio）。默认 `auto` 经过免费 L0 门控（含带上下文的短确认放行）后，在后台非阻塞调用本地或云端 OpenAI-compatible API 执行 `ADD`/`UPDATE`/`NOOP` 蒸馏（带原文 `quote` 核验、严格归属与 `agreement` 降级拦截、`ttl_days` 与 `core` 只读去重），无外部服务时自动降级回收敛型 L0 规则捕获；`host` 模式则直接由对话主模型蒸馏。
+3. **Sleep Cycle 梦境整理与双通道待拍板**：通过积压（`>=18h` 且 `>=6` 条新碎片）或跨夜（`>=8h` 闲置且 `>=2` 条新碎片）门控触发低频批量整理（带 `12h` 全局冷却与 `600s` 并发互斥锁，仅由云端 API 或 `host` 主模型执行），自动归纳带证据链的 `belief`、写入带短期 TTL 的“近期念头”（新会话开场按隔离域注入）与复盘日记，所有高敏变更统一进入待拍板队列并在聊天（`anima_save(kind="dream_decision")`）或工作台审批后生效。
+4. **免弹窗快捷切模式**：直接输入 `/animacore work`、`/animacore work none`、`/animacore daily <人设id>` 或 `/animacore rp <人设id>`，仅切换当前会话状态。
 
 ---
 
@@ -73,8 +74,8 @@ python scripts/setup.py
   - [x] 多会话隔离（`session_states`）、`work_protocol` 通道硬过滤与原生热备保护
   - [x] 记忆可信度标签、人设版本快照回滚与认知演化链追溯
   - [x] 5 档自适应异步蒸馏（Ollama/LM Studio/API/`host`/L0 降级）与 `anima_query` 渐进式披露
+  - [x] 跨夜/积压低频 Sleep Cycle 梦境整理、近期念头注入与双通道待拍板审批
   - [ ] DeepSeek Harness (`dsh`) 原生 Cordis 插件适配器
-  - [ ] 定时回顾与跨时段整理触发器
 
 ---
 

@@ -5,7 +5,10 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
 import re
+import subprocess
+import sys
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -20,6 +23,10 @@ _CODE_BLOCK_RE = re.compile(r"```.*?```", re.DOTALL)
 _PURE_FILLER_RE = re.compile(
     r"^(?:好的|好|行|嗯|哦|收到|谢谢|感谢|明白|知道了|没问题|可以|继续|开始吧|"
     r"哈哈+|呵呵+|嘿嘿+|ok|okay|yes|no|sure|thanks|thx|got it)[!！。.~～\s]*$",
+    re.IGNORECASE,
+)
+_SHORT_CONFIRM_RE = re.compile(
+    r"^(?:同意|赞同|可以|行|没问题|就这么办|按这个来|照这个做|就用这个|确认|批准|好的|好呀|ok|okay|yes|sure|agreed|sounds good)[!！。.~～\s]*$",
     re.IGNORECASE,
 )
 _EMBEDDING_MODEL_HINT_RE = re.compile(r"(?:embed|bge|nomic|mxbai|rerank|minilm)", re.IGNORECASE)
@@ -90,12 +97,26 @@ def strip_noise_for_gate(text: str) -> str:
     return " ".join(ln for ln in lines if ln).strip()
 
 
-def should_distill_turn(user_input: str) -> bool:
-    """L0 免费门控：拦截空话、命令、纯代码粘贴与极短反问，避免无效小模型调用。"""
+def is_short_confirmation(user_input: str) -> bool:
+    """判断用户输入是否为简短确认语（需结合上文助手提议才具记忆价值）。"""
+    cleaned = strip_noise_for_gate((user_input or "").strip())
+    if not cleaned or len(cleaned) > 16:
+        return False
+    return bool(_SHORT_CONFIRM_RE.match(cleaned))
+
+
+def should_distill_turn(user_input: str, assistant_output: str | None = None) -> bool:
+    """L0 免费门控：拦截空话、命令、纯代码粘贴与极短反问；若存在助手提议上下文，放行简短确认。"""
     raw = (user_input or "").strip()
     if not raw or raw.startswith(("/", "#")):
         return False
     cleaned = strip_noise_for_gate(raw)
+    if (
+        assistant_output
+        and len(strip_noise_for_gate(assistant_output)) >= 20
+        and is_short_confirmation(raw)
+    ):
+        return True
     if len(cleaned) < 8:
         return False
     if _PURE_FILLER_RE.match(cleaned):
@@ -195,13 +216,15 @@ def call_openai_compatible(
     system_prompt: str,
     user_prompt: str,
     timeout: float = 15.0,
+    *,
+    max_tokens: int = 500,
 ) -> str:
     """零第三方依赖调用 OpenAI-compatible /chat/completions 接口。"""
     url = f"{endpoint.base_url.rstrip('/')}/chat/completions"
     body = {
         "model": endpoint.model,
         "temperature": 0.1,
-        "max_tokens": 500,
+        "max_tokens": max(128, int(max_tokens)),
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_prompt},
@@ -245,6 +268,7 @@ def build_distill_prompts(
         "以下情况一律忽略（输出 {\"actions\":[]}）：(1) 闲聊/提问/一次性即时动作或临时调试；"
         "(2) 仅助手单方建议而用户未明确确认；(3) 已被【已有记忆】覆盖（含 core 只读记忆）。\n"
         "质量铁律：text 必须脱离原对话也能独立理解（禁止“这个/那个/该方案”等悬空指代，必须补全对象名）；"
+        "严禁过度推断（禁止把“考虑/打算/试试”等临时念头直接写成“长期偏好”）；"
         "quote 必须原封不动逐字摘自本轮原文。\n"
         f"当前场景：{scenario}。允许 scope：{allowed_scopes}。\n"
         "严格输出合法 JSON：{\"actions\":[{\"action\":\"ADD|UPDATE|NOOP\",\"scope\":\"...\","
@@ -267,29 +291,31 @@ def build_distill_prompts(
     return system_prompt, user_prompt
 
 
-def parse_distill_actions(raw_text: str) -> list[DistillAction]:
-    """容错解析轻量 LLM 返回的 JSON 决策列表。"""
+def parse_json_payload(raw_text: str) -> Any:
+    """容错解析 LLM 输出的 JSON（支持 markdown 代码块与外围文本剥离）。"""
     raw = (raw_text or "").strip()
     if not raw:
-        return []
+        return None
     fence = _JSON_FENCE_RE.search(raw)
     if fence:
         raw = fence.group(1).strip()
 
-    parsed: Any = None
-    for candidate in (raw,):
-        try:
-            parsed = json.loads(candidate)
-            break
-        except Exception:
-            start = candidate.find("{")
-            end = candidate.rfind("}")
-            if start != -1 and end > start:
-                try:
-                    parsed = json.loads(candidate[start : end + 1])
-                    break
-                except Exception:
-                    pass
+    try:
+        return json.loads(raw)
+    except Exception:
+        start = raw.find("{")
+        end = raw.rfind("}")
+        if start != -1 and end > start:
+            try:
+                return json.loads(raw[start : end + 1])
+            except Exception:
+                return None
+    return None
+
+
+def parse_distill_actions(raw_text: str) -> list[DistillAction]:
+    """容错解析轻量 LLM 返回的 JSON 决策列表。"""
+    parsed = parse_json_payload(raw_text)
     if isinstance(parsed, dict):
         items = parsed.get("actions") or []
     elif isinstance(parsed, list):
@@ -304,11 +330,20 @@ def parse_distill_actions(raw_text: str) -> list[DistillAction]:
         act = str(item.get("action") or "NOOP").strip().upper()
         if act not in ("ADD", "UPDATE"):
             continue
-        attribution = str(item.get("attribution") or "user").strip().lower()
-        if attribution == "assistant_only":
-            continue
-        if attribution not in ("user", "agreement"):
-            attribution = "user"
+        raw_attr = item.get("attribution")
+        ep_hint = str(item.get("epistemic_type") or "stated").strip().lower()
+        if raw_attr is None or str(raw_attr).strip() == "":
+            # 兼容未显式输出 attribution 的轻量模型，但仅允许 stated/agreement，禁止推断类冒充
+            if ep_hint == "agreement":
+                attribution = "agreement"
+            elif ep_hint == "stated":
+                attribution = "user"
+            else:
+                continue
+        else:
+            attribution = str(raw_attr).strip().lower()
+            if attribution not in ("user", "agreement"):
+                continue
         text = str(item.get("text") or "").strip()
         if len(text) < 6 or len(text) > 200:
             continue
@@ -390,6 +425,26 @@ def extract_latest_assistant_from_transcript(artifact_dir: str | None) -> str | 
     except Exception:
         return None
     return None
+
+
+def spawn_background_module(module_name: str, extra_args: list[str], *, cwd: Path) -> None:
+    """跨平台非阻塞拉起后台 Python 模块子进程（供 Hooks 共用）。"""
+    cmd = [sys.executable, "-m", module_name, *extra_args]
+    kwargs: dict[str, Any] = {
+        "cwd": str(cwd),
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+        "close_fds": True,
+    }
+    if os.name == "nt":
+        kwargs["creationflags"] = (
+            getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+            | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
+        )
+    else:
+        kwargs["start_new_session"] = True
+    subprocess.Popen(cmd, **kwargs)
 
 
 def main() -> None:

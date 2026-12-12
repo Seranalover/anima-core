@@ -258,8 +258,8 @@ sequenceDiagram
 
 | 工具名 | 用途 | 关键参数 |
 | :--- | :--- | :--- |
-| `anima_query` | 统一只读查询（记忆召回/按ID展开/翻日记/状态/人设/候选簇/演化链） | `mode` (`recall`/`detail`/`diary`/`status`/`personas`/`candidates`/`lineage`), `query`, `detail` (`full`/`index`), `memory_ids`, `memory_id`, `scope`, `channel`, `conversation_id`, `date_from`, `date_to`, `limit` |
-| `anima_save` | 统一非破坏性写入（记忆/日记/风格规则/情绪微调） | `kind` (`memory`/`diary`/`style`/`affect`), `text`, `scope`, `channel`, `epistemic_type`, `confidence`, `evidence`, `derived_from`, `conversation_id`, `tier`, `supersede_id`, `deltas`, `reason` |
+| `anima_query` | 统一只读查询（记忆召回/按ID展开/梦境上下文/翻日记/状态/人设/候选簇/演化链） | `mode` (`recall`/`detail`/`dream_context`/`diary`/`status`/`personas`/`candidates`/`lineage`), `query`, `detail` (`full`/`index`), `memory_ids`, `memory_id`, `scope`, `channel`, `conversation_id`, `date_from`, `date_to`, `limit` |
+| `anima_save` | 统一非破坏性写入（记忆/日记/风格规则/情绪微调/梦境整理/待审拍板） | `kind` (`memory`/`diary`/`style`/`affect`/`dream`/`dream_decision`), `text`, `scope`, `channel`, `epistemic_type`, `confidence`, `evidence`, `derived_from`, `conversation_id`, `tier`, `supersede_id`, `deltas`, `dream_plan`, `proposal_id`, `decision`, `reason` |
 | `anima_switch_mode` | 切换场景与激活人设 | `scenario` (`work`/`daily`/`rp`), `persona_id`, `conversation_id` |
 | `anima_open_workbench` | 打开双端图形工作台（单会话下自动携带活跃 `conversation_id`） | `tab` (`overview`/`memories`/`diaries`/`personas`/`affect`), `conversation_id` |
 | `anima_upsert_persona` | 创建或更新独立人设卡（覆盖前自动快照，受权限保护） | `persona_id`, `display_name`, `prompt_text`, `description`, `corpus`, `affect_baseline`, `core_invariants`, `rp_keep_core`, `recency_anchor_enabled`, `write_guard_enabled`, `activate`, `conversation_id` |
@@ -279,13 +279,13 @@ sequenceDiagram
 
 ### 5.2 生命周期 Hooks 与独立 Web UI 安全边界（`hooks/` & `web_ui.py`）
 
-- **`SessionStart`**（[hooks/session_start.py](../hooks/session_start.py)）：读取 `conversationId` 初始化/刷新 `session_states`，注入该会话的场景契约、未归档人设卡与 `core` 记忆（`work` 模式仅放行 `work_protocol`）。
+- **`SessionStart`**（[hooks/session_start.py](../hooks/session_start.py)）：读取 `conversationId` 初始化/刷新 `session_states`，注入该会话的场景契约、未归档人设卡、`core` 记忆、未过期短期念头（`dream_thought`）及待拍板梦境提案（`work` 模式仅放行 `work_protocol`）；当配置了云端 API 且满足 Sleep Cycle 门控时抢占并发锁并异步派发后台 `anima_core.dreamer`（`host` 模式仅轻提示就绪）。
 - **`PreInvocation`**（[hooks/pre_invocation.py](../hooks/pre_invocation.py)）：
   - 严格检查 `invocationNum == 0`，同一轮次内多次工具调用不重复注入；
   - 支持消息前缀免授权按会话切换模式：`/animacore work|daily|rp`（或 `#animacore ...`，可选附带 `persona_id` 与正文），仅更新当前 `conversationId` 的 `session_states` 而不污染其他窗口或全局模板；
   - 在 `artifactDirectoryPath/scratch/.anima_hook_state.json` 按 `conversationId` 递增记录 `turn_index`；
   - 输出 `injectSteps`（`systemMessage`），注入头携带 `会话=<conversationId>`、本地时间与按人设隔离的离线间隔提示（`last_turn_at:<persona_id>`，兼容回退读取既有 `session_states`）。
-- **`Stop`**（[hooks/stop.py](../hooks/stop.py)）：读取 `conversationId`，仅在 `terminationReason == "NO_TOOL_CALL"` 且 `not continuationActive` 时按该会话的场景/人设执行快速情绪感知；当 `distill_mode` 非 `off`/`host` 且通过 `should_distill_turn` 门控时，从 `transcript.jsonl` 尾部读取助手回复并派发独立子进程运行 `anima_core.distiller`（无可用小模型端点时自动回退至 L0 捕获）。
+- **`Stop`**（[hooks/stop.py](../hooks/stop.py)）：读取 `conversationId`，仅在 `terminationReason == "NO_TOOL_CALL"` 且 `not continuationActive` 时按该会话的场景/人设执行快速情绪感知；当 `distill_mode` 非 `off`/`host` 且通过 `should_distill_turn`（或带实质助手提议的短确认 `is_short_confirmation`）门控时，从 `transcript.jsonl` 尾部读取助手回复并派发独立子进程运行 `anima_core.distiller`（无可用小模型端点时自动回退至 L0 捕获），同时在满足云端 Sleep Cycle 门控时顺手异步拉起 `anima_core.dreamer`。
 - **独立 HTTP Web UI 安全控制**（[anima_core/web_ui.py](../anima_core/web_ui.py)）：`do_GET` 保持只读并注入随机内存 `X-Anima-Token` 到 `<meta>`；`do_POST /api/call` 强制校验 `Host` 白名单、`Origin`/`Referer` 同源、`X-Anima-Token`（恒定时间比对）与 `MAX_BODY_BYTES`（默认 `2 MiB`，超限返回 `413`）。
 
 ---

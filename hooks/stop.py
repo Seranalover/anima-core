@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
-import subprocess
 import sys
 import uuid
 from pathlib import Path
@@ -13,7 +11,12 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from anima_core.distiller import extract_latest_assistant_from_transcript, should_distill_turn
+from anima_core.distiller import (
+    extract_latest_assistant_from_transcript,
+    is_short_confirmation,
+    should_distill_turn,
+    spawn_background_module,
+)
 from anima_core.engine import AnimaEngine
 
 
@@ -39,22 +42,11 @@ def _spawn_background_distiller(
         encoding="utf-8",
     )
 
-    cmd = [sys.executable, "-m", "anima_core.distiller", "--payload-file", str(payload_file)]
-    kwargs: dict = {
-        "cwd": str(PROJECT_ROOT),
-        "stdin": subprocess.DEVNULL,
-        "stdout": subprocess.DEVNULL,
-        "stderr": subprocess.DEVNULL,
-        "close_fds": True,
-    }
-    if os.name == "nt":
-        kwargs["creationflags"] = (
-            getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
-            | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
-        )
-    else:
-        kwargs["start_new_session"] = True
-    subprocess.Popen(cmd, **kwargs)
+    spawn_background_module(
+        "anima_core.distiller",
+        ["--payload-file", str(payload_file)],
+        cwd=PROJECT_ROOT,
+    )
 
 
 def main() -> None:
@@ -72,32 +64,43 @@ def main() -> None:
             artifact_dir = str(event.get("artifactDirectoryPath") or "").strip() or None
             if user_input:
                 engine = AnimaEngine()
+                assistant_out: str | None = None
+                dream_lock_owner: str | None = None
                 try:
                     d_mode = (engine.config.distill_mode or "auto").strip().lower()
                     is_host_mode = d_mode in ("host", "agent")
-                    use_async_distill = (
-                        engine.config.auto_capture_memories
-                        and d_mode != "off"
-                        and not is_host_mode
-                        and should_distill_turn(user_input)
-                    )
+                    can_async = engine.config.auto_capture_memories and d_mode != "off" and not is_host_mode
+                    use_async_distill = False
+                    if can_async:
+                        if should_distill_turn(user_input):
+                            use_async_distill = True
+                        elif is_short_confirmation(user_input):
+                            assistant_out = extract_latest_assistant_from_transcript(artifact_dir)
+                            use_async_distill = should_distill_turn(user_input, assistant_out)
                     engine.process_turn_end(
                         user_input,
                         conversation_id=conv_id,
                         run_auto_capture=(not use_async_distill and not is_host_mode),
                     )
+                    dream_lock_owner = engine.claim_dream_lock_if_ready(conversation_id=conv_id)
                     data_dir = engine.config.data_dir
                 finally:
                     engine.close()
 
                 if use_async_distill:
-                    assistant_out = extract_latest_assistant_from_transcript(artifact_dir)
+                    if assistant_out is None:
+                        assistant_out = extract_latest_assistant_from_transcript(artifact_dir)
                     _spawn_background_distiller(
                         data_dir=data_dir,
                         user_input=user_input,
                         assistant_output=assistant_out,
                         conversation_id=conv_id,
                     )
+                if dream_lock_owner:
+                    spawn_args = ["--lock-owner", dream_lock_owner]
+                    if conv_id:
+                        spawn_args.extend(["--conversation-id", conv_id])
+                    spawn_background_module("anima_core.dreamer", spawn_args, cwd=PROJECT_ROOT)
     except Exception as exc:
         sys.stderr.write(f"[anima-stop] {exc}\n")
     finally:
