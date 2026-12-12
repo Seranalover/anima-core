@@ -2551,6 +2551,26 @@ class AnimaCoreTests(unittest.TestCase):
         self.assertEqual(dash["status"]["distill"]["mode"], "host")
         self.assertNotIn("sk-secret-123", json.dumps(dash))
 
+        # 防呆校验：api 模式或 auto+Key 缺少 URL/模型时拦截；支持 clear_api_key
+        with self.assertRaises(ValueError):
+            handle_workbench_action(
+                self.engine,
+                "save_distill_config",
+                {"distill_mode": "api", "distill_base_url": "", "distill_model": ""},
+            )
+        with self.assertRaises(ValueError):
+            handle_workbench_action(
+                self.engine,
+                "save_distill_config",
+                {"distill_mode": "auto", "distill_base_url": "", "distill_model": ""},
+            )
+        cleared = handle_workbench_action(
+            self.engine,
+            "save_distill_config",
+            {"distill_mode": "auto", "distill_base_url": "", "distill_model": "", "clear_api_key": True},
+        )
+        self.assertFalse(cleared["status"]["distill"]["has_api_key"])
+
     def test_distiller_quality_guards_attribution_quote_ttl_and_core_dedup(self) -> None:
         from anima_core.distiller import DistillEndpoint, parse_distill_actions
 

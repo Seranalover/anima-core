@@ -468,22 +468,38 @@
       <div class="card">
         <h3 data-i18n="ov.distillTitle">记忆提取与蒸馏策略</h3>
         <div class="row">
-          <span class="inline-field">
+          <span class="inline-field" style="flex: 1; min-width: 260px;">
             <label class="muted" data-i18n="ov.distillModeLabel">蒸馏模式：</label>
-            <select id="ov-distill-mode" style="max-width: 340px;">
-              <option value="auto" data-i18n="ov.distillAuto">auto（自动自适应：API → 本机 Ollama/LM Studio → 本地规则）</option>
-              <option value="host" data-i18n="ov.distillHost">host（宿主主模型直馏：对话主模型直接调用 anima_save）</option>
-              <option value="local" data-i18n="ov.distillLocal">local（仅本机服务：自动探测 Ollama / LM Studio）</option>
-              <option value="api" data-i18n="ov.distillApi">api（云端轻量 API：OpenAI 兼容接口）</option>
-              <option value="off" data-i18n="ov.distillOff">off（纯本地 L0 规则：零 LLM 调用）</option>
+            <select id="ov-distill-mode" style="flex: 1; min-width: 220px;">
+              <option value="auto" data-i18n="ov.distillAuto">auto（自动：API → 本机服务 → 规则）</option>
+              <option value="host" data-i18n="ov.distillHost">host（宿主主模型直馏）</option>
+              <option value="local" data-i18n="ov.distillLocal">local（仅本机 Ollama / LM Studio）</option>
+              <option value="api" data-i18n="ov.distillApi">api（云端 OpenAI 兼容 API）</option>
+              <option value="off" data-i18n="ov.distillOff">off（纯本地 L0 规则）</option>
             </select>
           </span>
           <button id="btn-save-distill" class="primary" data-i18n="ov.distillSave">保存蒸馏设置</button>
         </div>
-        <div id="ov-distill-endpoint-row" class="row" style="margin-top: 10px;">
-          <input id="ov-distill-url" type="text" data-i18n-placeholder="ov.distillUrlPh" placeholder="Base URL（可选，如 http://127.0.0.1:11434/v1）" style="min-width: 240px; flex: 1;" />
-          <input id="ov-distill-model" type="text" data-i18n-placeholder="ov.distillModelPh" placeholder="模型名（可选，如 qwen2.5:3b）" style="min-width: 170px;" />
-          <input id="ov-distill-key" type="password" data-i18n-placeholder="ov.distillKeyPh" placeholder="API Key（可选）" style="min-width: 170px;" />
+        <div id="ov-distill-presets" class="row" style="margin-top: 8px; gap: 6px;">
+          <span class="muted" style="font-size: 12px;" data-i18n="ov.distillPresetLabel">快捷预设：</span>
+          <button type="button" id="btn-preset-deepseek" style="padding: 4px 10px; font-size: 12px;">DeepSeek</button>
+          <button type="button" id="btn-preset-ollama" style="padding: 4px 10px; font-size: 12px;">Ollama</button>
+          <button type="button" id="btn-preset-lms" style="padding: 4px 10px; font-size: 12px;">LM Studio</button>
+          <button type="button" id="btn-clear-distill-key" style="padding: 4px 10px; font-size: 12px; display: none;" data-i18n="ov.distillClearKey">清除已存 Key</button>
+        </div>
+        <div id="ov-distill-endpoint-row" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; margin-top: 10px;">
+          <div style="display: flex; flex-direction: column; gap: 4px;">
+            <label for="ov-distill-url" class="muted" style="font-size: 12px;" data-i18n="ov.distillUrlLabel">Base URL</label>
+            <input id="ov-distill-url" type="text" data-i18n-placeholder="ov.distillUrlPh" placeholder="https://api.deepseek.com/v1" style="width: 100%;" />
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 4px;">
+            <label for="ov-distill-model" class="muted" style="font-size: 12px;" data-i18n="ov.distillModelLabel">模型名 (Model)</label>
+            <input id="ov-distill-model" type="text" data-i18n-placeholder="ov.distillModelPh" placeholder="deepseek-chat / qwen2.5:3b" style="width: 100%;" />
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 4px;">
+            <label for="ov-distill-key" class="muted" style="font-size: 12px;" data-i18n="ov.distillKeyLabel">API Key</label>
+            <input id="ov-distill-key" type="password" data-i18n-placeholder="ov.distillKeyPh" placeholder="本地服务可留空" style="width: 100%;" />
+          </div>
         </div>
         <div id="ov-distill-hint" class="muted" style="margin-top: 8px; font-size: 12px;" data-i18n="ov.distillHint">host 模式适合不在意主模型 Token 消耗、追求最高蒸馏质量；auto/local 适合后台零打扰省额度。</div>
       </div>
@@ -884,17 +900,26 @@
         "ov.apply": "应用切换",
         "ov.distillTitle": "记忆提取与蒸馏策略",
         "ov.distillModeLabel": "蒸馏模式：",
-        "ov.distillAuto": "auto（自动自适应：API → 本机 Ollama/LM Studio → 本地规则）",
-        "ov.distillHost": "host（宿主主模型直馏：对话主模型直接调用 anima_save）",
-        "ov.distillLocal": "local（仅本机服务：自动探测 Ollama / LM Studio）",
-        "ov.distillApi": "api（云端轻量 API：OpenAI 兼容接口）",
-        "ov.distillOff": "off（纯本地 L0 规则：零 LLM 调用）",
+        "ov.distillAuto": "auto（自动：API → 本机服务 → 规则）",
+        "ov.distillHost": "host（宿主主模型直馏）",
+        "ov.distillLocal": "local（仅本机 Ollama / LM Studio）",
+        "ov.distillApi": "api（云端 OpenAI 兼容 API）",
+        "ov.distillOff": "off（纯本地 L0 规则）",
         "ov.distillSave": "保存蒸馏设置",
-        "ov.distillUrlPh": "Base URL（可选，如 http://127.0.0.1:11434/v1）",
-        "ov.distillModelPh": "模型名（可选，如 qwen2.5:3b）",
-        "ov.distillKeyPh": "API Key（可选）",
-        "ov.distillKeyKeepPh": "API Key（已保存，留空保持不变）",
+        "ov.distillPresetLabel": "快捷预设：",
+        "ov.distillClearKey": "清除已存 Key",
+        "ov.distillUrlLabel": "Base URL（API 模式必填）",
+        "ov.distillModelLabel": "模型名 Model（API 模式必填）",
+        "ov.distillKeyLabel": "API Key（云端必填，本地可空）",
+        "ov.distillUrlPh": "https://api.deepseek.com/v1",
+        "ov.distillModelPh": "deepseek-chat / qwen2.5:3b",
+        "ov.distillKeyPh": "本地服务可留空",
+        "ov.distillKeyKeepPh": "已保存（留空保持不变）",
         "ov.distillHint": "host 模式适合不在意主模型 Token 消耗、追求最高蒸馏质量；auto/local 适合后台零打扰省额度。",
+        "ov.distillWarnIncomplete": "提示：检测到已配置 API Key，但缺少 Base URL 或模型名——auto 模式下该 Key 不会生效，请补全或点击 DeepSeek 预设。",
+        "ov.distillWarnApiRequired": "api 模式必须同时填写 Base URL 和模型名（可点击 DeepSeek 预设自动填入）。",
+        "ov.distillPresetApplied": "已填入 {name} 预设，确认后请点「保存蒸馏设置」",
+        "ov.distillKeyCleared": "已清除保存的 API Key",
         "ov.distillSaved": "蒸馏设置已保存：{mode}",
         "ov.runtimeTitle": "运行时信息与维护",
         "ov.dbPath": "数据库路径: {path}",
@@ -1140,17 +1165,26 @@
         "ov.apply": "Apply",
         "ov.distillTitle": "Memory Extraction & Distillation",
         "ov.distillModeLabel": "Distill Mode:",
-        "ov.distillAuto": "auto (Adaptive: API -> Local Ollama/LM Studio -> L0 Rules)",
-        "ov.distillHost": "host (Host Main LLM: direct anima_save distillation)",
-        "ov.distillLocal": "local (Local only: auto-probe Ollama / LM Studio)",
-        "ov.distillApi": "api (Cloud lightweight OpenAI-compatible API)",
-        "ov.distillOff": "off (Pure L0 local rules: zero LLM calls)",
+        "ov.distillAuto": "auto (API -> Local Ollama/LM Studio -> Rules)",
+        "ov.distillHost": "host (Host Main LLM direct distillation)",
+        "ov.distillLocal": "local (Local Ollama / LM Studio only)",
+        "ov.distillApi": "api (Cloud OpenAI-compatible API)",
+        "ov.distillOff": "off (Pure L0 local rules)",
         "ov.distillSave": "Save Distill Settings",
-        "ov.distillUrlPh": "Base URL (optional, e.g. http://127.0.0.1:11434/v1)",
-        "ov.distillModelPh": "Model (optional, e.g. qwen2.5:3b)",
-        "ov.distillKeyPh": "API Key (optional)",
-        "ov.distillKeyKeepPh": "API Key (saved; leave blank to keep)",
+        "ov.distillPresetLabel": "Presets:",
+        "ov.distillClearKey": "Clear Saved Key",
+        "ov.distillUrlLabel": "Base URL (Required for api)",
+        "ov.distillModelLabel": "Model (Required for api)",
+        "ov.distillKeyLabel": "API Key (Cloud required, local optional)",
+        "ov.distillUrlPh": "https://api.deepseek.com/v1",
+        "ov.distillModelPh": "deepseek-chat / qwen2.5:3b",
+        "ov.distillKeyPh": "Optional for local servers",
+        "ov.distillKeyKeepPh": "Saved (leave blank to keep)",
         "ov.distillHint": "host delegates distillation directly to the main chat model; auto/local saves main-model tokens via background extraction.",
+        "ov.distillWarnIncomplete": "Warning: API Key is set, but Base URL or Model is missing. auto mode will ignore this key until completed.",
+        "ov.distillWarnApiRequired": "api mode requires both Base URL and Model (or click the DeepSeek preset).",
+        "ov.distillPresetApplied": "Applied {name} preset. Click Save to persist.",
+        "ov.distillKeyCleared": "Saved API Key cleared.",
         "ov.distillSaved": "Distill settings saved: {mode}",
         "ov.runtimeTitle": "Runtime & Maintenance",
         "ov.dbPath": "Database path: {path}",
@@ -2382,10 +2416,58 @@
 
     function syncDistillEndpointVisibility() {
       const m = document.getElementById("ov-distill-mode").value;
-      const row = document.getElementById("ov-distill-endpoint-row");
-      row.style.display = (m === "off" || m === "host") ? "none" : "flex";
+      const showEndpoint = (m !== "off" && m !== "host");
+      document.getElementById("ov-distill-endpoint-row").style.display = showEndpoint ? "grid" : "none";
+      document.getElementById("ov-distill-presets").style.display = showEndpoint ? "flex" : "none";
+      const hasSavedKey = Boolean(state.dashboard?.status?.distill?.has_api_key);
+      document.getElementById("btn-clear-distill-key").style.display = hasSavedKey ? "inline-block" : "none";
+
+      const urlVal = document.getElementById("ov-distill-url").value.trim();
+      const modelVal = document.getElementById("ov-distill-model").value.trim();
+      const keyVal = document.getElementById("ov-distill-key").value.trim();
+      const hintEl = document.getElementById("ov-distill-hint");
+      if (m === "auto" && (hasSavedKey || keyVal) && (!urlVal || !modelVal)) {
+        hintEl.textContent = t("ov.distillWarnIncomplete");
+        hintEl.style.color = "var(--warn, #f59e0b)";
+      } else if (m === "api" && (!urlVal || !modelVal)) {
+        hintEl.textContent = t("ov.distillWarnApiRequired");
+        hintEl.style.color = "var(--warn, #f59e0b)";
+      } else {
+        hintEl.textContent = t("ov.distillHint");
+        hintEl.style.color = "";
+      }
     }
     document.getElementById("ov-distill-mode").onchange = syncDistillEndpointVisibility;
+    document.getElementById("ov-distill-url").oninput = syncDistillEndpointVisibility;
+    document.getElementById("ov-distill-model").oninput = syncDistillEndpointVisibility;
+    document.getElementById("ov-distill-key").oninput = syncDistillEndpointVisibility;
+
+    function applyDistillPreset(name, mode, url, model) {
+      document.getElementById("ov-distill-mode").value = mode;
+      document.getElementById("ov-distill-url").value = url;
+      document.getElementById("ov-distill-model").value = model;
+      syncDistillEndpointVisibility();
+      showToast(t("ov.distillPresetApplied", { name }));
+    }
+    document.getElementById("btn-preset-deepseek").onclick = () =>
+      applyDistillPreset("DeepSeek", "api", "https://api.deepseek.com/v1", "deepseek-chat");
+    document.getElementById("btn-preset-ollama").onclick = () =>
+      applyDistillPreset("Ollama", "local", "http://127.0.0.1:11434/v1", "");
+    document.getElementById("btn-preset-lms").onclick = () =>
+      applyDistillPreset("LM Studio", "local", "http://127.0.0.1:1234/v1", "");
+
+    document.getElementById("btn-clear-distill-key").onclick = async () => {
+      try {
+        await callAction("save_distill_config", {
+          distill_mode: document.getElementById("ov-distill-mode").value,
+          distill_base_url: document.getElementById("ov-distill-url").value.trim(),
+          distill_model: document.getElementById("ov-distill-model").value.trim(),
+          clear_api_key: true,
+        });
+        showToast(t("ov.distillKeyCleared"));
+        await refreshDashboard();
+      } catch (e) { showToast(e.message, true); }
+    };
 
     document.getElementById("btn-save-distill").onclick = async () => {
       try {
@@ -2393,6 +2475,15 @@
         const distill_base_url = document.getElementById("ov-distill-url").value.trim();
         const distill_model = document.getElementById("ov-distill-model").value.trim();
         const distill_api_key = document.getElementById("ov-distill-key").value;
+        const hasSavedKey = Boolean(state.dashboard?.status?.distill?.has_api_key);
+        if (distill_mode === "api" && (!distill_base_url || !distill_model)) {
+          showToast(t("ov.distillWarnApiRequired"), true);
+          return;
+        }
+        if (distill_mode === "auto" && (hasSavedKey || distill_api_key.trim()) && (!distill_base_url || !distill_model)) {
+          showToast(t("ov.distillWarnIncomplete"), true);
+          return;
+        }
         await callAction("save_distill_config", {
           distill_mode,
           distill_base_url,

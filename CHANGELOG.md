@@ -21,6 +21,9 @@
   - Tracks per-persona `last_turn_at:<persona_id>` in `runtime_state` (with legacy fallback to `session_states.last_seen_at` via `get_last_persona_seen_at`) so `SessionStart`, `/animacore` mode switches, and concurrent windows in other scenarios/personas do not mask or inflate interaction gaps.
 
 ### Fixed & Improved
+- **Workbench Distillation UI Layout & Validation Guards (`ui/workbench.html`, `workbench.py`)**:
+  - Replaced cramped single-row endpoint inputs with a responsive CSS grid with explicit field labels to prevent placeholder/text clipping on narrow side panes.
+  - Added quick-fill preset buttons (`DeepSeek`, `Ollama`, `LM Studio`), a `Clear Saved Key` action (`clear_api_key`), and bidirectional validation blocking incomplete `api` or `auto`+key configurations (missing `Base URL` or `Model`).
 - **Retrieval Unigram Noise, Thresholds & `daily` Scope Weighting (`tokenizer.py`, `retrieval.py`, `engine.py`)**:
   - Updated `bm25_rank` to reject documents that match zero strong tokens (bigrams, alphanumerics, or standalone 1-char CJK words) and only collide on isolated `_ch` unigrams below `max(2, ceil(0.5 * unigrams))`, preventing stray character collisions across unrelated memories.
   - Raised solo-vector recall threshold (`vector_solo_threshold=0.42` vs `vector_threshold=0.36` with BM25 agreement), added relative top-score tail pruning (`min_score_ratio=0.50`), and strengthened `episodic` time decay (30-day half-life, freshness `0.78 + 0.22 * importance + 0.28 * decay`).

@@ -235,10 +235,24 @@ def handle_workbench_action(engine: AnimaEngine, action: str, payload: dict[str,
         mode = str(args.get("distill_mode") or "auto").strip().lower()
         if mode not in ("auto", "host", "local", "api", "off"):
             raise ValueError(f"Unsupported distill_mode: {mode}")
-        base_url = str(args.get("distill_base_url") or "").strip()
+        base_url = str(args.get("distill_base_url") or "").strip().rstrip("/")
         model = str(args.get("distill_model") or "").strip()
         api_key_raw = args.get("distill_api_key")
         clear_key = bool(args.get("clear_api_key", False))
+
+        next_key = (
+            ""
+            if clear_key
+            else (
+                api_key_raw.strip()
+                if isinstance(api_key_raw, str) and api_key_raw.strip()
+                else (engine.config.distill_api_key or "").strip()
+            )
+        )
+        if mode == "api" and (not base_url or not model):
+            raise ValueError("api 模式必须同时填写 Base URL 和模型名（如 https://api.deepseek.com/v1 与 deepseek-chat）")
+        if mode == "auto" and next_key and (not base_url or not model):
+            raise ValueError("已配置 API Key 但缺少 Base URL 或模型名：auto 模式下该 Key 不会生效，请补全端点或改用 local/off")
 
         updates: dict[str, Any] = {
             "distill_mode": mode,
