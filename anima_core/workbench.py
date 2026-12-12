@@ -229,6 +229,35 @@ def handle_workbench_action(engine: AnimaEngine, action: str, payload: dict[str,
         res = engine.switch_scenario(args["scenario"], args.get("persona_id"), conversation_id=cid)
         return {"ok": True, "result": res, "status": engine.status_summary(conversation_id=cid)}
 
+    if action == "save_distill_config":
+        from .config import save_config_fields
+
+        mode = str(args.get("distill_mode") or "auto").strip().lower()
+        if mode not in ("auto", "host", "local", "api", "off"):
+            raise ValueError(f"Unsupported distill_mode: {mode}")
+        base_url = str(args.get("distill_base_url") or "").strip()
+        model = str(args.get("distill_model") or "").strip()
+        api_key_raw = args.get("distill_api_key")
+        clear_key = bool(args.get("clear_api_key", False))
+
+        updates: dict[str, Any] = {
+            "distill_mode": mode,
+            "distill_base_url": base_url,
+            "distill_model": model,
+        }
+        engine.config.distill_mode = mode
+        engine.config.distill_base_url = base_url
+        engine.config.distill_model = model
+        if clear_key:
+            updates["distill_api_key"] = ""
+            engine.config.distill_api_key = ""
+        elif isinstance(api_key_raw, str) and api_key_raw.strip():
+            updates["distill_api_key"] = api_key_raw.strip()
+            engine.config.distill_api_key = api_key_raw.strip()
+
+        save_config_fields(engine.config.data_dir, updates)
+        return {"ok": True, "status": engine.status_summary()}
+
     if action == "recall_test":
         query = str(args.get("query") or "").strip()
         scenario = args.get("scenario") or None

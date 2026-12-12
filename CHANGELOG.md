@@ -3,6 +3,13 @@
 ## Unreleased
 
 ### Added
+- **5-Mode Memory Distillation Engine, Quality Guards & Workbench UI (`distiller.py`, `engine.py`, `config.py`, `hooks/stop.py`, `workbench.py`, `ui/workbench.html`)**:
+  - Added zero-dependency OpenAI-compatible background distiller supporting 5 configurable modes (`distill_mode`: `auto` | `host` | `local` | `api` | `off`): `auto` uses configured API or probes local Ollama (`11434`) / LM Studio (`1234`), falling back cleanly to Tier 0 L0 rules; `host` skips external LLM calls and injects a gated `[记忆蒸馏模式=host]` cue so the main chat model distills directly via `anima_save`.
+  - Added free L0 pre-filter gate (`should_distill_turn`), `Stop` hook detached subprocess dispatch with tail transcript reading (`extract_latest_assistant_from_transcript`), and `ADD`/`UPDATE`/`NOOP` deduplication with read-only `core` visibility and overwrite protection.
+  - Enforced 5-dimension memory quality guards: self-contained phrasing rules, `attribution` filtering (drops unconfirmed `assistant_only`, binds `agreement`), optional `ttl_days` routing to `temporary`, and `verify_quote_in_source` verbatim checking (clearing fabricated quotes and downgrading to `inference`, while attaching `conversation_id` provenance).
+  - Added `save_config_fields`, key-redacted `status_summary.distill` metadata (`has_api_key`), and a bilingual Workbench Overview card (`save_distill_config`).
+- **Progressive Disclosure in `anima_query` (`mcp_server.py`, `engine.py`)**:
+  - Added `detail="index"|"full"` to `recall` mode (returning compact 60-char summaries without full `evidence`/`text`) and `mode="detail"` (`memory_ids` -> `get_memory_details`) with full scenario/channel isolation enforcement.
 - **Configurable Read-Only Core Invariants & 4-Layer Kernel Stability (Schema v6)**:
   - Upgraded SQLite schema (`v5 -> v6` with pre-migration native hot backup) to store optional per-persona `core_invariants`, `rp_keep_core`, `recency_anchor_enabled`, and `write_guard_enabled`, with full `persona_revisions` snapshot and `rollback_persona` support.
   - **Top-Pinned Contract + `rp` Meta-Framing (`persona.py`)**: Pins non-empty `core_invariants` at the top of `build_contract_prompt` in `work`/`daily` and in `rp` when `rp_keep_core=true` using `〔戏中戏契约〕` meta-framing; pure-immersion characters can disable it via `rp_keep_core=false` or `core_invariants=[]`.

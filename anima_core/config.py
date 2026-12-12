@@ -34,6 +34,21 @@ class AnimaConfig:
     auto_capture_memories: bool = field(
         default_factory=lambda: os.environ.get("ANIMA_AUTO_CAPTURE", "1") != "0"
     )
+    distill_mode: str = field(
+        default_factory=lambda: os.environ.get("ANIMA_DISTILL_MODE", "auto")
+    )
+    distill_base_url: str = field(
+        default_factory=lambda: os.environ.get("ANIMA_DISTILL_BASE_URL", "")
+    )
+    distill_api_key: str = field(
+        default_factory=lambda: os.environ.get("ANIMA_DISTILL_API_KEY", "")
+    )
+    distill_model: str = field(
+        default_factory=lambda: os.environ.get("ANIMA_DISTILL_MODEL", "")
+    )
+    distill_timeout_sec: float = field(
+        default_factory=lambda: float(os.environ.get("ANIMA_DISTILL_TIMEOUT", "15.0"))
+    )
     default_scenario: str = "work"
     default_persona: str = "none"
     recall_limit: int = 5
@@ -71,6 +86,12 @@ class AnimaConfig:
                     "embedding_file",
                     "embedding_enabled",
                     "auto_download_model",
+                    "auto_capture_memories",
+                    "distill_mode",
+                    "distill_base_url",
+                    "distill_api_key",
+                    "distill_model",
+                    "distill_timeout_sec",
                     "default_scenario",
                     "default_persona",
                     "recall_limit",
@@ -83,3 +104,21 @@ class AnimaConfig:
             except Exception:
                 pass
         return cls(**kwargs)
+
+
+def save_config_fields(data_dir: Path, updates: dict) -> dict:
+    """将指定配置项合并写入 data_dir/config.json。"""
+    base = Path(data_dir)
+    base.mkdir(parents=True, exist_ok=True)
+    cfg_file = base / "config.json"
+    current: dict = {}
+    if cfg_file.exists():
+        try:
+            loaded = json.loads(cfg_file.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                current = loaded
+        except Exception:
+            current = {}
+    current.update(updates)
+    cfg_file.write_text(json.dumps(current, ensure_ascii=False, indent=2), encoding="utf-8")
+    return current

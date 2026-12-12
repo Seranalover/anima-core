@@ -2337,6 +2337,320 @@ class AnimaCoreTests(unittest.TestCase):
         self.assertEqual(hit_ids[0], r_persona.id)
         self.assertIn(r_user.id, hit_ids)
 
+    def test_distiller_gate_add_update_core_protection_and_tier0_fallback(self) -> None:
+        from anima_core.distiller import DistillEndpoint, parse_distill_actions, should_distill_turn
+
+        # 1. L0 门控：过滤无意义短句、命令和纯问答，放行有信息量的输入
+        self.assertFalse(should_distill_turn("好的"))
+        self.assertFalse(should_distill_turn("/animacore work"))
+        self.assertFalse(should_distill_turn("记得约定吗？"))
+        self.assertTrue(should_distill_turn("我们项目决定后端改用 FastAPI 异步框架"))
+
+        # 2. JSON 容错解析（含 markdown fence 与 NOOP 过滤）
+        parsed = parse_distill_actions(
+            '```json\n{"actions":[{"action":"NOOP","text":"废话"},{"action":"ADD","scope":"shared_work","text":"项目后端采用 FastAPI 异步框架","epistemic_type":"agreement"}]}\n```'
+        )
+        self.assertEqual(len(parsed), 1)
+        self.assertEqual(parsed[0].action, "ADD")
+        self.assertEqual(parsed[0].scope, "shared_work")
+
+        # 3. 模拟轻量 LLM：ADD 新增 + UPDATE 覆旧 + core 记忆不可被覆盖
+        self.engine.switch_scenario("work", "none")
+        old_rec, _ = self.engine.remember(
+            "项目目前使用 Flask 框架",
+            scope="shared_work",
+            tier="long_term",
+            channel="work_protocol",
+            epistemic_type="stated",
+            source="user",
+            compute_embedding=False,
+        )
+        core_rec, _ = self.engine.remember(
+            "核心规范：禁止在生产环境直接删库",
+            scope="shared_work",
+            tier="core",
+            channel="work_protocol",
+            epistemic_type="agreement",
+            source="user",
+            compute_embedding=False,
+        )
+
+        ep = DistillEndpoint(base_url="http://127.0.0.1:11434/v1", model="qwen2.5:3b", provider="ollama")
+
+        def fake_llm(_ep: DistillEndpoint, _sys: str, _usr: str, _timeout: float) -> str:
+            return json.dumps(
+                {
+                    "actions": [
+                        {
+                            "action": "UPDATE",
+                            "scope": "shared_work",
+                            "target_id": old_rec.id,
+                            "text": "项目后端已从 Flask 迁移到 FastAPI",
+                            "epistemic_type": "stated",
+                            "quote": "改用 FastAPI",
+                            "importance": 0.78,
+                        },
+                        {
+                            "action": "UPDATE",
+                            "scope": "shared_work",
+                            "target_id": core_rec.id,
+                            "text": "试图覆盖核心规范的记录",
+                            "epistemic_type": "stated",
+                        },
+                    ]
+                },
+                ensure_ascii=False,
+            )
+
+        res = self.engine.distill_turn_memories(
+            "对了，我们项目后端已经从 Flask 改用 FastAPI 了，记住哦",
+            assistant_output="好的，已记录项目后端迁移至 FastAPI。",
+            endpoint_override=ep,
+            llm_caller=fake_llm,
+        )
+        self.assertTrue(res["mode"].startswith("llm:ollama"))
+        self.assertEqual(len(res["superseded"]), 1)
+        old_after = self.engine.storage.get_memory(old_rec.id)
+        self.assertIsNotNone(old_after)
+        self.assertTrue(old_after.archived)
+        core_after = self.engine.storage.get_memory(core_rec.id)
+        self.assertIsNotNone(core_after)
+        self.assertFalse(core_after.archived)
+
+        # 4. 轻量 LLM 请求异常时自动优雅降级回 Tier 0 正则捕获
+        def broken_llm(_ep: DistillEndpoint, _sys: str, _usr: str, _timeout: float) -> str:
+            raise TimeoutError("local ollama busy")
+
+        fb_res = self.engine.distill_turn_memories(
+            "以后这个仓库的脚本都用 Python 3.11 来跑",
+            endpoint_override=ep,
+            llm_caller=broken_llm,
+        )
+        self.assertEqual(fb_res["mode"], "tier0_fallback_error")
+        self.assertGreaterEqual(len(fb_res["created"]), 1)
+
+    def test_anima_query_progressive_disclosure_index_and_detail(self) -> None:
+        from anima_core.mcp_server import AnimaMcpServer
+
+        self.engine.upsert_persona(persona_id="neko-pd", display_name="渐进猫", prompt_text="测试")
+        self.engine.switch_scenario("daily", "neko-pd")
+        long_text = "用户详细交代了独立游戏的战斗系统架构：采用回合制与即时QTE结合，并且优先适配手柄操作，不要纯鼠标点击。"
+        m_daily, _ = self.engine.remember(
+            long_text,
+            scope="shared_user",
+            epistemic_type="stated",
+            evidence=[{"type": "turn", "quote": "优先适配手柄操作"}],
+            source="user",
+            compute_embedding=False,
+        )
+        m_priv, _ = self.engine.remember(
+            "我和大木头约定周五一起测试手柄玩法",
+            scope="persona",
+            persona_id="neko-pd",
+            channel="private_relation",
+            epistemic_type="agreement",
+            source="user",
+            compute_embedding=False,
+        )
+
+        srv = AnimaMcpServer(engine=self.engine)
+        # 1. index 模式只返回精简摘要，不吐完整 evidence 和长正文
+        idx_raw, _ = srv._dispatch_tool(
+            "anima_query",
+            {"mode": "recall", "query": "独立游戏 手柄", "detail": "index"},
+        )
+        idx_data = json.loads(idx_raw)
+        self.assertEqual(idx_data["detail"], "index")
+        self.assertGreaterEqual(len(idx_data["hits"]), 1)
+        hit0 = idx_data["hits"][0]
+        self.assertIn("summary", hit0)
+        self.assertNotIn("evidence", hit0)
+        self.assertNotIn("text", hit0)
+
+        # 2. detail 模式按 ID 展开完整正文与证据
+        det_raw, _ = srv._dispatch_tool(
+            "anima_query",
+            {"mode": "detail", "memory_ids": [m_daily.id]},
+        )
+        det_data = json.loads(det_raw)
+        self.assertEqual(len(det_data["items"]), 1)
+        self.assertEqual(det_data["items"][0]["text"], long_text)
+        self.assertEqual(det_data["items"][0]["evidence"][0]["quote"], "优先适配手柄操作")
+
+        # 3. 切到 work 模式后，detail 同样遵守硬隔离，拦截 private_relation 记忆
+        self.engine.switch_scenario("work", "neko-pd")
+        blk_raw, _ = srv._dispatch_tool(
+            "anima_query",
+            {"mode": "detail", "memory_ids": [m_priv.id]},
+        )
+        blk_data = json.loads(blk_raw)
+        self.assertEqual(blk_data["items"], [])
+        self.assertIn(m_priv.id, blk_data["blocked_ids"])
+
+    def test_distill_mode_host_delegates_to_main_model_without_l0_pollution(self) -> None:
+        cfg_host = AnimaConfig(
+            data_dir=self.data_dir,
+            db_path=self.data_dir / "host_mode.db",
+            embedding_enabled=False,
+            distill_mode="host",
+        )
+        eng = AnimaEngine(cfg_host)
+        try:
+            eng.switch_scenario("work", "none")
+            # 1. 有信息量的输入触发 PreInvocation 注入 host 蒸馏提示
+            ctx_info = eng.build_turn_context("以后这个项目统一用 ruff 做代码检查")
+            self.assertIn("[记忆蒸馏模式=host]", ctx_info)
+
+            # 2. 短闲聊仍被 L0 门控拦截，不额外注入提示浪费 token
+            ctx_filler = eng.build_turn_context("好的")
+            self.assertNotIn("[记忆蒸馏模式=host]", ctx_filler)
+
+            # 3. 后台 distill_turn_memories 直接委托给宿主，不做外部调用也不写 L0 规则碎片
+            d_res = eng.distill_turn_memories("以后这个项目统一用 ruff 做代码检查")
+            self.assertEqual(d_res["mode"], "host_delegated")
+            self.assertEqual(d_res["created"], [])
+        finally:
+            eng.close()
+
+    def test_workbench_save_distill_config_persists_and_hides_api_key(self) -> None:
+        from anima_core.workbench import build_dashboard, handle_workbench_action
+
+        res = handle_workbench_action(
+            self.engine,
+            "save_distill_config",
+            {
+                "distill_mode": "api",
+                "distill_base_url": "https://api.example.com/v1",
+                "distill_model": "gpt-4o-mini",
+                "distill_api_key": "sk-secret-123",
+            },
+        )
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["status"]["distill"]["mode"], "api")
+        self.assertTrue(res["status"]["distill"]["has_api_key"])
+        self.assertNotIn("sk-secret-123", json.dumps(res))
+
+        # 留空保存不应覆盖已保存的 API Key
+        res2 = handle_workbench_action(
+            self.engine,
+            "save_distill_config",
+            {
+                "distill_mode": "host",
+                "distill_base_url": "https://api.example.com/v1",
+                "distill_model": "gpt-4o-mini",
+                "distill_api_key": "",
+            },
+        )
+        self.assertEqual(res2["status"]["distill"]["mode"], "host")
+        self.assertTrue(res2["status"]["distill"]["has_api_key"])
+
+        reloaded = AnimaConfig.load(self.data_dir)
+        self.assertEqual(reloaded.distill_mode, "host")
+        self.assertEqual(reloaded.distill_api_key, "sk-secret-123")
+        dash = build_dashboard(self.engine)
+        self.assertEqual(dash["status"]["distill"]["mode"], "host")
+        self.assertNotIn("sk-secret-123", json.dumps(dash))
+
+    def test_distiller_quality_guards_attribution_quote_ttl_and_core_dedup(self) -> None:
+        from anima_core.distiller import DistillEndpoint, parse_distill_actions
+
+        # 1. attribution=assistant_only 必须被丢弃；agreement 强制绑定 epistemic_type=agreement
+        parsed = parse_distill_actions(
+            json.dumps(
+                {
+                    "actions": [
+                        {
+                            "action": "ADD",
+                            "scope": "shared_work",
+                            "text": "模型建议把接口改成 gRPC",
+                            "attribution": "assistant_only",
+                            "epistemic_type": "stated",
+                        },
+                        {
+                            "action": "ADD",
+                            "scope": "shared_work",
+                            "text": "双方约定本周六之前完成接口联调",
+                            "attribution": "agreement",
+                            "epistemic_type": "stated",
+                            "quote": "这周六前搞定联调",
+                            "ttl_days": 7,
+                        },
+                    ]
+                },
+                ensure_ascii=False,
+            )
+        )
+        self.assertEqual(len(parsed), 1)
+        self.assertEqual(parsed[0].attribution, "agreement")
+        self.assertEqual(parsed[0].epistemic_type, "agreement")
+        self.assertEqual(parsed[0].ttl_days, 7.0)
+
+        # 2. 虚假 quote 强制清空并降级为 inference；core 记忆可见于 prompt 去重清单
+        self.engine.switch_scenario("work", "none")
+        self.engine.remember(
+            "核心事实：主语言使用 Python 3.11",
+            scope="shared_work",
+            tier="core",
+            channel="work_protocol",
+            epistemic_type="stated",
+            source="user",
+            compute_embedding=False,
+        )
+        ep = DistillEndpoint(base_url="http://127.0.0.1:11434/v1", model="qwen2.5:3b", provider="ollama")
+        seen_prompts: list[str] = []
+
+        def inspect_llm(_ep: DistillEndpoint, _sys: str, usr: str, _timeout: float) -> str:
+            seen_prompts.append(usr)
+            return json.dumps(
+                {
+                    "actions": [
+                        {
+                            "action": "ADD",
+                            "scope": "shared_work",
+                            "text": "项目临时需要做一次压力测试",
+                            "attribution": "user",
+                            "epistemic_type": "stated",
+                            "quote": "我编造的原话原文里根本没有",
+                            "ttl_days": 5,
+                        },
+                        {
+                            "action": "ADD",
+                            "scope": "shared_work",
+                            "text": "用户要求把测试超时设置为 30 秒",
+                            "attribution": "user",
+                            "epistemic_type": "stated",
+                            "quote": "超时设成30秒",
+                        },
+                    ]
+                },
+                ensure_ascii=False,
+            )
+
+        res = self.engine.distill_turn_memories(
+            "对了这周先搞个压测，另外测试超时设成30秒吧",
+            conversation_id="conv_q1",
+            endpoint_override=ep,
+            llm_caller=inspect_llm,
+        )
+        self.assertEqual(len(res["created"]), 2)
+        self.assertIn("主语言使用 Python 3.11", seen_prompts[0])
+        self.assertIn("只读去重参考", seen_prompts[0])
+
+        rec_fake_q = self.engine.storage.get_memory(res["created"][0])
+        rec_real_q = self.engine.storage.get_memory(res["created"][1])
+        self.assertIsNotNone(rec_fake_q)
+        self.assertIsNotNone(rec_real_q)
+        # 假 quote 被清掉并降级为 inference + temporary TTL
+        self.assertEqual(rec_fake_q.epistemic_type, "inference")
+        self.assertEqual(rec_fake_q.tier, "temporary")
+        self.assertIsNotNone(rec_fake_q.expires_at)
+        self.assertEqual(rec_fake_q.evidence, [{"type": "distill_turn", "conversation_id": "conv_q1"}])
+        # 真 quote 保留 stated 并记录来源与会话 ID
+        self.assertEqual(rec_real_q.epistemic_type, "stated")
+        self.assertEqual(rec_real_q.evidence[0]["quote"], "超时设成30秒")
+        self.assertEqual(rec_real_q.evidence[0]["origin"], "user")
+        self.assertEqual(rec_real_q.evidence[0]["conversation_id"], "conv_q1")
+
 
 if __name__ == "__main__":
     unittest.main()

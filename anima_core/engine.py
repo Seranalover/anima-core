@@ -14,6 +14,16 @@ import numpy as np
 from .affect import AffectEngine, AffectSnapshot
 from .config import AnimaConfig
 from .diary import DiaryManager
+from .distiller import (
+    DistillEndpoint,
+    LLMCaller,
+    build_distill_prompts,
+    call_openai_compatible,
+    parse_distill_actions,
+    resolve_distill_endpoint,
+    should_distill_turn,
+    verify_quote_in_source,
+)
 from .embeddings import LocalOnnxEmbedder
 from .persona import PersonaManager, build_recency_anchor, detect_invariant_conflict
 from .retrieval import ScoredMemory, hybrid_recall
@@ -514,6 +524,62 @@ class AnimaEngine:
             "embedding_active": self.embedder.is_model_cached() and self.config.embedding_enabled,
             "core": core_selected,
             "hits": hits,
+        }
+
+    def get_memory_details(
+        self,
+        memory_ids: list[str],
+        *,
+        conversation_id: str | None = None,
+        enforce_isolation: bool = True,
+    ) -> dict[str, Any]:
+        """渐进式披露第 2/3 层：按 ID 批量展开记忆完整正文、证据与时间戳（带隔离校验）。"""
+        sc, pid, target_scopes, effective_channels = self.resolve_access_policy(
+            conversation_id=conversation_id,
+        )
+        items: list[dict[str, Any]] = []
+        blocked_ids: list[str] = []
+        missing_ids: list[str] = []
+        for raw_id in memory_ids:
+            mid = str(raw_id or "").strip()
+            if not mid:
+                continue
+            rec = self.storage.get_memory(mid)
+            if rec is None:
+                missing_ids.append(mid)
+                continue
+            if enforce_isolation and not self.is_memory_accessible(
+                rec,
+                allowed_scopes=target_scopes,
+                active_persona_id=pid,
+                allowed_channels=effective_channels,
+            ):
+                blocked_ids.append(mid)
+                continue
+            items.append(
+                {
+                    "id": rec.id,
+                    "scope": rec.scope,
+                    "tier": rec.tier,
+                    "channel": rec.channel,
+                    "epistemic_type": rec.epistemic_type,
+                    "confidence": round(rec.confidence, 3),
+                    "importance": round(rec.importance, 3),
+                    "tags": rec.tags,
+                    "evidence": rec.evidence,
+                    "text": rec.text,
+                    "source": rec.source,
+                    "superseded_by": rec.superseded_by,
+                    "created_at": _format_local_time(rec.created_at),
+                    "updated_at": _format_local_time(rec.updated_at),
+                }
+            )
+        return {
+            "scenario": sc,
+            "persona_id": pid,
+            "items": items,
+            "blocked_ids": blocked_ids,
+            "missing_ids": missing_ids,
         }
 
     def backfill_embeddings(self, batch_size: int = 32) -> int:
@@ -1276,6 +1342,17 @@ class AnimaEngine:
             if anchor:
                 parts.append(anchor)
 
+        distill_mode = (self.config.distill_mode or "auto").strip().lower()
+        if (
+            distill_mode in ("host", "agent")
+            and self.config.auto_capture_memories
+            and should_distill_turn(user_input)
+        ):
+            parts.append(
+                "[记忆蒸馏模式=host] 本轮若出现新的稳定事实、偏好、约定或需覆旧的变更，"
+                "请直接调用 anima_save(kind=\"memory\", ...) 蒸馏入库；无高价值新信息则跳过。"
+            )
+
         return "\n\n".join(parts)
 
     def _auto_capture_turn_memories(self, user_input: str, scenario: str, persona_id: str) -> list[str]:
@@ -1370,12 +1447,170 @@ class AnimaEngine:
                 break
         return captured_ids
 
+    def distill_turn_memories(
+        self,
+        user_input: str,
+        *,
+        assistant_output: str | None = None,
+        conversation_id: str | None = None,
+        endpoint_override: DistillEndpoint | None = None,
+        llm_caller: LLMCaller | None = None,
+    ) -> dict[str, Any]:
+        """
+        轻量 LLM 记忆蒸馏（带 L0 门控 + ADD/UPDATE/NOOP 决策 + Tier 0 优雅降级）。
+        无可用模型端点或请求失败时，自动降级回 L0 规则捕获。
+        """
+        if not self.config.auto_capture_memories:
+            return {"mode": "disabled", "created": [], "superseded": []}
+
+        if (self.config.distill_mode or "auto").strip().lower() in ("host", "agent") and endpoint_override is None:
+            return {"mode": "host_delegated", "created": [], "superseded": []}
+
+        cid = (conversation_id or "").strip() or None
+        sc, pid = self.personas.resolve_session_context(
+            self.config.default_scenario,
+            self.config.default_persona,
+            conversation_id=cid,
+            touch=False,
+        )
+
+        if not should_distill_turn(user_input):
+            return {"mode": "gated_skip", "created": [], "superseded": []}
+
+        endpoint = endpoint_override if endpoint_override is not None else resolve_distill_endpoint(self.config)
+        if endpoint is None:
+            ids = self._auto_capture_turn_memories(user_input, sc, pid)
+            return {"mode": "tier0_fallback", "created": ids, "superseded": []}
+
+        recall_res = self.recall(
+            user_input,
+            scenario=sc,
+            persona_id=pid,
+            conversation_id=cid,
+            limit=5,
+            include_core=True,
+            mark_recalled=False,
+        )
+        candidates: dict[str, MemoryRecord] = {}
+        for rec in recall_res["core"]:
+            candidates[rec.id] = rec
+        for h in recall_res["hits"]:
+            candidates[h.record.id] = h.record
+        existing_brief = [
+            {
+                "id": rec.id,
+                "scope": rec.scope,
+                "tier": rec.tier,
+                "text": rec.text,
+            }
+            for rec in candidates.values()
+        ]
+        p_obj = self.storage.get_persona(pid, include_archived=False) if pid and pid != "none" else None
+        callname = p_obj.user_callname.strip() if p_obj and p_obj.user_callname.strip() else "用户"
+
+        sys_prompt, usr_prompt = build_distill_prompts(
+            user_input=user_input,
+            assistant_output=assistant_output,
+            scenario=sc,
+            user_callname=callname,
+            existing_memories=existing_brief,
+        )
+        caller = llm_caller or call_openai_compatible
+        try:
+            raw_reply = caller(endpoint, sys_prompt, usr_prompt, float(self.config.distill_timeout_sec))
+        except Exception:
+            ids = self._auto_capture_turn_memories(user_input, sc, pid)
+            return {"mode": "tier0_fallback_error", "created": ids, "superseded": []}
+
+        actions = parse_distill_actions(raw_reply)
+        created_ids: list[str] = []
+        superseded_ids: list[str] = []
+
+        for act in actions:
+            target_scope = act.scope
+            target_channel: str
+            if sc == "work":
+                if target_scope == "persona":
+                    target_scope = "shared_work"
+                target_channel = "work_protocol"
+            else:
+                if target_scope == "shared_work":
+                    target_scope = "shared_user"
+                if _is_relational_text(act.text) or sc == "rp":
+                    if not pid or pid == "none":
+                        continue
+                    target_scope = "persona"
+                target_channel = "private_relation" if target_scope == "persona" else "default"
+
+            if target_scope == "persona" and (not pid or pid == "none"):
+                continue
+
+            supersede_target: str | None = None
+            target_tier = "temporary" if act.ttl_days else "episodic"
+            if act.action == "UPDATE" and act.target_id and act.target_id in candidates:
+                old_rec = candidates[act.target_id]
+                # 保护 core 记忆不被后台蒸馏直接覆写
+                if old_rec.tier != "core" and old_rec.scope == target_scope:
+                    supersede_target = old_rec.id
+                    if old_rec.tier == "long_term" and not act.ttl_days:
+                        target_tier = "long_term"
+
+            verified_quote, quote_origin = verify_quote_in_source(
+                act.quote, user_input, assistant_output
+            )
+            eff_ep = act.epistemic_type
+            if verified_quote is None:
+                eff_ep = "inference"
+            elif quote_origin == "assistant" and eff_ep == "stated":
+                eff_ep = "inference"
+
+            ev: list[dict[str, Any]] = []
+            if verified_quote:
+                ev_item: dict[str, Any] = {
+                    "type": "distill_quote",
+                    "quote": verified_quote,
+                    "origin": quote_origin,
+                }
+                if cid:
+                    ev_item["conversation_id"] = cid
+                ev.append(ev_item)
+            elif cid:
+                ev.append({"type": "distill_turn", "conversation_id": cid})
+
+            try:
+                rec, status = self.remember(
+                    act.text,
+                    scope=target_scope,
+                    persona_id=pid if target_scope == "persona" else None,
+                    tier=target_tier,
+                    channel=target_channel,
+                    importance=act.importance,
+                    epistemic_type=eff_ep,
+                    evidence=ev,
+                    source="distiller",
+                    supersede_id=supersede_target,
+                    ttl_days=act.ttl_days,
+                )
+                if status == "created":
+                    created_ids.append(rec.id)
+                elif status == "superseded":
+                    superseded_ids.append(rec.id)
+            except Exception:
+                continue
+
+        return {
+            "mode": f"llm:{endpoint.provider}:{endpoint.model}",
+            "created": created_ids,
+            "superseded": superseded_ids,
+        }
+
     def process_turn_end(
         self,
         user_input: str,
         *,
         conversation_id: str | None = None,
         now: float | None = None,
+        run_auto_capture: bool = True,
     ) -> dict[str, Any]:
         """Stop 钩子用：非阻塞快速感知情绪信号并静默捕获高置信度记忆。"""
         now_ts = float(now) if now is not None else time.time()
@@ -1389,7 +1624,7 @@ class AnimaEngine:
         )
         eff_pid = pid if (pid and pid != "none") else "none"
         self.storage.set_state(f"last_turn_at:{eff_pid}", now_ts)
-        captured = self._auto_capture_turn_memories(user_input, sc, pid)
+        captured = self._auto_capture_turn_memories(user_input, sc, pid) if run_auto_capture else []
         if sc == "work" or not pid or pid == "none":
             return {
                 "updated": False,
@@ -1437,6 +1672,13 @@ class AnimaEngine:
             "diary_counts": self.storage.count_diaries(),
             "embedding_model_cached": self.embedder.is_model_cached(),
             "embedding_enabled": self.config.embedding_enabled,
+            "distill": {
+                "mode": self.config.distill_mode,
+                "base_url": self.config.distill_base_url,
+                "model": self.config.distill_model,
+                "has_api_key": bool((self.config.distill_api_key or "").strip()),
+                "auto_capture_memories": self.config.auto_capture_memories,
+            },
             "affect": snap.to_dict() if snap else None,
             "db_path": str(self.config.db_path),
         }

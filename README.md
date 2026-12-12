@@ -60,8 +60,8 @@ Open a new Antigravity conversation (or restart the MCP server) and open **Anima
 ## 30-Second Low-Interruption Setup
 
 Anima Core minimizes confirmation popups out of the box:
-1. **6 Cohesive Tools**: All everyday reads and non-destructive writes are consolidated into **`anima_query`** and **`anima_save`**. Click **Always Allow** once on each (or add them under *Settings → Permission Grants*), while keeping **`anima_forget`** and **`anima_upsert_persona`** protected.
-2. **Hardened `Stop` Hook L0 Capture**: Skips code blocks, Markdown quotes, hypothetical/rhetorical phrases, and prompt-injection/memory-wipe commands; aligns `persona`, `shared_user`, and `shared_work` captures under uniform speaker-attributed quotes (`{speaker}说：「...」`) as `episodic` drafts (`confidence <= 0.70`) with raw quote evidence.
+1. **6 Cohesive Tools**: All everyday reads and non-destructive writes are consolidated into **`anima_query`** (supporting `detail="index"` compact summaries and `mode="detail"` on-demand expansion) and **`anima_save`**. Click **Always Allow** once on each (or add them under *Settings → Permission Grants*), while keeping **`anima_forget`** and **`anima_upsert_persona`** protected.
+2. **5-Mode Adaptive Extraction & Async `Stop` Hook Distillation**: Configurable via `distill_mode` (`auto` | `host` | `local` | `api` | `off`, selectable in the Workbench Overview tab). After a free L0 gate, `auto` dispatches non-blocking background distillation to local Ollama/LM Studio or an OpenAI-compatible API (`ADD`/`UPDATE`/`NOOP` with verbatim quote verification, attribution filtering, optional `ttl_days`, and read-only `core` dedup) and gracefully falls back to hardened L0 capture when offline; `host` delegates distillation directly to the main chat model.
 3. **Hook Mode Shortcuts**: Type `/animacore work`, `/animacore work none`, `/animacore daily <persona_id>`, or `/animacore rp <persona_id>` to switch only the current session with zero permission prompts.
 
 ---
@@ -73,8 +73,9 @@ Anima Core minimizes confirmation popups out of the box:
 - **Roadmap**:
   - [x] Multi-session isolation (`session_states`), hard `work_protocol` channel filtering & SQLite hot backups
   - [x] Epistemic credibility labels, persona revision rollback & cognitive lineage
+  - [x] 5-mode adaptive async distillation (Ollama/LM Studio/API/`host`/L0 fallback) & `anima_query` progressive disclosure
   - [ ] DeepSeek Harness (`dsh`) Cordis plugin adapter
-  - [ ] Optional external small-LLM background consolidation & scheduled check-ins
+  - [ ] Scheduled review & periodic memory consolidation triggers
 
 ---
 

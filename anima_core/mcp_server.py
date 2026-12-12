@@ -22,10 +22,21 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "properties": {
                 "mode": {
                     "type": "string",
-                    "enum": ["recall", "diary", "status", "personas", "candidates", "lineage"],
+                    "enum": ["recall", "detail", "diary", "status", "personas", "candidates", "lineage"],
                     "default": "recall",
                 },
                 "query": {"type": "string", "description": "recall 或 diary 模式下的查询关键词/意图"},
+                "detail": {
+                    "type": "string",
+                    "enum": ["full", "index"],
+                    "default": "full",
+                    "description": "recall 模式下可选 index 返回轻量索引(ID+摘要+时间+可信度)，再用 mode=detail 按 ID 展开",
+                },
+                "memory_ids": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "detail 模式下要展开完整正文与证据的记忆 ID 列表",
+                },
                 "memory_id": {"type": "string", "description": "lineage 模式下要追溯演化历史的目标记忆 ID"},
                 "scope": {
                     "type": "string",
@@ -486,6 +497,28 @@ class AnimaMcpServer:
                     mid, conversation_id=resolved_cid, enforce_isolation=True
                 )
                 return json.dumps(res, ensure_ascii=False, indent=2), None
+            if mode == "detail":
+                resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
+                if warning is not None:
+                    return json.dumps(
+                        {
+                            "blocked": True,
+                            "error": warning["code"].lower(),
+                            "concurrency_warning": warning,
+                            "items": [],
+                        },
+                        ensure_ascii=False,
+                        indent=2,
+                    ), None
+                mids = args.get("memory_ids") or ([args["memory_id"]] if args.get("memory_id") else [])
+                if not mids:
+                    raise ValueError("detail mode requires 'memory_ids'")
+                res = self.engine.get_memory_details(
+                    [str(x) for x in mids],
+                    conversation_id=resolved_cid,
+                    enforce_isolation=True,
+                )
+                return json.dumps(res, ensure_ascii=False, indent=2), None
             return self._dispatch_tool("anima_recall", {"query": args.get("query", ""), **args}, allow_internal=True)
 
         if name == "anima_save":
@@ -644,6 +677,36 @@ class AnimaMcpServer:
                 limit=int(args.get("limit", 6)),
                 mark_recalled=True,
             )
+            detail_level = str(args.get("detail") or "full").strip().lower()
+            if detail_level == "index":
+                payload = {
+                    "scenario": res["scenario"],
+                    "persona_id": res["persona_id"],
+                    "conversation_id": res["conversation_id"],
+                    "detail": "index",
+                    "core": [
+                        {
+                            "id": m.id,
+                            "scope": m.scope,
+                            "epistemic_type": m.epistemic_type,
+                            "summary": m.text[:60] + ("..." if len(m.text) > 60 else ""),
+                        }
+                        for m in res["core"]
+                    ],
+                    "hits": [
+                        {
+                            "id": h.record.id,
+                            "scope": h.record.scope,
+                            "tier": h.record.tier,
+                            "epistemic_type": h.record.epistemic_type,
+                            "confidence": round(h.record.confidence, 3),
+                            "summary": h.record.text[:60] + ("..." if len(h.record.text) > 60 else ""),
+                            "score": round(h.score, 4),
+                        }
+                        for h in res["hits"]
+                    ],
+                }
+                return json.dumps(payload, ensure_ascii=False, indent=2), None
             payload = {
                 "scenario": res["scenario"],
                 "persona_id": res["persona_id"],

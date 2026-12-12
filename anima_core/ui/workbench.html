@@ -465,6 +465,29 @@
         <div id="ov-sessions" class="muted" style="margin-top: 8px; font-size: 12px;"></div>
       </div>
 
+      <div class="card">
+        <h3 data-i18n="ov.distillTitle">记忆提取与蒸馏策略</h3>
+        <div class="row">
+          <span class="inline-field">
+            <label class="muted" data-i18n="ov.distillModeLabel">蒸馏模式：</label>
+            <select id="ov-distill-mode" style="max-width: 340px;">
+              <option value="auto" data-i18n="ov.distillAuto">auto（自动自适应：API → 本机 Ollama/LM Studio → 本地规则）</option>
+              <option value="host" data-i18n="ov.distillHost">host（宿主主模型直馏：对话主模型直接调用 anima_save）</option>
+              <option value="local" data-i18n="ov.distillLocal">local（仅本机服务：自动探测 Ollama / LM Studio）</option>
+              <option value="api" data-i18n="ov.distillApi">api（云端轻量 API：OpenAI 兼容接口）</option>
+              <option value="off" data-i18n="ov.distillOff">off（纯本地 L0 规则：零 LLM 调用）</option>
+            </select>
+          </span>
+          <button id="btn-save-distill" class="primary" data-i18n="ov.distillSave">保存蒸馏设置</button>
+        </div>
+        <div id="ov-distill-endpoint-row" class="row" style="margin-top: 10px;">
+          <input id="ov-distill-url" type="text" data-i18n-placeholder="ov.distillUrlPh" placeholder="Base URL（可选，如 http://127.0.0.1:11434/v1）" style="min-width: 240px; flex: 1;" />
+          <input id="ov-distill-model" type="text" data-i18n-placeholder="ov.distillModelPh" placeholder="模型名（可选，如 qwen2.5:3b）" style="min-width: 170px;" />
+          <input id="ov-distill-key" type="password" data-i18n-placeholder="ov.distillKeyPh" placeholder="API Key（可选）" style="min-width: 170px;" />
+        </div>
+        <div id="ov-distill-hint" class="muted" style="margin-top: 8px; font-size: 12px;" data-i18n="ov.distillHint">host 模式适合不在意主模型 Token 消耗、追求最高蒸馏质量；auto/local 适合后台零打扰省额度。</div>
+      </div>
+
       <div class="grid-3" id="ov-stats"></div>
 
       <div class="card">
@@ -859,6 +882,20 @@
         "ov.scRp": "rp（角色扮演：严格隔离，仅当前人设记忆）",
         "ov.personaLabel": "人设：",
         "ov.apply": "应用切换",
+        "ov.distillTitle": "记忆提取与蒸馏策略",
+        "ov.distillModeLabel": "蒸馏模式：",
+        "ov.distillAuto": "auto（自动自适应：API → 本机 Ollama/LM Studio → 本地规则）",
+        "ov.distillHost": "host（宿主主模型直馏：对话主模型直接调用 anima_save）",
+        "ov.distillLocal": "local（仅本机服务：自动探测 Ollama / LM Studio）",
+        "ov.distillApi": "api（云端轻量 API：OpenAI 兼容接口）",
+        "ov.distillOff": "off（纯本地 L0 规则：零 LLM 调用）",
+        "ov.distillSave": "保存蒸馏设置",
+        "ov.distillUrlPh": "Base URL（可选，如 http://127.0.0.1:11434/v1）",
+        "ov.distillModelPh": "模型名（可选，如 qwen2.5:3b）",
+        "ov.distillKeyPh": "API Key（可选）",
+        "ov.distillKeyKeepPh": "API Key（已保存，留空保持不变）",
+        "ov.distillHint": "host 模式适合不在意主模型 Token 消耗、追求最高蒸馏质量；auto/local 适合后台零打扰省额度。",
+        "ov.distillSaved": "蒸馏设置已保存：{mode}",
         "ov.runtimeTitle": "运行时信息与维护",
         "ov.dbPath": "数据库路径: {path}",
         "ov.backfill": "补全缺失向量 (ONNX)",
@@ -1101,6 +1138,20 @@
         "ov.scRp": "rp (Roleplay: strictly isolated, active persona memories only)",
         "ov.personaLabel": "Persona:",
         "ov.apply": "Apply",
+        "ov.distillTitle": "Memory Extraction & Distillation",
+        "ov.distillModeLabel": "Distill Mode:",
+        "ov.distillAuto": "auto (Adaptive: API -> Local Ollama/LM Studio -> L0 Rules)",
+        "ov.distillHost": "host (Host Main LLM: direct anima_save distillation)",
+        "ov.distillLocal": "local (Local only: auto-probe Ollama / LM Studio)",
+        "ov.distillApi": "api (Cloud lightweight OpenAI-compatible API)",
+        "ov.distillOff": "off (Pure L0 local rules: zero LLM calls)",
+        "ov.distillSave": "Save Distill Settings",
+        "ov.distillUrlPh": "Base URL (optional, e.g. http://127.0.0.1:11434/v1)",
+        "ov.distillModelPh": "Model (optional, e.g. qwen2.5:3b)",
+        "ov.distillKeyPh": "API Key (optional)",
+        "ov.distillKeyKeepPh": "API Key (saved; leave blank to keep)",
+        "ov.distillHint": "host delegates distillation directly to the main chat model; auto/local saves main-model tokens via background extraction.",
+        "ov.distillSaved": "Distill settings saved: {mode}",
         "ov.runtimeTitle": "Runtime & Maintenance",
         "ov.dbPath": "Database path: {path}",
         "ov.backfill": "Backfill Missing Embeddings (ONNX)",
@@ -1640,6 +1691,16 @@
       document.getElementById("ov-scenario").value = st.scenario;
       fillPersonaSelect(document.getElementById("ov-persona"), d.personas, { includeNone: true });
       document.getElementById("ov-persona").value = st.active_persona;
+
+      const dst = st.distill || {};
+      const dstModeSel = document.getElementById("ov-distill-mode");
+      dstModeSel.value = dst.mode || "auto";
+      document.getElementById("ov-distill-url").value = dst.base_url || "";
+      document.getElementById("ov-distill-model").value = dst.model || "";
+      const keyInput = document.getElementById("ov-distill-key");
+      keyInput.value = "";
+      keyInput.placeholder = dst.has_api_key ? t("ov.distillKeyKeepPh") : t("ov.distillKeyPh");
+      syncDistillEndpointVisibility();
 
       const mc = st.memory_counts || {};
       const totalActive = (mc.persona || 0) + (mc.shared_user || 0) + (mc.shared_work || 0);
@@ -2315,6 +2376,30 @@
           ? t("toast.scopeSession", { id: conversation_id.slice(0, 8) })
           : t("toast.scopeGlobal");
         showToast(t("toast.switched", { scope: scopeLabel, scenario, persona: persona_id }));
+        await refreshDashboard();
+      } catch (e) { showToast(e.message, true); }
+    };
+
+    function syncDistillEndpointVisibility() {
+      const m = document.getElementById("ov-distill-mode").value;
+      const row = document.getElementById("ov-distill-endpoint-row");
+      row.style.display = (m === "off" || m === "host") ? "none" : "flex";
+    }
+    document.getElementById("ov-distill-mode").onchange = syncDistillEndpointVisibility;
+
+    document.getElementById("btn-save-distill").onclick = async () => {
+      try {
+        const distill_mode = document.getElementById("ov-distill-mode").value;
+        const distill_base_url = document.getElementById("ov-distill-url").value.trim();
+        const distill_model = document.getElementById("ov-distill-model").value.trim();
+        const distill_api_key = document.getElementById("ov-distill-key").value;
+        await callAction("save_distill_config", {
+          distill_mode,
+          distill_base_url,
+          distill_model,
+          distill_api_key,
+        });
+        showToast(t("ov.distillSaved", { mode: distill_mode }));
         await refreshDashboard();
       } catch (e) { showToast(e.message, true); }
     };

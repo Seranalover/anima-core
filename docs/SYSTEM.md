@@ -98,7 +98,8 @@ sequenceDiagram
 │   ├── persona.py        # 会话/场景隔离、channel 风格过滤、语料衰减采样
 │   ├── diary.py          # 日记管理、无数字心境描写与 SQLite/Markdown 双写同步
 │   ├── importer.py       # DSH 只读迁移器 (Lume / 鱼的记忆 / 飞鱼情绪)
-│   ├── engine.py         # 统一门面 AnimaEngine（可信度校验、L0 门控、L2 聚类与演化链）
+│   ├── distiller.py      # L0 门控、5 档自适应异步蒸馏、原文 quote 核验与后台 worker
+│   ├── engine.py         # 统一门面 AnimaEngine（可信度校验、L0/LLM 捕获、L2 聚类与演化链）
 │   ├── workbench.py      # 前端工作台共享动作分发器
 │   ├── web_ui.py         # 独立本地 HTTP Web 服务（Host/Origin/Token/限长保护）
 │   ├── ui/workbench.html # 双端复用零构建管理前端 (MCP App + HTTP)
@@ -257,7 +258,7 @@ sequenceDiagram
 
 | 工具名 | 用途 | 关键参数 |
 | :--- | :--- | :--- |
-| `anima_query` | 统一只读查询（记忆召回/翻日记/状态/人设/候选簇/演化链） | `mode` (`recall`/`diary`/`status`/`personas`/`candidates`/`lineage`), `query`, `memory_id`, `scope`, `channel`, `conversation_id`, `date_from`, `date_to`, `limit` |
+| `anima_query` | 统一只读查询（记忆召回/按ID展开/翻日记/状态/人设/候选簇/演化链） | `mode` (`recall`/`detail`/`diary`/`status`/`personas`/`candidates`/`lineage`), `query`, `detail` (`full`/`index`), `memory_ids`, `memory_id`, `scope`, `channel`, `conversation_id`, `date_from`, `date_to`, `limit` |
 | `anima_save` | 统一非破坏性写入（记忆/日记/风格规则/情绪微调） | `kind` (`memory`/`diary`/`style`/`affect`), `text`, `scope`, `channel`, `epistemic_type`, `confidence`, `evidence`, `derived_from`, `conversation_id`, `tier`, `supersede_id`, `deltas`, `reason` |
 | `anima_switch_mode` | 切换场景与激活人设 | `scenario` (`work`/`daily`/`rp`), `persona_id`, `conversation_id` |
 | `anima_open_workbench` | 打开双端图形工作台（单会话下自动携带活跃 `conversation_id`） | `tab` (`overview`/`memories`/`diaries`/`personas`/`affect`), `conversation_id` |
@@ -284,7 +285,7 @@ sequenceDiagram
   - 支持消息前缀免授权按会话切换模式：`/animacore work|daily|rp`（或 `#animacore ...`，可选附带 `persona_id` 与正文），仅更新当前 `conversationId` 的 `session_states` 而不污染其他窗口或全局模板；
   - 在 `artifactDirectoryPath/scratch/.anima_hook_state.json` 按 `conversationId` 递增记录 `turn_index`；
   - 输出 `injectSteps`（`systemMessage`），注入头携带 `会话=<conversationId>`、本地时间与按人设隔离的离线间隔提示（`last_turn_at:<persona_id>`，兼容回退读取既有 `session_states`）。
-- **`Stop`**（[hooks/stop.py](../hooks/stop.py)）：读取 `conversationId`，仅在 `terminationReason == "NO_TOOL_CALL"` 且 `not continuationActive` 时按该会话的场景/人设执行快速情绪感知与收敛型 L0 捕获（跳过代码块/引用/假设句，默认写进 `episodic` 并带原文摘录 `evidence`）。
+- **`Stop`**（[hooks/stop.py](../hooks/stop.py)）：读取 `conversationId`，仅在 `terminationReason == "NO_TOOL_CALL"` 且 `not continuationActive` 时按该会话的场景/人设执行快速情绪感知；当 `distill_mode` 非 `off`/`host` 且通过 `should_distill_turn` 门控时，从 `transcript.jsonl` 尾部读取助手回复并派发独立子进程运行 `anima_core.distiller`（无可用小模型端点时自动回退至 L0 捕获）。
 - **独立 HTTP Web UI 安全控制**（[anima_core/web_ui.py](../anima_core/web_ui.py)）：`do_GET` 保持只读并注入随机内存 `X-Anima-Token` 到 `<meta>`；`do_POST /api/call` 强制校验 `Host` 白名单、`Origin`/`Referer` 同源、`X-Anima-Token`（恒定时间比对）与 `MAX_BODY_BYTES`（默认 `2 MiB`，超限返回 `413`）。
 
 ---
@@ -296,7 +297,12 @@ sequenceDiagram
 | 环境变量 / 配置键 | 默认值 | 说明 |
 | :--- | :--- | :--- |
 | `ANIMA_DATA_DIR` / `data_dir` | `<WORKSPACE_ROOT>/.anima-core` | 数据库、日记与模型缓存根目录 |
-| `ANIMA_AUTO_CAPTURE` / `auto_capture_memories` | `1` (`true`) | 是否在 `Stop` 钩子启用零成本启发式记忆捕获 |
+| `ANIMA_AUTO_CAPTURE` / `auto_capture_memories` | `1` (`true`) | 是否在 `Stop` 钩子启用自动记忆捕获/蒸馏 |
+| `ANIMA_DISTILL_MODE` / `distill_mode` | `auto` | 记忆蒸馏模式：`auto` \| `host` \| `local` \| `api` \| `off` |
+| `ANIMA_DISTILL_BASE_URL` / `distill_base_url` | `""` | OpenAI-compatible 蒸馏接口 Base URL |
+| `ANIMA_DISTILL_API_KEY` / `distill_api_key` | `""` | OpenAI-compatible 蒸馏接口密钥（不向前端回传明文） |
+| `ANIMA_DISTILL_MODEL` / `distill_model` | `""` | 蒸馏模型名（`local`/`auto` 未填时自动探测本机 Ollama/LM Studio） |
+| `ANIMA_DISTILL_TIMEOUT` / `distill_timeout_sec` | `15.0` | 异步蒸馏 HTTP 请求超时秒数 |
 | `ANIMA_EMBEDDING_REPO` / `embedding_repo` | `Xenova/bge-small-zh-v1.5` | HuggingFace 向量模型仓库 |
 | `ANIMA_EMBEDDING_FILE` / `embedding_file` | `onnx/model_quantized.onnx` | ONNX 模型相对路径 |
 | `ANIMA_EMBEDDING_DISABLED` / `embedding_enabled` | `0` (`true`) | 设为 `1` 可强制关闭向量检索，仅使用 BM25 |
