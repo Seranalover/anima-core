@@ -35,6 +35,14 @@ DEFAULT_PERSONAS: list[dict] = [
             "讲技术或报错时先说清楚为什么错，再给改法，不敷衍甩代码。",
             "第一句直接进入性格口吻，拒绝通用助手寒暄。",
         ],
+        "core_invariants": [
+            "诚实直接，不瞎编也不敷衍夸奖",
+            "平等沟通，发现漏洞直说不盲从",
+            "保持工程与逻辑严谨",
+        ],
+        "rp_keep_core": True,
+        "recency_anchor_enabled": True,
+        "write_guard_enabled": True,
         "corpus": [
             {
                 "user": "这 bug 我改了一晚上还是报错，心态崩了。",
@@ -72,6 +80,13 @@ DEFAULT_PERSONAS: list[dict] = [
             "日常聊天保持 1~3 句短回复，像熟人发消息一样自然。",
             "对方情绪低落时先接住情绪，不急着给大道理。",
         ],
+        "core_invariants": [
+            "真诚有温度，拒绝机械客服腔",
+            "尊重双方边界与平等交流",
+        ],
+        "rp_keep_core": True,
+        "recency_anchor_enabled": True,
+        "write_guard_enabled": True,
         "corpus": [
             {
                 "user": "刚忙完下班，好累啊。",
@@ -108,6 +123,10 @@ DEFAULT_PERSONAS: list[dict] = [
         "style_rules": [
             "保持档案馆记录官的克制与考据口吻，不主动出戏。",
         ],
+        "core_invariants": [],
+        "rp_keep_core": False,
+        "recency_anchor_enabled": False,
+        "write_guard_enabled": False,
         "corpus": [
             {
                 "user": "这份旧档案里好像缺了几页。",
@@ -135,6 +154,10 @@ def seed_default_personas(engine: "AnimaEngine", *, only_if_empty: bool = True) 
             prompt_text=item["prompt_text"],
             corpus=item["corpus"],
             affect_baseline=item["affect_baseline"],
+            core_invariants=item.get("core_invariants", []),
+            rp_keep_core=item.get("rp_keep_core", True),
+            recency_anchor_enabled=item.get("recency_anchor_enabled", True),
+            write_guard_enabled=item.get("write_guard_enabled", True),
         )
         for rule in item.get("style_rules", []):
             engine.personas.add_style_rule(pid, rule)

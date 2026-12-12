@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+- **Configurable Read-Only Core Invariants & 4-Layer Kernel Stability (Schema v6)**:
+  - Upgraded SQLite schema (`v5 -> v6` with pre-migration native hot backup) to store optional per-persona `core_invariants`, `rp_keep_core`, `recency_anchor_enabled`, and `write_guard_enabled`, with full `persona_revisions` snapshot and `rollback_persona` support.
+  - **Top-Pinned Contract + `rp` Meta-Framing (`persona.py`)**: Pins non-empty `core_invariants` at the top of `build_contract_prompt` in `work`/`daily` and in `rp` when `rp_keep_core=true` using `〔戏中戏契约〕` meta-framing; pure-immersion characters can disable it via `rp_keep_core=false` or `core_invariants=[]`.
+  - **Turn-End Recency Anchor (`engine.py`)**: Appends a compact one-line `[内核锚点: ...]` (up to 4 invariants, truncated at 16 chars each) at the end of `build_turn_context` to counter long-context drift.
+  - **Symmetric Invariant Write Guard (`persona.py` / `engine.py`)**: Adds mechanism-neutral `detect_invariant_conflict` checks to `add_style_rule` and `remember(scope="persona")` (including `Stop` hook auto-captures), blocking rules or memories that directly negate configured invariants while remaining transparent when no invariants are set.
+  - **MCP, Presets & Workbench**: Added the 4 optional parameters to `anima_upsert_persona`; added starter examples (`aria-mentor` and `momo-daily` with invariants + `rp_keep_core=true`; `nox-chronicle` with `core_invariants=[]` and `rp_keep_core=false`); added bilingual Workbench Persona editor fields and live assertions.
+
 ### Fixed & Improved
 - **Workbench Diary JSON Serialization**: Convert `md_path` (`pathlib.Path`) to `str` in `write_diary` and `update_diary` workbench responses, fixing `Object of type WindowsPath is not JSON serializable` on Windows when saving or editing diaries.
 - **Unified `Stop` Hook L0 Capture Across Scopes**:

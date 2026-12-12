@@ -14,7 +14,7 @@ from .affect import AffectEngine, AffectSnapshot
 from .config import AnimaConfig
 from .diary import DiaryManager
 from .embeddings import LocalOnnxEmbedder
-from .persona import PersonaManager
+from .persona import PersonaManager, build_recency_anchor, detect_invariant_conflict
 from .retrieval import ScoredMemory, hybrid_recall
 from .storage import (
     VALID_CHANNELS,
@@ -42,7 +42,7 @@ SCENARIO_SCOPES: dict[str, list[str]] = {
 }
 
 _SHARED_RELATIONAL_GUARD_RE = re.compile(
-    r"我们|跟我|让我|对我|把我|给我|要我|问我|和我|陪我|嫌我|试我|离开我|喜欢我|爱我|哄我|逗我|现在的我|这样的我|是我自己|我自己"
+    r"我们|跟我|让我|对我|把我|给我|要我|问我|和我|陪我|嫌我|试我|离开我|喜欢我|爱我|哄我|逗我|顺从我|服从我|迎合我|顺着我|听我的|现在的我|这样的我|是我自己|我自己"
 )
 _SHARED_RELATIONAL_GUARD_EN_RE = re.compile(
     r"\b(?:"
@@ -292,6 +292,12 @@ class AnimaEngine:
         )
         if scope == "persona" and (not active_pid or active_pid == "none"):
             raise ValueError("scope='persona' 需要指定有效 persona_id（或先激活非 none 人设）")
+        if scope == "persona":
+            persona_obj = self.storage.get_persona(active_pid, include_archived=True)
+            if persona_obj is not None and persona_obj.write_guard_enabled and persona_obj.core_invariants:
+                conflict = detect_invariant_conflict(persona_obj.core_invariants, clean)
+                if conflict:
+                    raise ValueError(f"记忆写入被内核守卫拦截：{conflict}")
         if (
             not allow_relational
             and scope in ("shared_user", "shared_work")
@@ -925,11 +931,35 @@ class AnimaEngine:
         user_callname: str = "",
         user_pronoun: str = "他",
         self_pronoun: str = "我",
+        core_invariants: list[str] | None = None,
+        rp_keep_core: bool | None = None,
+        recency_anchor_enabled: bool | None = None,
+        write_guard_enabled: bool | None = None,
         sync_memories: bool = False,
     ) -> PersonaProfile:
         pid = persona_id.strip()
         old_prof = self.storage.get_persona(pid, include_archived=True)
         old_callname = old_prof.user_callname if old_prof else ""
+        resolved_invariants = (
+            [str(x).strip() for x in core_invariants if str(x or "").strip()]
+            if core_invariants is not None
+            else (list(old_prof.core_invariants) if old_prof else [])
+        )
+        resolved_rp_keep = (
+            bool(rp_keep_core)
+            if rp_keep_core is not None
+            else (bool(old_prof.rp_keep_core) if old_prof else True)
+        )
+        resolved_recency = (
+            bool(recency_anchor_enabled)
+            if recency_anchor_enabled is not None
+            else (bool(old_prof.recency_anchor_enabled) if old_prof else True)
+        )
+        resolved_guard = (
+            bool(write_guard_enabled)
+            if write_guard_enabled is not None
+            else (bool(old_prof.write_guard_enabled) if old_prof else True)
+        )
         prof = PersonaProfile(
             persona_id=pid,
             display_name=display_name.strip(),
@@ -940,6 +970,10 @@ class AnimaEngine:
             user_callname=user_callname.strip(),
             user_pronoun=user_pronoun.strip() or "他",
             self_pronoun=self_pronoun.strip() or "我",
+            core_invariants=resolved_invariants,
+            rp_keep_core=resolved_rp_keep,
+            recency_anchor_enabled=resolved_recency,
+            write_guard_enabled=resolved_guard,
         )
         self.storage.upsert_persona(prof)
         if sync_memories:
@@ -1171,6 +1205,9 @@ class AnimaEngine:
                 )
                 if sample_str:
                     parts.append(f"【参考口吻示例（勿当当前事实）】\n{sample_str}")
+            anchor = build_recency_anchor(persona, sc)
+            if anchor:
+                parts.append(anchor)
 
         return "\n\n".join(parts)
 

@@ -600,6 +600,24 @@
           <label data-i18n="per.promptLabel">人设卡正文 (promptText)</label>
           <textarea id="per-prompt" style="min-height: 180px;"></textarea>
         </div>
+        <div class="field">
+          <label data-i18n="per.invariantsLabel">只读内核 / 骨相（每行一条，留空表示不锁定）</label>
+          <textarea id="per-invariants" style="min-height: 82px;" data-i18n-placeholder="per.invariantsPlaceholder" placeholder="例如：&#10;诚实不盲从，不敷衍夸奖&#10;平等交流，发现漏洞直说"></textarea>
+        </div>
+        <div class="row" style="gap: 14px; flex-wrap: wrap; margin-bottom: 10px;">
+          <label class="row muted" style="gap: 6px; font-size: 12px;">
+            <input id="per-rp-keep-core" type="checkbox" checked />
+            <span data-i18n="per.rpKeepCore">RP 模式保留戏中戏内核（关闭=纯沉浸扮演）</span>
+          </label>
+          <label class="row muted" style="gap: 6px; font-size: 12px;">
+            <input id="per-recency-anchor" type="checkbox" checked />
+            <span data-i18n="per.recencyAnchor">启用每轮尾部防稀释锚点</span>
+          </label>
+          <label class="row muted" style="gap: 6px; font-size: 12px;">
+            <input id="per-write-guard" type="checkbox" checked />
+            <span data-i18n="per.writeGuard">启用内核冲突写入守卫</span>
+          </label>
+        </div>
         <div class="row">
           <button id="btn-save-persona" class="primary" data-i18n="per.saveBtn">保存人设资料</button>
           <label class="row muted" style="gap: 6px; font-size: 12px;">
@@ -936,6 +954,11 @@
         "per.selfPronounLabel": "它自称什么（我 / 本小姐...）",
         "per.selfPronounPlaceholder": "我",
         "per.promptLabel": "人设卡正文 (promptText)",
+        "per.invariantsLabel": "只读内核 / 骨相（每行一条，留空表示不锁定）",
+        "per.invariantsPlaceholder": "例如：\n诚实不盲从，不敷衍夸奖\n平等交流，发现漏洞直说",
+        "per.rpKeepCore": "RP 模式保留戏中戏内核（关闭=纯沉浸扮演）",
+        "per.recencyAnchor": "启用每轮尾部防稀释锚点",
+        "per.writeGuard": "启用内核冲突写入守卫",
         "per.saveBtn": "保存人设资料",
         "per.syncMemories": "顺手同步该角色已有自动记忆的说话人前缀（如改为「大木头说：…」）",
         "per.styleTitle": "习得风格约定 (style_rules)",
@@ -1173,6 +1196,11 @@
         "per.selfPronounLabel": "Self-pronoun (I / me...)",
         "per.selfPronounPlaceholder": "I",
         "per.promptLabel": "Persona Prompt (promptText)",
+        "per.invariantsLabel": "Read-Only Core Invariants (one per line, leave empty to disable)",
+        "per.invariantsPlaceholder": "Example:\nBe honest and never sycophantic\nTreat user as equal and push back on flaws",
+        "per.rpKeepCore": "Keep core meta-frame in RP mode (off = pure immersion)",
+        "per.recencyAnchor": "Enable compact recency anchor per turn",
+        "per.writeGuard": "Enable invariant conflict write guard",
         "per.saveBtn": "Save Persona",
         "per.syncMemories": "Sync speaker prefix on existing auto-captured memories for this persona",
         "per.styleTitle": "Learned Style Rules (style_rules)",
@@ -2059,6 +2087,10 @@
       document.getElementById("per-user-pronoun").value = p.user_pronoun || "他";
       document.getElementById("per-self-pronoun").value = p.self_pronoun || "我";
       document.getElementById("per-prompt").value = p.prompt_text;
+      document.getElementById("per-invariants").value = (p.core_invariants || []).join("\n");
+      document.getElementById("per-rp-keep-core").checked = p.rp_keep_core !== false;
+      document.getElementById("per-recency-anchor").checked = p.recency_anchor_enabled !== false;
+      document.getElementById("per-write-guard").checked = p.write_guard_enabled !== false;
 
       const styleEl = document.getElementById("style-list");
       styleEl.innerHTML = "";
@@ -2423,6 +2455,10 @@
       document.getElementById("per-user-pronoun").value = state.lang === "en" ? "they" : "他";
       document.getElementById("per-self-pronoun").value = state.lang === "en" ? "I" : "我";
       document.getElementById("per-prompt").value = "";
+      document.getElementById("per-invariants").value = "";
+      document.getElementById("per-rp-keep-core").checked = true;
+      document.getElementById("per-recency-anchor").checked = true;
+      document.getElementById("per-write-guard").checked = true;
       document.getElementById("style-list").innerHTML = "";
       document.getElementById("pin-list").innerHTML = "";
     };
@@ -2436,6 +2472,14 @@
         const user_pronoun = document.getElementById("per-user-pronoun").value.trim() || (state.lang === "en" ? "they" : "他");
         const self_pronoun = document.getElementById("per-self-pronoun").value.trim() || (state.lang === "en" ? "I" : "我");
         const prompt_text = document.getElementById("per-prompt").value.trim();
+        const core_invariants = document
+          .getElementById("per-invariants")
+          .value.split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const rp_keep_core = document.getElementById("per-rp-keep-core").checked;
+        const recency_anchor_enabled = document.getElementById("per-recency-anchor").checked;
+        const write_guard_enabled = document.getElementById("per-write-guard").checked;
         const sync_memories = document.getElementById("per-sync-memories").checked;
         if (!persona_id || !display_name || !prompt_text) {
           return showToast(t("toast.perRequired"), true);
@@ -2448,6 +2492,10 @@
           user_callname,
           user_pronoun,
           self_pronoun,
+          core_invariants,
+          rp_keep_core,
+          recency_anchor_enabled,
+          write_guard_enabled,
           sync_memories,
           prompt_text,
           corpus: existing ? existing.corpus : [],

@@ -21,7 +21,18 @@ VALID_TIERS = frozenset({"core", "long_term", "episodic", "temporary"})
 VALID_SCENARIOS = frozenset({"daily", "rp", "work"})
 VALID_CHANNELS = frozenset({"default", "work_protocol", "private_relation"})
 VALID_EPISTEMIC_TYPES = frozenset({"stated", "agreement", "inference", "belief", "unknown"})
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
+
+
+def _normalize_invariants(items: Any) -> list[str]:
+    if not isinstance(items, (list, tuple)):
+        return []
+    out: list[str] = []
+    for item in items:
+        s = str(item or "").strip()
+        if s and s not in out:
+            out.append(s)
+    return out
 
 _T = TypeVar("_T")
 
@@ -77,6 +88,10 @@ class PersonaProfile:
     user_callname: str = ""
     user_pronoun: str = "他"
     self_pronoun: str = "我"
+    core_invariants: list[str] = field(default_factory=list)
+    rp_keep_core: bool = True
+    recency_anchor_enabled: bool = True
+    write_guard_enabled: bool = True
 
 
 @dataclass
@@ -246,7 +261,11 @@ class AnimaStorage:
                 archived INTEGER NOT NULL DEFAULT 0,
                 user_callname TEXT NOT NULL DEFAULT '',
                 user_pronoun TEXT NOT NULL DEFAULT '他',
-                self_pronoun TEXT NOT NULL DEFAULT '我'
+                self_pronoun TEXT NOT NULL DEFAULT '我',
+                core_invariants_json TEXT NOT NULL DEFAULT '[]',
+                rp_keep_core INTEGER NOT NULL DEFAULT 1,
+                recency_anchor_enabled INTEGER NOT NULL DEFAULT 1,
+                write_guard_enabled INTEGER NOT NULL DEFAULT 1
             );
 
             CREATE TABLE IF NOT EXISTS persona_revisions (
@@ -347,8 +366,21 @@ class AnimaStorage:
                 or "user_pronoun" not in persona_cols
                 or "self_pronoun" not in persona_cols
             )
+            needs_v6 = (
+                "core_invariants_json" not in persona_cols
+                or "rp_keep_core" not in persona_cols
+                or "recency_anchor_enabled" not in persona_cols
+                or "write_guard_enabled" not in persona_cols
+            )
 
-            if not needs_v2 and not needs_v3 and not needs_v4 and not needs_v5 and cur_ver >= SCHEMA_VERSION:
+            if (
+                not needs_v2
+                and not needs_v3
+                and not needs_v4
+                and not needs_v5
+                and not needs_v6
+                and cur_ver >= SCHEMA_VERSION
+            ):
                 return
 
             has_existing_data = False
@@ -357,7 +389,7 @@ class AnimaStorage:
                     has_existing_data = True
                     break
 
-            if needs_v2 or needs_v3 or needs_v4 or needs_v5:
+            if needs_v2 or needs_v3 or needs_v4 or needs_v5 or needs_v6:
                 if has_existing_data:
                     try:
                         self.backup_to(label=f"pre_v{SCHEMA_VERSION}")
@@ -381,6 +413,22 @@ class AnimaStorage:
                     if "self_pronoun" not in self._table_columns("personas"):
                         self.conn.execute(
                             "ALTER TABLE personas ADD COLUMN self_pronoun TEXT NOT NULL DEFAULT '我'"
+                        )
+                    if "core_invariants_json" not in self._table_columns("personas"):
+                        self.conn.execute(
+                            "ALTER TABLE personas ADD COLUMN core_invariants_json TEXT NOT NULL DEFAULT '[]'"
+                        )
+                    if "rp_keep_core" not in self._table_columns("personas"):
+                        self.conn.execute(
+                            "ALTER TABLE personas ADD COLUMN rp_keep_core INTEGER NOT NULL DEFAULT 1"
+                        )
+                    if "recency_anchor_enabled" not in self._table_columns("personas"):
+                        self.conn.execute(
+                            "ALTER TABLE personas ADD COLUMN recency_anchor_enabled INTEGER NOT NULL DEFAULT 1"
+                        )
+                    if "write_guard_enabled" not in self._table_columns("personas"):
+                        self.conn.execute(
+                            "ALTER TABLE personas ADD COLUMN write_guard_enabled INTEGER NOT NULL DEFAULT 1"
                         )
                     if needs_mem_channel and "channel" not in self._table_columns("memories"):
                         self.conn.execute(
@@ -1117,6 +1165,21 @@ class AnimaStorage:
         user_callname = row["user_callname"] if "user_callname" in keys and row["user_callname"] else ""
         user_pronoun = row["user_pronoun"] if "user_pronoun" in keys and row["user_pronoun"] else "他"
         self_pronoun = row["self_pronoun"] if "self_pronoun" in keys and row["self_pronoun"] else "我"
+        try:
+            raw_inv = json.loads(row["core_invariants_json"] or "[]") if "core_invariants_json" in keys else []
+        except Exception:
+            raw_inv = []
+        rp_keep_core = bool(row["rp_keep_core"]) if "rp_keep_core" in keys and row["rp_keep_core"] is not None else True
+        recency_anchor_enabled = (
+            bool(row["recency_anchor_enabled"])
+            if "recency_anchor_enabled" in keys and row["recency_anchor_enabled"] is not None
+            else True
+        )
+        write_guard_enabled = (
+            bool(row["write_guard_enabled"])
+            if "write_guard_enabled" in keys and row["write_guard_enabled"] is not None
+            else True
+        )
         return PersonaProfile(
             persona_id=row["persona_id"],
             display_name=row["display_name"],
@@ -1130,6 +1193,10 @@ class AnimaStorage:
             user_callname=str(user_callname),
             user_pronoun=str(user_pronoun),
             self_pronoun=str(self_pronoun),
+            core_invariants=_normalize_invariants(raw_inv),
+            rp_keep_core=rp_keep_core,
+            recency_anchor_enabled=recency_anchor_enabled,
+            write_guard_enabled=write_guard_enabled,
         )
 
     def _create_persona_revision_in_tx(
@@ -1163,6 +1230,10 @@ class AnimaStorage:
                 "user_callname": persona.user_callname,
                 "user_pronoun": persona.user_pronoun,
                 "self_pronoun": persona.self_pronoun,
+                "core_invariants": list(persona.core_invariants),
+                "rp_keep_core": bool(persona.rp_keep_core),
+                "recency_anchor_enabled": bool(persona.recency_anchor_enabled),
+                "write_guard_enabled": bool(persona.write_guard_enabled),
             },
             "style_rules": style_rules,
             "core_memories": [
@@ -1278,6 +1349,10 @@ class AnimaStorage:
         archived_int = int(bool(persona.archived))
         corpus_s = json.dumps(persona.corpus, ensure_ascii=False)
         baseline_s = json.dumps(persona.affect_baseline, ensure_ascii=False)
+        invariants_s = json.dumps(_normalize_invariants(persona.core_invariants), ensure_ascii=False)
+        rp_keep_int = int(bool(persona.rp_keep_core))
+        recency_int = int(bool(persona.recency_anchor_enabled))
+        guard_int = int(bool(persona.write_guard_enabled))
 
         with self.transaction():
             existing = self.get_persona(persona.persona_id, include_archived=True)
@@ -1292,8 +1367,9 @@ class AnimaStorage:
                 INSERT INTO personas (
                     persona_id, display_name, description, prompt_text,
                     corpus_json, affect_baseline_json, created_at, updated_at, archived,
-                    user_callname, user_pronoun, self_pronoun
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    user_callname, user_pronoun, self_pronoun,
+                    core_invariants_json, rp_keep_core, recency_anchor_enabled, write_guard_enabled
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(persona_id) DO UPDATE SET
                     display_name = excluded.display_name,
                     description = excluded.description,
@@ -1304,7 +1380,11 @@ class AnimaStorage:
                     archived = excluded.archived,
                     user_callname = excluded.user_callname,
                     user_pronoun = excluded.user_pronoun,
-                    self_pronoun = excluded.self_pronoun
+                    self_pronoun = excluded.self_pronoun,
+                    core_invariants_json = excluded.core_invariants_json,
+                    rp_keep_core = excluded.rp_keep_core,
+                    recency_anchor_enabled = excluded.recency_anchor_enabled,
+                    write_guard_enabled = excluded.write_guard_enabled
                 """,
                 (
                     persona.persona_id,
@@ -1319,6 +1399,10 @@ class AnimaStorage:
                     persona.user_callname.strip(),
                     persona.user_pronoun.strip() or "他",
                     persona.self_pronoun.strip() or "我",
+                    invariants_s,
+                    rp_keep_int,
+                    recency_int,
+                    guard_int,
                 ),
             )
 
@@ -1449,8 +1533,9 @@ class AnimaStorage:
                 INSERT INTO personas (
                     persona_id, display_name, description, prompt_text,
                     corpus_json, affect_baseline_json, created_at, updated_at, archived,
-                    user_callname, user_pronoun, self_pronoun
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+                    user_callname, user_pronoun, self_pronoun,
+                    core_invariants_json, rp_keep_core, recency_anchor_enabled, write_guard_enabled
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(persona_id) DO UPDATE SET
                     display_name = excluded.display_name,
                     description = excluded.description,
@@ -1461,7 +1546,11 @@ class AnimaStorage:
                     archived = 0,
                     user_callname = excluded.user_callname,
                     user_pronoun = excluded.user_pronoun,
-                    self_pronoun = excluded.self_pronoun
+                    self_pronoun = excluded.self_pronoun,
+                    core_invariants_json = excluded.core_invariants_json,
+                    rp_keep_core = excluded.rp_keep_core,
+                    recency_anchor_enabled = excluded.recency_anchor_enabled,
+                    write_guard_enabled = excluded.write_guard_enabled
                 """,
                 (
                     persona_id,
@@ -1475,6 +1564,10 @@ class AnimaStorage:
                     str(p_data.get("user_callname") or ""),
                     str(p_data.get("user_pronoun") or "他"),
                     str(p_data.get("self_pronoun") or "我"),
+                    json.dumps(_normalize_invariants(p_data.get("core_invariants") or []), ensure_ascii=False),
+                    int(bool(p_data.get("rp_keep_core", True))),
+                    int(bool(p_data.get("recency_anchor_enabled", True))),
+                    int(bool(p_data.get("write_guard_enabled", True))),
                 ),
             )
 

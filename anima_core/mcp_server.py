@@ -188,6 +188,23 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                     "type": "string",
                     "description": "可选：角色自称（如 我 / 本小姐），默认 我",
                 },
+                "core_invariants": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "可选：只读内核原则（骨相），切换场景时置顶保护；留空表示不锁定内核",
+                },
+                "rp_keep_core": {
+                    "type": "boolean",
+                    "description": "可选：rp 模式下是否保留双层戏中戏内核（true=保留骨相，false=纯沉浸扮演），默认 true",
+                },
+                "recency_anchor_enabled": {
+                    "type": "boolean",
+                    "description": "可选：是否在每轮末尾附带紧凑防稀释内核锚点，默认 true",
+                },
+                "write_guard_enabled": {
+                    "type": "boolean",
+                    "description": "可选：是否开启内核冲突写入守卫（拦截自相矛盾的风格/记忆规则），默认 true",
+                },
                 "sync_memories": {
                     "type": "boolean",
                     "default": False,
@@ -915,6 +932,10 @@ class AnimaMcpServer:
                 user_callname=args.get("user_callname", old_prof.user_callname if old_prof else ""),
                 user_pronoun=args.get("user_pronoun", old_prof.user_pronoun if old_prof else "他"),
                 self_pronoun=args.get("self_pronoun", old_prof.self_pronoun if old_prof else "我"),
+                core_invariants=args.get("core_invariants"),
+                rp_keep_core=args.get("rp_keep_core"),
+                recency_anchor_enabled=args.get("recency_anchor_enabled"),
+                write_guard_enabled=args.get("write_guard_enabled"),
                 sync_memories=bool(args.get("sync_memories", False)),
             )
             activated = None

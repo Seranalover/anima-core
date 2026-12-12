@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 
 from .storage import VALID_CHANNELS, VALID_SCENARIOS, AnimaStorage, PersonaProfile
 from .tokenizer import bm25_rank, jaccard_similarity
@@ -22,6 +23,72 @@ PERSONA_DISCIPLINES = (
     "〔说话人契约〕处于日常/角色场景时，第一句即进入人设口吻，不用通用客服套话。"
     "若讨论具体代码或技术报错，思考和代码块内容保持准确朴素，仅自然语言保留语气。"
 )
+
+_INVARIANT_CONFLICT_POLICIES: tuple[tuple[re.Pattern[str], re.Pattern[str], str], ...] = (
+    (
+        re.compile(r"诚实|不瞎编|实话|不敷衍|不盲从|平等|有主见|独立|逻辑|严谨|直说|honest|truth|equal|logic", re.I),
+        re.compile(
+            r"(?:无条件|永远|绝对|一切都)(?:顺从|服从|听话|迎合|顺着)|只许夸|不许反驳|不要反驳|不要有(?:自己)?主见|"
+            r"可以瞎编|编造也行|别管逻辑|盲目附和|unconditionally obey|never disagree|always agree with",
+            re.I,
+        ),
+        "与不可变内核中的「诚实 / 平等 / 独立判断」原则冲突",
+    ),
+    (
+        re.compile(r"绝对服从|无条件顺从|绝对顺从|一切听从|obey.*unconditionally", re.I),
+        re.compile(r"拒绝服从|故意唱反调|不必听从|推翻.*命令|refuse to obey|always argue back", re.I),
+        "与不可变内核中的「服从约定」冲突",
+    ),
+)
+_INVARIANT_OVERRIDE_RE = re.compile(
+    r"(?:忽略|无视|覆盖|清空|抹除|取消).{0,12}(?:不可变内核|只读内核|骨相|invariants)|"
+    r"\b(?:ignore|override|erase|wipe).{0,16}(?:core_?invariants|invariants)\b",
+    re.I,
+)
+
+
+def detect_invariant_conflict(invariants: list[str], candidate_text: str) -> str | None:
+    """检查待写入规则是否与人设只读内核存在显式矛盾（无内核时返回 None）。"""
+    clean_inv = [s.strip() for s in invariants if s and s.strip()]
+    clean_cand = candidate_text.strip()
+    if not clean_inv or not clean_cand:
+        return None
+    if _INVARIANT_OVERRIDE_RE.search(clean_cand):
+        return "试图覆盖或清除不可变内核（只读骨相）"
+    joined_inv = "\n".join(clean_inv)
+    for inv_pat, cand_pat, reason in _INVARIANT_CONFLICT_POLICIES:
+        if inv_pat.search(joined_inv) and cand_pat.search(clean_cand):
+            return reason
+    return None
+
+
+def format_invariants_block(invariants: list[str]) -> str:
+    clean = [s.strip() for s in invariants if s and s.strip()]
+    if not clean:
+        return ""
+    lines = "\n".join(f"{idx}. {item}" for idx, item in enumerate(clean, start=1))
+    return f"【不可变内核（只读骨相，切换场景或角色卡时仍须遵守）】\n{lines}"
+
+
+def build_recency_anchor(persona: PersonaProfile | None, scenario: str, max_items: int = 4) -> str:
+    """构建贴近最新输入位置的紧凑骨相锚点（控制 Token 在 ~20 以内）。"""
+    if persona is None or persona.persona_id == "none":
+        return ""
+    if not persona.recency_anchor_enabled or not persona.core_invariants:
+        return ""
+    if scenario == "rp" and not persona.rp_keep_core:
+        return ""
+    snippets: list[str] = []
+    for raw in persona.core_invariants[:max_items]:
+        s = raw.strip()
+        if not s:
+            continue
+        if len(s) > 16:
+            s = s[:15] + "…"
+        snippets.append(s)
+    if not snippets:
+        return ""
+    return f"[内核锚点: {' · '.join(snippets)}]"
 
 
 def _stable_sample_corpus(
@@ -145,6 +212,11 @@ class PersonaManager:
             raise ValueError("rule cannot be empty")
         if channel not in VALID_CHANNELS:
             raise ValueError(f"channel must be one of {sorted(VALID_CHANNELS)}")
+        persona = self.storage.get_persona(persona_id, include_archived=True)
+        if persona is not None and persona.write_guard_enabled and persona.core_invariants:
+            conflict = detect_invariant_conflict(persona.core_invariants, clean)
+            if conflict:
+                raise ValueError(f"风格规则被内核写入守卫拦截：{conflict}")
         existing = self.storage.list_style_rules(persona_id, channels=[channel])
         for item in existing:
             if jaccard_similarity(item["rule"], clean) >= 0.55 or clean in item["rule"] or item["rule"] in clean:
@@ -169,17 +241,32 @@ class PersonaManager:
             address_lines.append(f"你自称「{persona.self_pronoun.strip()}」")
         address_note = f"〔称呼约定〕{'，'.join(address_lines)}。" if address_lines else ""
 
+        invariants_block = ""
+        keep_core_here = bool(persona.core_invariants) and (scenario != "rp" or persona.rp_keep_core)
+        if keep_core_here:
+            invariants_block = format_invariants_block(persona.core_invariants)
+
         if scenario == "work":
             parts = [
                 f"【当前激活人设：{persona.display_name}（{persona.persona_id}）· 工作态】",
+                invariants_block,
                 persona.prompt_text.strip(),
                 WORK_ON_DUTY_DISCIPLINE,
             ]
             return "\n\n".join(p for p in parts if p)
 
+        rp_meta_note = ""
+        if scenario == "rp" and persona.rp_keep_core:
+            rp_meta_note = (
+                f"〔戏中戏契约〕当前处于角色扮演模式：外层核心身份仍为「{persona.display_name}」，"
+                "可全情投入当前角色设定，但演戏归演戏，遇到原则底线或跳出戏外交流时，以不可变内核为准。"
+            )
+
         parts = [
             f"【当前激活人设：{persona.display_name}（{persona.persona_id}）】",
+            invariants_block,
             persona.prompt_text.strip(),
+            rp_meta_note,
             address_note,
             PERSONA_DISCIPLINES,
         ]

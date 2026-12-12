@@ -142,12 +142,12 @@ sequenceDiagram
 
 ### 4.1 多作用域、通道隔离、可信度与分层存储（`storage.py`）
 
-数据库开启 `PRAGMA journal_mode=WAL`、`PRAGMA synchronous=NORMAL`、`PRAGMA busy_timeout=15000` 与 `PRAGMA foreign_keys=ON`（Schema v5，升级前自动执行 `sqlite3.Connection.backup()` 一致性热备并做 `integrity_check`，**备份失败则立即中止迁移**），包含 **9 张表**：
+数据库开启 `PRAGMA journal_mode=WAL`、`PRAGMA synchronous=NORMAL`、`PRAGMA busy_timeout=15000` 与 `PRAGMA foreign_keys=ON`（Schema v6，升级前自动执行 `sqlite3.Connection.backup()` 一致性热备并做 `integrity_check`，**备份失败则立即中止迁移**），包含 **9 张表**：
 
 | 表名 | 作用 | 关键字段 |
 | :--- | :--- | :--- |
 | `memories` | 记忆条目、可信度与向量 | `id`, `scope`, `persona_id`, `tier`, `channel`, `text`, `tags_json`, `importance`, `confidence`, `epistemic_type`, `evidence_json`, `expires_at`, `archived`, `superseded_by`, `embedding` |
-| `personas` | 角色卡与情绪基线 | `persona_id`, `display_name`, `description`, `prompt_text`, `corpus_json`, `affect_baseline_json`, `archived` |
+| `personas` | 角色卡、只读内核与情绪基线 | `persona_id`, `display_name`, `description`, `prompt_text`, `corpus_json`, `affect_baseline_json`, `core_invariants_json`, `rp_keep_core`, `recency_anchor_enabled`, `write_guard_enabled`, `archived` |
 | `persona_revisions` | 人设全量版本快照 | `rev_id`, `persona_id`, `version`, `snapshot_json`（含人设/风格规则/`core`记忆正文）, `change_reason`, `source`, `created_at` |
 | `style_rules` | 习得风格约定 | `id`, `persona_id`, `rule`, `channel`, `created_at` |
 | `corpus_pins` | 用户认可的高质量回复样本 | `id`, `persona_id`, `user_text`, `assistant_text`, `created_at` |
@@ -229,6 +229,11 @@ sequenceDiagram
   - `SessionStart` 注入人设卡完整契约与说话人纪律；
   - `PreInvocation` 动态按相关性选出风格规则（新规则写入时若与旧规则 `jaccard >= 0.55` 或存在包含关系，则原地替换旧规则避免堆叠）；
   - 少样本对话语料（`corpus_pins` 优先，其次确定性采样 `persona.corpus`）按对话轮次 `turn_index` 从 3 条线性衰减至 1 条，并在前 4 轮内提供参考，防止长对话上下文膨胀。
+- **可配置只读内核（骨相）四层稳态机制（机制中立，默认留空即关闭）**：
+  1. **契约首部置顶（`core_invariants`）**：非空时通过 `format_invariants_block()` 置顶注入 `build_contract_prompt()`（覆盖 `work`/`daily` 以及开启 `rp_keep_core` 的 `rp`）；
+  2. **`rp` 戏中戏契约（`rp_keep_core`，默认 `true`）**：在 `rp` 模式下注入 `〔戏中戏契约〕` 元框架，将“扮演角色表现”与“保留底层原则”分层；设为 `false` 时，在 `rp` 模式下跳过内核块、元框架与轮尾锚点，保留纯沉浸角色扮演；
+  3. **轮尾近因锚点（`recency_anchor_enabled`，默认 `true`）**：当内核激活时，通过 `build_recency_anchor()` 在 `build_turn_context()` 末尾追加单行紧凑锚点 `[内核锚点: ...]`（最多 4 条，每条截断至 16 字）；
+  4. **写入期对称冲突护栏（`write_guard_enabled`，默认 `true`）**：`add_style_rule()` 与 `AnimaEngine.remember(scope="persona", ...)`（覆盖 `Stop` 钩子自动捕获）在写入前调用 `detect_invariant_conflict()` 对称校验是否直接反转或否定已配置内核（不预设具体价值观词表，留空 `core_invariants` 即不拦截）。
 
 ### 4.5 日记本、工作记录分工与双端工作台（`diary.py` / `workbench.py`）
 
@@ -256,7 +261,7 @@ sequenceDiagram
 | `anima_save` | 统一非破坏性写入（记忆/日记/风格规则/情绪微调） | `kind` (`memory`/`diary`/`style`/`affect`), `text`, `scope`, `channel`, `epistemic_type`, `confidence`, `evidence`, `derived_from`, `conversation_id`, `tier`, `supersede_id`, `deltas`, `reason` |
 | `anima_switch_mode` | 切换场景与激活人设 | `scenario` (`work`/`daily`/`rp`), `persona_id`, `conversation_id` |
 | `anima_open_workbench` | 打开双端图形工作台（单会话下自动携带活跃 `conversation_id`） | `tab` (`overview`/`memories`/`diaries`/`personas`/`affect`), `conversation_id` |
-| `anima_upsert_persona` | 创建或更新独立人设卡（覆盖前自动快照，受权限保护） | `persona_id`, `display_name`, `prompt_text`, `description`, `corpus`, `affect_baseline`, `activate`, `conversation_id` |
+| `anima_upsert_persona` | 创建或更新独立人设卡（覆盖前自动快照，受权限保护） | `persona_id`, `display_name`, `prompt_text`, `description`, `corpus`, `affect_baseline`, `core_invariants`, `rp_keep_core`, `recency_anchor_enabled`, `write_guard_enabled`, `activate`, `conversation_id` |
 | `anima_forget` | 归档或物理删除记忆/日记（受权限保护） | `memory_id`, `target` (`memory`/`diary`), `hard_delete` |
 
 #### 宿主协议局限与多会话并发处理（Antigravity MCP Stdio）
