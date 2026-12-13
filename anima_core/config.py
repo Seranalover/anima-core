@@ -66,6 +66,10 @@ class AnimaConfig:
     core_limit: int = 4
     style_limit: int = 6
     gap_hint_hours: float = 2.0
+    handoff_ttl_hours: float = 48.0
+    continuity_window_hours: float = 12.0
+    continuity_max_turns: int = 2
+    continuity_diary_hours: float = 24.0
 
     def __post_init__(self) -> None:
         self.data_dir = Path(self.data_dir)
@@ -109,6 +113,10 @@ class AnimaConfig:
                     "core_limit",
                     "style_limit",
                     "gap_hint_hours",
+                    "handoff_ttl_hours",
+                    "continuity_window_hours",
+                    "continuity_max_turns",
+                    "continuity_diary_hours",
                 ):
                     if key in raw:
                         kwargs[key] = raw[key]

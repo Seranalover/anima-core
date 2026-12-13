@@ -3070,6 +3070,376 @@ class AnimaCoreTests(unittest.TestCase):
         self.assertEqual(wb_res["result"]["status"], "rejected")
         self.assertEqual(len(wb_res["status"]["dream"]["pending_proposals"]), 0)
 
+    def test_cross_session_handoff_isolation_supersede_and_ttl(self) -> None:
+        self.engine.upsert_persona(
+            persona_id="neko",
+            display_name="猫猫",
+            prompt_text="直率傲娇",
+            user_callname="大木头",
+        )
+        now_ts = time.time()
+
+        # 1. daily 场景写入第一份交接单
+        self.engine.switch_scenario("daily", "neko", conversation_id="conv-d1")
+        h1 = self.engine.save_handoff(
+            "刚聊完 AGENTS.md 松绑规矩",
+            reason="上下文太满，切新窗口专心看游戏策划书",
+            next_steps="大木头把游戏策划书发过来一起审",
+            conversation_id="conv-d1",
+            ttl_hours=48.0,
+            now=now_ts,
+        )
+        self.assertEqual(h1["scenario"], "daily")
+        self.assertEqual(h1["scope"], "persona")
+        self.assertEqual(h1["channel"], "private_relation")
+
+        # 2. 新窗口在 daily 下开局即看到交接单；宽松模式下连续开两个新窗口都还在（不阅后即焚）
+        self.engine.switch_scenario("daily", "neko", conversation_id="conv-d2")
+        ss_d2 = self.engine.build_session_start_context(conversation_id="conv-d2", now=now_ts + 120)
+        self.assertIn("上个窗口交接单", ss_d2)
+        self.assertIn("游戏策划书", ss_d2)
+
+        self.engine.switch_scenario("daily", "neko", conversation_id="conv-d3")
+        ss_d3 = self.engine.build_session_start_context(conversation_id="conv-d3", now=now_ts + 300)
+        self.assertIn("游戏策划书", ss_d3)
+
+        # 3. 场景严格隔离：work 和 rp 绝不泄露 daily 交接单
+        self.engine.switch_scenario("work", "neko", conversation_id="conv-w1")
+        ss_w1 = self.engine.build_session_start_context(conversation_id="conv-w1", now=now_ts + 360)
+        self.assertNotIn("游戏策划书", ss_w1)
+
+        self.engine.switch_scenario("rp", "neko", conversation_id="conv-rp1")
+        ss_rp1 = self.engine.build_session_start_context(conversation_id="conv-rp1", now=now_ts + 360)
+        self.assertNotIn("游戏策划书", ss_rp1)
+
+        # 4. work 场景保存工作交接单（允许包含“我/我们”等自然表述，不被关系守卫误杀），仅在 work 生效
+        hw = self.engine.save_handoff(
+            "我们刚把 storage.py 升级到 v7，还差单测",
+            next_steps="在 conv-w2 跑完 unittest 并发布 v0.3.2",
+            conversation_id="conv-w1",
+            now=now_ts + 400,
+        )
+        self.assertEqual(hw["scope"], "shared_work")
+        self.assertEqual(hw["channel"], "work_protocol")
+        self.engine.switch_scenario("work", "none", conversation_id="conv-w2")
+        ss_w2 = self.engine.build_session_start_context(conversation_id="conv-w2", now=now_ts + 420)
+        self.assertIn("storage.py 升级到 v7", ss_w2)
+        self.assertNotIn("游戏策划书", ss_w2)
+
+        # 5. 同槽位写新交接单自动归档旧交接单
+        h2 = self.engine.save_handoff(
+            "策划书核心循环已定稿，接下来拆战斗数值表",
+            conversation_id="conv-d2",
+            now=now_ts + 500,
+        )
+        self.assertIn(h1["id"], h2["replaced_ids"])
+        old_rec = self.engine.storage.get_memory(h1["id"])
+        self.assertIsNotNone(old_rec)
+        self.assertTrue(old_rec.archived)
+        self.assertEqual(old_rec.superseded_by, h2["id"])
+
+        ss_d4 = self.engine.build_session_start_context(conversation_id="conv-d3", now=now_ts + 600)
+        self.assertIn("战斗数值表", ss_d4)
+        self.assertNotIn("AGENTS.md 松绑规矩", ss_d4)
+
+        # 6. 超过 48h TTL 后自动失效不再注入
+        ss_expired = self.engine.build_session_start_context(
+            conversation_id="conv-d3", now=now_ts + 50 * 3600
+        )
+        self.assertNotIn("战斗数值表", ss_expired)
+
+    def test_cross_session_auto_tail_diary_and_agy_transcript_extraction(self) -> None:
+        from anima_core.distiller import extract_latest_assistant_from_transcript
+
+        self.engine.upsert_persona(
+            persona_id="neko",
+            display_name="猫猫",
+            prompt_text="直率傲娇",
+            user_callname="大木头",
+            self_pronoun="本喵",
+        )
+        now_ts = time.time()
+
+        # 1. 验证真实 Antigravity transcript.jsonl 格式提取（跳过 GENERIC 工具输出与无正文 tool_calls）
+        art_dir = self.data_dir / "art_conv"
+        logs_dir = art_dir / ".system_generated" / "logs"
+        logs_dir.mkdir(parents=True, exist_ok=True)
+        transcript_lines = [
+            json.dumps({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT", "content": "准备换窗口聊策划书"}),
+            json.dumps({"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE", "tool_calls": [{"name": "read_file"}]}),
+            json.dumps({"step_index": 2, "source": "MODEL", "type": "GENERIC", "content": "Created At: tool output noise"}),
+            json.dumps({"step_index": 3, "source": "MODEL", "type": "PLANNER_RESPONSE", "content": "好呀大木头，新窗口把策划书端上来吧！"}),
+        ]
+        (logs_dir / "transcript.jsonl").write_text("\n".join(transcript_lines) + "\n", encoding="utf-8")
+        extracted = extract_latest_assistant_from_transcript(str(art_dir))
+        self.assertEqual(extracted, "好呀大木头，新窗口把策划书端上来吧！")
+
+        # 2. 会话 A 连续 3 轮 + 纯切模式指令：环形缓冲仅留最后 2 轮，纯指令不覆盖尾声
+        self.engine.switch_scenario("daily", "neko", conversation_id="conv-a")
+        self.engine.process_turn_end(
+            "第一轮测试旧话题",
+            assistant_output="第一轮回复",
+            conversation_id="conv-a",
+            now=now_ts - 600,
+            run_auto_capture=False,
+        )
+        self.engine.process_turn_end(
+            "第二轮聊 LM Studio 压测",
+            assistant_output="压测把 UPDATE 漏洞补上了",
+            conversation_id="conv-a",
+            now=now_ts - 300,
+            run_auto_capture=False,
+        )
+        self.engine.process_turn_end(
+            "准备切新窗口聊游戏策划书",
+            assistant_output=extracted,
+            conversation_id="conv-a",
+            now=now_ts - 120,
+            run_auto_capture=False,
+        )
+        # 纯切模式命令不应覆盖有效尾声
+        self.engine.process_turn_end(
+            "/animacore daily neko",
+            assistant_output="已切换",
+            conversation_id="conv-a",
+            now=now_ts - 60,
+            run_auto_capture=False,
+        )
+
+        # 同时写一篇同场景手写日记和一篇较晚的 dream_reflection（优先展示手写日记）
+        self.engine.write_diary(
+            "今天松开了考勤表规矩，准备新窗口聊游戏策划书。",
+            title="把规矩松开以后",
+            conversation_id="conv-a",
+        )
+        self.engine.write_diary(
+            "梦境自动复盘噪音内容",
+            title="夜间梦境复盘",
+            tags=["dream_reflection"],
+            conversation_id="conv-a",
+        )
+
+        # 3. 新窗口 B（同 daily + neko）在 12h 内开局，自动带入会话 A 最后 2 轮尾声 + 手写日记摘要
+        self.engine.switch_scenario("daily", "neko", conversation_id="conv-b")
+        ss_b = self.engine.build_session_start_context(conversation_id="conv-b", now=now_ts)
+        self.assertIn("近期跨窗口衔接", ss_b)
+        self.assertNotIn("第一轮测试旧话题", ss_b)
+        self.assertIn("LM Studio 压测", ss_b)
+        self.assertIn("准备切新窗口聊游戏策划书", ss_b)
+        self.assertIn("大木头：", ss_b)
+        self.assertIn("本喵：", ss_b)
+        self.assertIn("把规矩松开以后", ss_b)
+        self.assertNotIn("梦境自动复盘噪音内容", ss_b)
+
+        # 4. 场景隔离：work 和 rp 新窗口绝不能看到 daily 会话尾声和 daily 日记
+        self.engine.switch_scenario("work", "neko", conversation_id="conv-w")
+        ss_w = self.engine.build_session_start_context(conversation_id="conv-w", now=now_ts)
+        self.assertNotIn("准备切新窗口聊游戏策划书", ss_w)
+        self.assertNotIn("把规矩松开以后", ss_w)
+
+        self.engine.switch_scenario("rp", "neko", conversation_id="conv-rp")
+        ss_rp = self.engine.build_session_start_context(conversation_id="conv-rp", now=now_ts)
+        self.assertNotIn("准备切新窗口聊游戏策划书", ss_rp)
+        self.assertNotIn("把规矩松开以后", ss_rp)
+
+        # 5. 超过 12h 后不再注入尾声；超过 24h 后不再注入日记
+        ss_13h = self.engine.build_session_start_context(
+            conversation_id="conv-b", now=now_ts + 13 * 3600
+        )
+        self.assertNotIn("上一窗口尾声", ss_13h)
+        self.assertIn("把规矩松开以后", ss_13h)
+
+        ss_26h = self.engine.build_session_start_context(
+            conversation_id="conv-b", now=now_ts + 26 * 3600
+        )
+        self.assertNotIn("近期跨窗口衔接", ss_26h)
+
+    def test_mcp_handoff_concurrency_guard_and_v6_to_v7_migration(self) -> None:
+        from anima_core.storage import SCHEMA_VERSION
+
+        # 1. MCP anima_save(kind="handoff") 正常保存 + 并发未传 conversation_id 拦截
+        self.engine.switch_scenario("work", "none", conversation_id="conv-1")
+        mcp = AnimaMcpServer(self.engine)
+        raw_ok, _ = mcp._dispatch_tool(
+            "anima_save",
+            {
+                "kind": "handoff",
+                "text": "完成跨窗口衔接后端实现",
+                "next_steps": "补充前端展示与文档",
+                "conversation_id": "conv-1",
+            },
+        )
+        ok_data = json.loads(raw_ok)
+        self.assertEqual(ok_data["status"], "created")
+        self.assertEqual(ok_data["scenario"], "work")
+
+        # 开启第二个活跃会话后，不传 conversation_id 必须被并发守卫拦下
+        self.engine.switch_scenario("daily", "none", conversation_id="conv-2")
+        raw_blk, _ = mcp._dispatch_tool(
+            "anima_save",
+            {
+                "kind": "handoff",
+                "text": "可能串台的交接单",
+            },
+        )
+        blk_data = json.loads(raw_blk)
+        self.assertEqual(blk_data["status"], "blocked")
+        self.assertEqual(blk_data["error"], "concurrent_sessions_ambiguous")
+
+        # 2. v6 -> v7 数据库无损迁移（补齐 session_states.recent_turns_json）
+        v6_db = self.data_dir / "legacy_v6.db"
+        conn = sqlite3.connect(str(v6_db))
+        conn.executescript(
+            """
+            CREATE TABLE memories (
+                id TEXT PRIMARY KEY, scope TEXT NOT NULL, persona_id TEXT,
+                tier TEXT NOT NULL DEFAULT 'long_term', channel TEXT NOT NULL DEFAULT 'default',
+                text TEXT NOT NULL, tags_json TEXT NOT NULL DEFAULT '[]',
+                importance REAL NOT NULL DEFAULT 0.6, confidence REAL NOT NULL DEFAULT 1.0,
+                epistemic_type TEXT NOT NULL DEFAULT 'unknown', evidence_json TEXT NOT NULL DEFAULT '[]',
+                emotion_tag TEXT, source TEXT NOT NULL DEFAULT 'manual',
+                created_at REAL NOT NULL, updated_at REAL NOT NULL,
+                last_recalled_at REAL, recall_count INTEGER NOT NULL DEFAULT 0,
+                expires_at REAL, archived INTEGER NOT NULL DEFAULT 0,
+                superseded_by TEXT, embedding BLOB
+            );
+            CREATE TABLE personas (
+                persona_id TEXT PRIMARY KEY, display_name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '', prompt_text TEXT NOT NULL DEFAULT '',
+                corpus_json TEXT NOT NULL DEFAULT '[]', affect_baseline_json TEXT NOT NULL DEFAULT '{}',
+                created_at REAL NOT NULL, updated_at REAL NOT NULL, archived INTEGER NOT NULL DEFAULT 0,
+                user_callname TEXT NOT NULL DEFAULT '', user_pronoun TEXT NOT NULL DEFAULT '他',
+                self_pronoun TEXT NOT NULL DEFAULT '我', core_invariants_json TEXT NOT NULL DEFAULT '[]',
+                rp_keep_core INTEGER NOT NULL DEFAULT 1, recency_anchor_enabled INTEGER NOT NULL DEFAULT 1,
+                write_guard_enabled INTEGER NOT NULL DEFAULT 1
+            );
+            CREATE TABLE persona_revisions (
+                rev_id TEXT PRIMARY KEY, persona_id TEXT NOT NULL, version INTEGER NOT NULL,
+                snapshot_json TEXT NOT NULL, change_reason TEXT NOT NULL DEFAULT '',
+                source TEXT NOT NULL DEFAULT 'system', created_at REAL NOT NULL
+            );
+            CREATE TABLE style_rules (
+                id TEXT PRIMARY KEY, persona_id TEXT NOT NULL, rule TEXT NOT NULL,
+                channel TEXT NOT NULL DEFAULT 'default', created_at REAL NOT NULL
+            );
+            CREATE TABLE corpus_pins (
+                id TEXT PRIMARY KEY, persona_id TEXT NOT NULL, user_text TEXT NOT NULL,
+                assistant_text TEXT NOT NULL, created_at REAL NOT NULL
+            );
+            CREATE TABLE affect_states (
+                persona_id TEXT PRIMARY KEY, dims_json TEXT NOT NULL,
+                affection REAL NOT NULL DEFAULT 0.45, guard REAL NOT NULL DEFAULT 0.35,
+                last_reason TEXT NOT NULL DEFAULT '', updated_at REAL NOT NULL
+            );
+            CREATE TABLE runtime_state (
+                key TEXT PRIMARY KEY, value_json TEXT NOT NULL, updated_at REAL NOT NULL
+            );
+            CREATE TABLE diaries (
+                id TEXT PRIMARY KEY, owner_key TEXT NOT NULL, scenario TEXT NOT NULL,
+                entry_date TEXT NOT NULL, title TEXT NOT NULL DEFAULT '', content TEXT NOT NULL,
+                mood_snapshot_json TEXT NOT NULL DEFAULT '{}', tags_json TEXT NOT NULL DEFAULT '[]',
+                created_at REAL NOT NULL, updated_at REAL NOT NULL
+            );
+            CREATE TABLE session_states (
+                conversation_id TEXT PRIMARY KEY, scenario TEXT NOT NULL DEFAULT 'work',
+                active_persona TEXT NOT NULL DEFAULT 'none', previous_persona TEXT NOT NULL DEFAULT 'none',
+                turn_count INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL,
+                updated_at REAL NOT NULL, last_seen_at REAL NOT NULL
+            );
+            INSERT INTO runtime_state(key, value_json, updated_at) VALUES ('active_scenario', '"work"', 1000.0);
+            INSERT INTO session_states VALUES ('old-conv', 'work', 'none', 'none', 3, 1000.0, 1000.0, 1000.0);
+            PRAGMA user_version = 6;
+            """
+        )
+        conn.commit()
+        conn.close()
+
+        migrated = AnimaStorage(v6_db)
+        try:
+            ver = int(migrated.conn.execute("PRAGMA user_version").fetchone()[0])
+            self.assertEqual(ver, SCHEMA_VERSION)
+            sess = migrated.get_session_state("old-conv")
+            self.assertIsNotNone(sess)
+            self.assertEqual(sess.turn_count, 3)
+            self.assertEqual(sess.recent_turns, [])
+            updated = migrated.append_session_turn("old-conv", "继续做项目", "收到，接着改")
+            self.assertEqual(len(updated.recent_turns), 1)
+            self.assertEqual(updated.recent_turns[0]["user"], "继续做项目")
+        finally:
+            migrated.close()
+
+    def test_pre_invocation_turn0_injects_session_start_and_continuity_once(self) -> None:
+        self.engine.upsert_persona(
+            persona_id="neko",
+            display_name="猫猫",
+            prompt_text="【身份】测试猫娘",
+            user_callname="大木头",
+            self_pronoun="本喵",
+        )
+        self.engine.remember(
+            "大木头与我立下主权约定",
+            scope="persona",
+            persona_id="neko",
+            tier="core",
+            channel="private_relation",
+            epistemic_type="agreement",
+            source="user",
+            compute_embedding=False,
+        )
+        self.engine.switch_scenario("daily", "neko")
+        self.engine.switch_scenario("daily", "neko", conversation_id="conv-prev")
+        self.engine.process_turn_end(
+            "准备开新窗口验收 A+B 跨窗口衔接",
+            assistant_output="好呀大木头，新窗口直接考考我就行！",
+            conversation_id="conv-prev",
+            run_auto_capture=False,
+        )
+
+        env = dict(os.environ)
+        env["ANIMA_DATA_DIR"] = str(self.data_dir)
+        env["ANIMA_EMBEDDING_DISABLED"] = "1"
+        env["PYTHONUTF8"] = "1"
+
+        def run_pre(payload: dict) -> str:
+            proc = subprocess.run(
+                [sys.executable, str(PROJECT_ROOT / "hooks" / "pre_invocation.py")],
+                input=json.dumps(payload, ensure_ascii=False),
+                text=True,
+                capture_output=True,
+                encoding="utf-8",
+                env=env,
+                check=True,
+            )
+            data = json.loads(proc.stdout)
+            return data["injectSteps"][0]["systemMessage"]["systemMessage"]
+
+        # 不经过 session_start.py，新窗口直接由 pre_invocation 第 0 轮兜底注入人设卡 + core + 上一窗口尾声
+        msg_turn0 = run_pre(
+            {
+                "conversationId": "conv-new",
+                "invocationNum": 0,
+                "lastUserInput": "猫猫！记不记得刚刚干嘛了？",
+                "artifactDirectoryPath": self.tmp.name,
+            }
+        )
+        self.assertIn("当前激活人设：猫猫", msg_turn0)
+        self.assertIn("主权约定", msg_turn0)
+        self.assertIn("近期跨窗口衔接", msg_turn0)
+        self.assertIn("验收 A+B 跨窗口衔接", msg_turn0)
+
+        # 第 1 轮（turn_index=1）不再重复注入人设卡、core 与跨窗口衔接
+        msg_turn1 = run_pre(
+            {
+                "conversationId": "conv-new",
+                "invocationNum": 0,
+                "lastUserInput": "继续聊聊今天天气不错",
+                "artifactDirectoryPath": self.tmp.name,
+            }
+        )
+        self.assertNotIn("当前激活人设：猫猫", msg_turn1)
+        self.assertNotIn("近期跨窗口衔接", msg_turn1)
+        self.assertNotIn("验收 A+B 跨窗口衔接", msg_turn1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -408,11 +408,11 @@ def extract_latest_assistant_from_transcript(artifact_dir: str | None) -> str | 
     if not transcript.exists():
         return None
     try:
-        # 仅读取文件尾部最多 32KB，避免大日志卡顿
+        # 仅读取文件尾部最多 128KB，避免大日志卡顿，同时覆盖工具调用较多的轮次
         size = transcript.stat().st_size
         with transcript.open("rb") as fh:
-            if size > 32768:
-                fh.seek(size - 32768)
+            if size > 131072:
+                fh.seek(size - 131072)
             tail = fh.read().decode("utf-8", errors="ignore")
         for line in reversed(tail.splitlines()):
             line = line.strip()
@@ -422,15 +422,20 @@ def extract_latest_assistant_from_transcript(artifact_dir: str | None) -> str | 
                 obj = json.loads(line)
             except Exception:
                 continue
-            role = str(obj.get("role") or obj.get("sender") or obj.get("type") or "").lower()
-            if role in ("assistant", "model"):
-                content = obj.get("content") or obj.get("text") or obj.get("message") or ""
-                if isinstance(content, list):
-                    parts = [str(p.get("text") or "") for p in content if isinstance(p, dict)]
-                    content = " ".join(parts)
-                text = str(content).strip()
-                if text:
-                    return text[:1200]
+            role = str(obj.get("role") or obj.get("sender") or "").lower()
+            source = str(obj.get("source") or "").lower()
+            step_type = str(obj.get("type") or "").lower()
+            is_agy_assistant = source == "model" and step_type in ("planner_response", "assistant_response", "response")
+            is_generic_assistant = role in ("assistant", "model") and step_type not in ("generic", "tool", "tool_result")
+            if not (is_agy_assistant or is_generic_assistant):
+                continue
+            content = obj.get("content") or obj.get("text") or obj.get("message") or ""
+            if isinstance(content, list):
+                parts = [str(p.get("text") or "") for p in content if isinstance(p, dict)]
+                content = " ".join(parts)
+            text = str(content).strip()
+            if text:
+                return text[:1200]
     except Exception:
         return None
     return None

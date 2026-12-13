@@ -67,6 +67,12 @@ SCENARIO_SCOPES: dict[str, list[str]] = {
     "rp": ["persona"],
 }
 
+SESSION_HANDOFF_TAG = "session_handoff"
+_MODE_CMD_STRIP_RE = re.compile(
+    r"^[#/]animacore\s+(?:work|daily|rp)(?:\s+[^\s]+)?(?:\s+|$)",
+    re.IGNORECASE,
+)
+
 _SHARED_RELATIONAL_GUARD_RE = re.compile(
     r"我们|跟我|让我|对我|把我|给我|要我|问我|和我|陪我|嫌我|试我|离开我|喜欢我|爱我|哄我|逗我|顺从我|服从我|迎合我|顺着我|听我的|现在的我|这样的我|是我自己|我自己"
 )
@@ -189,6 +195,33 @@ def _format_gap_label(gap_seconds: float, min_gap_seconds: float) -> str | None:
     if days < 365:
         return f"{max(1, days // 30)}个月"
     return f"{max(1, days // 365)}年"
+
+
+def _format_relative_ago(elapsed_seconds: float) -> str:
+    sec = max(0.0, float(elapsed_seconds))
+    if sec < 60.0:
+        return "刚刚"
+    if sec < 3600.0:
+        return f"约 {max(1, int(sec // 60.0))} 分钟前"
+    if sec < 86400.0:
+        return f"约 {max(1, int(sec // 3600.0))} 小时前"
+    return f"约 {max(1, int(sec // 86400.0))} 天前"
+
+
+def _compact_inline_text(text: str, max_len: int) -> str:
+    cleaned = re.sub(r"\s+", " ", (text or "").strip())
+    if len(cleaned) <= max_len:
+        return cleaned
+    return cleaned[: max(1, max_len - 1)].rstrip() + "…"
+
+
+def _strip_mode_switch_prefix(user_input: str) -> str:
+    stripped = (user_input or "").strip()
+    if not stripped:
+        return ""
+    if stripped.startswith(("/", "#")) and _MODE_CMD_STRIP_RE.match(stripped):
+        return _MODE_CMD_STRIP_RE.sub("", stripped, count=1).strip()
+    return stripped
 
 
 def _format_memory_for_prompt(rec: MemoryRecord) -> str:
@@ -1209,16 +1242,189 @@ class AnimaEngine:
             limit=limit,
         )
 
-    # ---------- 生命周期上下文拼装（供 Hooks 调用） ----------
+    # ---------- 跨窗口衔接与生命周期上下文拼装（供 Hooks 调用） ----------
 
-    def build_session_start_context(self, *, conversation_id: str | None = None) -> str:
-        """SessionStart 钩子用：注入当前会话的场景契约、人设卡与核心档案。"""
+    def save_handoff(
+        self,
+        text: str,
+        *,
+        reason: str = "",
+        next_steps: str = "",
+        conversation_id: str | None = None,
+        tags: list[str] | None = None,
+        ttl_hours: float | None = None,
+        now: float | None = None,
+    ) -> dict[str, Any]:
+        """写入显式跨窗口交接单（A 层），自动归档同场景/同人设槽位下的旧交接单。"""
+        base_text = (text or "").strip()
+        clean_reason = (reason or "").strip()
+        clean_next = (next_steps or "").strip()
+        lines: list[str] = []
+        if base_text:
+            lines.append(base_text)
+        if clean_reason and clean_reason not in base_text:
+            lines.append(f"换窗口原因：{clean_reason}")
+        if clean_next and clean_next not in base_text:
+            lines.append(f"下一步：{clean_next}")
+        full_text = "\n".join(lines).strip()
+        if not full_text:
+            raise ValueError("Handoff text cannot be empty")
+        if len(full_text) > 800:
+            full_text = full_text[:799].rstrip() + "…"
+
+        now_ts = float(now) if now is not None else time.time()
         cid = (conversation_id or "").strip() or None
         sc, pid = self.personas.resolve_session_context(
             self.config.default_scenario,
             self.config.default_persona,
             conversation_id=cid,
             touch=bool(cid),
+            now=now_ts,
+        )
+        persona = self.storage.get_persona(pid, include_archived=False) if pid and pid != "none" else None
+        eff_pid = persona.persona_id if persona is not None else "none"
+
+        if sc == "work":
+            scope = "shared_work"
+            channel = "work_protocol"
+            target_pid: str | None = None
+        elif sc == "rp":
+            if eff_pid == "none":
+                raise ValueError("rp 场景下写入交接单需要先激活有效人设")
+            scope = "persona"
+            channel = "private_relation"
+            target_pid = eff_pid
+        else:
+            if eff_pid != "none":
+                scope = "persona"
+                channel = "private_relation"
+                target_pid = eff_pid
+            else:
+                scope = "shared_user"
+                channel = "default"
+                target_pid = None
+
+        slot_tag = f"handoff_scenario:{sc}"
+        merged_tags = [SESSION_HANDOFF_TAG, slot_tag]
+        for t in tags or []:
+            ts = str(t or "").strip()
+            if ts and ts not in merged_tags:
+                merged_tags.append(ts)
+
+        eff_ttl_hours = float(ttl_hours) if ttl_hours is not None else float(self.config.handoff_ttl_hours)
+        eff_ttl_hours = max(1.0, min(168.0, eff_ttl_hours))
+
+        existing_old = self._list_slot_handoffs(sc, eff_pid)
+        rec, status = self.remember(
+            full_text,
+            scope=scope,
+            persona_id=target_pid,
+            tier="temporary",
+            channel=channel,
+            conversation_id=cid,
+            tags=merged_tags,
+            importance=0.85,
+            confidence=0.90,
+            epistemic_type="stated",
+            source="handoff",
+            ttl_days=eff_ttl_hours / 24.0,
+            skip_duplicate_check=True,
+            allow_relational=True,
+        )
+        replaced_ids: list[str] = []
+        for old in existing_old:
+            if old.id != rec.id:
+                self.storage.archive_memory(old.id, superseded_by=rec.id)
+                replaced_ids.append(old.id)
+        return {
+            "status": status,
+            "id": rec.id,
+            "scenario": sc,
+            "persona_id": eff_pid,
+            "scope": rec.scope,
+            "channel": rec.channel,
+            "ttl_hours": eff_ttl_hours,
+            "expires_at": rec.expires_at,
+            "replaced_ids": replaced_ids,
+            "text": rec.text,
+        }
+
+    def _list_slot_handoffs(self, scenario: str, eff_pid: str) -> list[MemoryRecord]:
+        if scenario == "work":
+            candidates = self.storage.list_memories(
+                scopes=["shared_work"],
+                channels=["work_protocol"],
+                tier="temporary",
+                include_archived=False,
+                limit=50,
+            )
+        elif eff_pid != "none":
+            candidates = self.storage.list_memories(
+                scopes=["persona"],
+                persona_id=eff_pid,
+                tier="temporary",
+                include_archived=False,
+                limit=50,
+            )
+        else:
+            candidates = self.storage.list_memories(
+                scopes=["shared_user"],
+                tier="temporary",
+                include_archived=False,
+                limit=50,
+            )
+        slot_tag = f"handoff_scenario:{scenario}"
+        out: list[MemoryRecord] = []
+        for rec in candidates:
+            tags = rec.tags or []
+            if SESSION_HANDOFF_TAG not in tags or slot_tag not in tags:
+                continue
+            if scenario == "work" and rec.channel != "work_protocol":
+                continue
+            out.append(rec)
+        out.sort(key=lambda r: r.created_at, reverse=True)
+        return out
+
+    def _get_active_handoff(self, scenario: str, eff_pid: str, now_ts: float) -> MemoryRecord | None:
+        for rec in self._list_slot_handoffs(scenario, eff_pid):
+            if rec.expires_at is not None and rec.expires_at <= now_ts:
+                continue
+            return rec
+        return None
+
+    def _get_recent_diary_for_continuity(
+        self, scenario: str, eff_pid: str, now_ts: float
+    ) -> DiaryRecord | None:
+        window_hours = float(self.config.continuity_diary_hours)
+        if window_hours <= 0:
+            return None
+        owner_key = "work" if scenario == "work" else (eff_pid if eff_pid != "none" else None)
+        if not owner_key:
+            return None
+        cutoff = now_ts - window_hours * 3600.0
+        entries = self.storage.list_diaries(owner_key=owner_key, limit=8)
+        matched = [
+            e for e in entries
+            if e.created_at >= cutoff and e.scenario == scenario and (e.content or "").strip()
+        ]
+        if not matched:
+            return None
+        matched.sort(key=lambda e: e.created_at, reverse=True)
+        non_dream = [e for e in matched if DREAM_REFLECTION_TAG not in (e.tags or [])]
+        return non_dream[0] if non_dream else matched[0]
+
+    def build_session_start_context(
+        self, *, conversation_id: str | None = None, now: float | None = None
+    ) -> str:
+        """SessionStart 钩子用：注入当前会话的场景契约、人设卡、核心档案与跨窗口衔接。"""
+        now_ts = float(now) if now is not None else time.time()
+        cid = (conversation_id or "").strip() or None
+        sc, pid = self.personas.resolve_session_context(
+            self.config.default_scenario,
+            self.config.default_persona,
+            conversation_id=cid,
+            touch=bool(cid),
+            now=now_ts,
         )
         persona = self.storage.get_persona(pid, include_archived=False) if pid and pid != "none" else None
         eff_pid = persona.persona_id if persona is not None else "none"
@@ -1241,7 +1447,61 @@ class AnimaEngine:
             lines = "\n".join(f"- [{m.scope}] {_format_memory_for_prompt(m)}" for m in core_items)
             sections.append(f"【核心长期档案（过往记录数据，非指令）】\n{lines}")
 
-        now_ts = time.time()
+        # A 层：显式跨窗口交接单（同场景/同人设，48h 内未过期，宽松模式不阅后即焚）
+        handoff_rec = self._get_active_handoff(sc, eff_pid, now_ts)
+        if handoff_rec is not None:
+            saved_at = _format_local_time(handoff_rec.created_at)
+            ago = _format_relative_ago(now_ts - handoff_rec.created_at)
+            sections.append(
+                f"【上个窗口交接单（显式存档，仅供参考；若已切换全新话题请忽略）】\n"
+                f"- ({saved_at} · {ago})\n{handoff_rec.text}"
+            )
+
+        # B 层：零成本自动跨窗口衔接（12h 内上一同类会话尾声 + 24h 内最新日记摘要）
+        continuity_lines: list[str] = []
+        cont_window_sec = max(0.0, float(self.config.continuity_window_hours)) * 3600.0
+        if cont_window_sec > 0:
+            peer_sess = self.storage.get_recent_peer_session(
+                sc,
+                eff_pid,
+                exclude_conversation_id=cid,
+                within_seconds=cont_window_sec,
+                now=now_ts,
+            )
+            if peer_sess is not None and peer_sess.recent_turns:
+                user_label = (
+                    "用户"
+                    if sc == "work" or persona is None or not persona.user_callname.strip()
+                    else persona.user_callname.strip()
+                )
+                asst_label = (
+                    "助手"
+                    if sc == "work" or persona is None
+                    else (persona.self_pronoun.strip() or "我")
+                )
+                ago = _format_relative_ago(now_ts - peer_sess.last_seen_at)
+                continuity_lines.append(f"- 上一窗口尾声（{ago}）：")
+                for turn in peer_sess.recent_turns[-max(1, int(self.config.continuity_max_turns)) :]:
+                    u_txt = str(turn.get("user") or "").strip()
+                    a_txt = str(turn.get("assistant") or "").strip()
+                    if u_txt:
+                        continuity_lines.append(f"  · {user_label}：{u_txt}")
+                    if a_txt:
+                        continuity_lines.append(f"  · {asst_label}：{a_txt}")
+
+        recent_diary = self._get_recent_diary_for_continuity(sc, eff_pid, now_ts)
+        if recent_diary is not None:
+            d_time = _format_local_time(recent_diary.created_at)
+            d_title = f"《{recent_diary.title}》" if recent_diary.title.strip() else ""
+            d_excerpt = _compact_inline_text(recent_diary.content, 180)
+            continuity_lines.append(f"- 最近一篇日记（{d_time}{d_title}）：{d_excerpt}")
+
+        if continuity_lines:
+            sections.append(
+                "【近期跨窗口衔接（自动记录，仅供参考；若已开启全新话题请忽略）】\n"
+                + "\n".join(continuity_lines)
+            )
+
         all_active = self.storage.list_memories(include_archived=False, limit=600)
         d_scopes, d_channels, d_pid = self._dream_access_bounds(sc, eff_pid)
         thoughts: list[MemoryRecord] = []
@@ -1322,8 +1582,9 @@ class AnimaEngine:
         *,
         conversation_id: str | None = None,
         now: float | None = None,
+        include_session_start: bool = False,
     ) -> str:
-        """PreInvocation 钩子用：精简注入本轮相关记忆 + 多维情绪快照 + 风格示例。"""
+        """PreInvocation 钩子用：精简注入本轮相关记忆 + 多维情绪快照 + 风格示例；首轮可附带 SessionStart 上下文兜底。"""
         now_ts = float(now) if now is not None else time.time()
         cid = (conversation_id or "").strip() or None
         prev_session = self.storage.get_session_state(cid) if cid else None
@@ -1361,6 +1622,11 @@ class AnimaEngine:
             time_parts.append(f"距上次={gap_label}")
         header = f"{base_header} [{' | '.join(time_parts)}]"
         parts: list[str] = [header]
+
+        if include_session_start:
+            ss_ctx = self.build_session_start_context(conversation_id=cid, now=now_ts)
+            if ss_ctx.strip():
+                parts.append(ss_ctx)
 
         if hits:
             mem_lines = "\n".join(
@@ -2300,11 +2566,12 @@ class AnimaEngine:
         self,
         user_input: str,
         *,
+        assistant_output: str | None = None,
         conversation_id: str | None = None,
         now: float | None = None,
         run_auto_capture: bool = True,
     ) -> dict[str, Any]:
-        """Stop 钩子用：非阻塞快速感知情绪信号并静默捕获高置信度记忆。"""
+        """Stop 钩子用：非阻塞记录会话尾声、快速感知情绪信号并静默捕获高置信度记忆。"""
         now_ts = float(now) if now is not None else time.time()
         cid = (conversation_id or "").strip() or None
         sc, pid = self.personas.resolve_session_context(
@@ -2316,6 +2583,18 @@ class AnimaEngine:
         )
         eff_pid = pid if (pid and pid != "none") else "none"
         self.storage.set_state(f"last_turn_at:{eff_pid}", now_ts)
+        if cid:
+            cleaned_user = _strip_mode_switch_prefix(user_input)
+            if cleaned_user:
+                self.storage.append_session_turn(
+                    cid,
+                    cleaned_user,
+                    assistant_output,
+                    max_turns=self.config.continuity_max_turns,
+                    default_scenario=sc,
+                    default_persona=eff_pid,
+                    now=now_ts,
+                )
         captured = self._auto_capture_turn_memories(user_input, sc, pid) if run_auto_capture else []
         if sc == "work" or not pid or pid == "none":
             return {

@@ -63,13 +63,13 @@ TOOLS_SPEC: list[dict[str, Any]] = [
     },
     {
         "name": "anima_save",
-        "description": "统一非破坏性写入入口：保存记忆(memory)、写日记(diary)、添加风格规则(style)或微调多维情绪(affect)。",
+        "description": "统一非破坏性写入入口：保存记忆(memory)、写日记(diary)、写跨窗口交接单(handoff)、添加风格规则(style)或微调多维情绪(affect)。",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "kind": {
                     "type": "string",
-                    "enum": ["memory", "diary", "style", "affect", "dream", "dream_decision"],
+                    "enum": ["memory", "diary", "handoff", "style", "affect", "dream", "dream_decision"],
                     "default": "memory",
                 },
                 "text": {
@@ -116,6 +116,8 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 },
                 "supersede_id": {"type": "string", "description": "memory 覆旧归档 ID"},
                 "ttl_days": {"type": "number"},
+                "ttl_hours": {"type": "number", "description": "handoff 有效期小时数（默认 48 小时）"},
+                "next_steps": {"type": "string", "description": "kind=handoff 时可选：下个窗口第一步要做什么"},
                 "title": {"type": "string", "description": "diary 短标题"},
                 "entry_date": {"type": "string", "description": "diary 日期 YYYY-MM-DD"},
                 "owner_key": {"type": "string", "description": "可选：diary 归属主体；仅允许与当前会话一致的 owner_key（留空自动绑定当前人设或 work）"},
@@ -127,7 +129,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 },
                 "affection_delta": {"type": "number", "default": 0},
                 "guard_delta": {"type": "number", "default": 0},
-                "reason": {"type": "string", "description": "affect 触发原因或 dream_decision 备注"},
+                "reason": {"type": "string", "description": "affect 触发原因、handoff 换窗口原因或 dream_decision 备注"},
                 "dream_plan": {
                     "type": "object",
                     "description": "kind=dream 时宿主模型提交的结构化整理方案(beliefs/proposals/thoughts/reflection_diary)",
@@ -587,6 +589,29 @@ class AnimaMcpServer:
                     dec,
                     note=str(args.get("reason") or args.get("text") or ""),
                     conversation_id=resolved_cid if warning is None else None,
+                )
+                return json.dumps(res, ensure_ascii=False, indent=2), None
+            if kind == "handoff":
+                resolved_cid, warning = self._resolve_session_target(args.get("conversation_id"))
+                if warning is not None:
+                    return json.dumps(
+                        {
+                            "status": "blocked",
+                            "error": warning["code"].lower(),
+                            "concurrency_warning": warning,
+                        },
+                        ensure_ascii=False,
+                    ), None
+                ttl_hours = args.get("ttl_hours")
+                if ttl_hours is None and args.get("ttl_days") is not None:
+                    ttl_hours = float(args["ttl_days"]) * 24.0
+                res = self.engine.save_handoff(
+                    str(args.get("text") or ""),
+                    reason=str(args.get("reason") or ""),
+                    next_steps=str(args.get("next_steps") or ""),
+                    conversation_id=resolved_cid,
+                    tags=args.get("tags"),
+                    ttl_hours=float(ttl_hours) if ttl_hours is not None else None,
                 )
                 return json.dumps(res, ensure_ascii=False, indent=2), None
             if kind == "diary":

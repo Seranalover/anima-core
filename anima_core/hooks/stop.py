@@ -61,7 +61,7 @@ def main() -> None:
             artifact_dir = str(event.get("artifactDirectoryPath") or "").strip() or None
             if user_input:
                 engine = AnimaEngine()
-                assistant_out: str | None = None
+                assistant_out: str | None = extract_latest_assistant_from_transcript(artifact_dir)
                 dream_lock_owner: str | None = None
                 try:
                     d_mode = (engine.config.distill_mode or "auto").strip().lower()
@@ -72,10 +72,10 @@ def main() -> None:
                         if should_distill_turn(user_input):
                             use_async_distill = True
                         elif is_short_confirmation(user_input):
-                            assistant_out = extract_latest_assistant_from_transcript(artifact_dir)
                             use_async_distill = should_distill_turn(user_input, assistant_out)
                     engine.process_turn_end(
                         user_input,
+                        assistant_output=assistant_out,
                         conversation_id=conv_id,
                         run_auto_capture=(not use_async_distill and not is_host_mode),
                     )
@@ -85,8 +85,6 @@ def main() -> None:
                     engine.close()
 
                 if use_async_distill:
-                    if assistant_out is None:
-                        assistant_out = extract_latest_assistant_from_transcript(artifact_dir)
                     _spawn_background_distiller(
                         data_dir=data_dir,
                         user_input=user_input,

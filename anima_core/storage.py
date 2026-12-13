@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -21,7 +22,20 @@ VALID_TIERS = frozenset({"core", "long_term", "episodic", "temporary"})
 VALID_SCENARIOS = frozenset({"daily", "rp", "work"})
 VALID_CHANNELS = frozenset({"default", "work_protocol", "private_relation"})
 VALID_EPISTEMIC_TYPES = frozenset({"stated", "agreement", "inference", "belief", "unknown"})
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
+
+_SNIPPET_CODE_BLOCK_RE = re.compile(r"```[\s\S]*?```")
+_SNIPPET_WS_RE = re.compile(r"\s+")
+
+
+def _compact_turn_snippet(text: str | None, max_len: int) -> str:
+    if not text:
+        return ""
+    cleaned = _SNIPPET_CODE_BLOCK_RE.sub(" [代码] ", str(text))
+    cleaned = _SNIPPET_WS_RE.sub(" ", cleaned).strip()
+    if len(cleaned) <= max_len:
+        return cleaned
+    return cleaned[: max(1, max_len - 1)].rstrip() + "…"
 
 
 def _normalize_invariants(items: Any) -> list[str]:
@@ -72,6 +86,7 @@ class SessionState:
     created_at: float = 0.0
     updated_at: float = 0.0
     last_seen_at: float = 0.0
+    recent_turns: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -372,6 +387,8 @@ class AnimaStorage:
                 or "recency_anchor_enabled" not in persona_cols
                 or "write_guard_enabled" not in persona_cols
             )
+            session_cols = self._table_columns("session_states") if has_sessions else set()
+            needs_v7 = not has_sessions or "recent_turns_json" not in session_cols
 
             if (
                 not needs_v2
@@ -379,6 +396,7 @@ class AnimaStorage:
                 and not needs_v4
                 and not needs_v5
                 and not needs_v6
+                and not needs_v7
                 and cur_ver >= SCHEMA_VERSION
             ):
                 return
@@ -389,7 +407,7 @@ class AnimaStorage:
                     has_existing_data = True
                     break
 
-            if needs_v2 or needs_v3 or needs_v4 or needs_v5 or needs_v6:
+            if needs_v2 or needs_v3 or needs_v4 or needs_v5 or needs_v6 or needs_v7:
                 if has_existing_data:
                     try:
                         self.backup_to(label=f"pre_v{SCHEMA_VERSION}")
@@ -473,10 +491,15 @@ class AnimaStorage:
                             turn_count INTEGER NOT NULL DEFAULT 0,
                             created_at REAL NOT NULL,
                             updated_at REAL NOT NULL,
-                            last_seen_at REAL NOT NULL
+                            last_seen_at REAL NOT NULL,
+                            recent_turns_json TEXT NOT NULL DEFAULT '[]'
                         )
                         """
                     )
+                    if "recent_turns_json" not in self._table_columns("session_states"):
+                        self.conn.execute(
+                            "ALTER TABLE session_states ADD COLUMN recent_turns_json TEXT NOT NULL DEFAULT '[]'"
+                        )
                     self.conn.execute(
                         "CREATE INDEX IF NOT EXISTS idx_session_states_last_seen ON session_states(last_seen_at DESC)"
                     )
@@ -518,10 +541,15 @@ class AnimaStorage:
                             turn_count INTEGER NOT NULL DEFAULT 0,
                             created_at REAL NOT NULL,
                             updated_at REAL NOT NULL,
-                            last_seen_at REAL NOT NULL
+                            last_seen_at REAL NOT NULL,
+                            recent_turns_json TEXT NOT NULL DEFAULT '[]'
                         )
                         """
                     )
+                    if "recent_turns_json" not in self._table_columns("session_states"):
+                        self.conn.execute(
+                            "ALTER TABLE session_states ADD COLUMN recent_turns_json TEXT NOT NULL DEFAULT '[]'"
+                        )
                     self.conn.execute(
                         "CREATE INDEX IF NOT EXISTS idx_session_states_last_seen ON session_states(last_seen_at DESC)"
                     )
@@ -641,6 +669,14 @@ class AnimaStorage:
 
     @staticmethod
     def _row_to_session(row: sqlite3.Row) -> SessionState:
+        keys = row.keys()
+        raw_turns = row["recent_turns_json"] if "recent_turns_json" in keys and row["recent_turns_json"] else "[]"
+        try:
+            parsed_turns = json.loads(raw_turns)
+            if not isinstance(parsed_turns, list):
+                parsed_turns = []
+        except Exception:
+            parsed_turns = []
         return SessionState(
             conversation_id=row["conversation_id"],
             scenario=row["scenario"],
@@ -650,6 +686,7 @@ class AnimaStorage:
             created_at=float(row["created_at"]),
             updated_at=float(row["updated_at"]),
             last_seen_at=float(row["last_seen_at"]),
+            recent_turns=[t for t in parsed_turns if isinstance(t, dict)],
         )
 
     def get_session_state(self, conversation_id: str) -> SessionState | None:
@@ -842,6 +879,118 @@ class AnimaStorage:
                 "SELECT * FROM session_states ORDER BY last_seen_at DESC LIMIT ?", (limit,)
             ).fetchall()
             return [self._row_to_session(r) for r in rows]
+
+        return self._exec_read(_op)
+
+    def append_session_turn(
+        self,
+        conversation_id: str,
+        user_text: str,
+        assistant_text: str | None = None,
+        *,
+        max_turns: int = 2,
+        default_scenario: str = "work",
+        default_persona: str = "none",
+        now: float | None = None,
+    ) -> SessionState:
+        """为指定会话追加一条轻量尾声记录（环形缓冲，仅保留最近 max_turns 轮，不进长期记忆库）。"""
+        cid = conversation_id.strip()
+        if not cid:
+            raise ValueError("conversation_id cannot be empty")
+        u_snip = _compact_turn_snippet(user_text, 160)
+        a_snip = _compact_turn_snippet(assistant_text, 180)
+        ts = float(now) if now is not None else time.time()
+        cap = max(1, min(6, int(max_turns)))
+
+        def _op() -> SessionState:
+            with self.transaction():
+                row = self.conn.execute(
+                    "SELECT * FROM session_states WHERE conversation_id = ?", (cid,)
+                ).fetchone()
+                if row:
+                    sess = self._row_to_session(row)
+                    turns = list(sess.recent_turns)
+                else:
+                    sc, pid, prev = self._template_defaults(default_scenario, default_persona)
+                    self.conn.execute(
+                        """
+                        INSERT INTO session_states (
+                            conversation_id, scenario, active_persona, previous_persona,
+                            turn_count, created_at, updated_at, last_seen_at, recent_turns_json
+                        ) VALUES (?, ?, ?, ?, 0, ?, ?, ?, '[]')
+                        """,
+                        (cid, sc, pid, prev, ts, ts, ts),
+                    )
+                    turns = []
+                if u_snip or a_snip:
+                    entry: dict[str, Any] = {"ts": round(ts, 3), "user": u_snip}
+                    if a_snip:
+                        entry["assistant"] = a_snip
+                    turns.append(entry)
+                    turns = turns[-cap:]
+                    self.conn.execute(
+                        """
+                        UPDATE session_states
+                        SET recent_turns_json = ?, updated_at = ?, last_seen_at = ?
+                        WHERE conversation_id = ?
+                        """,
+                        (json.dumps(turns, ensure_ascii=False), ts, ts, cid),
+                    )
+                updated = self.conn.execute(
+                    "SELECT * FROM session_states WHERE conversation_id = ?", (cid,)
+                ).fetchone()
+                assert updated is not None
+                return self._row_to_session(updated)
+
+        return self._exec_read(_op)
+
+    def get_recent_peer_session(
+        self,
+        scenario: str,
+        active_persona: str,
+        *,
+        exclude_conversation_id: str | None = None,
+        within_seconds: float = 43200.0,
+        now: float | None = None,
+    ) -> SessionState | None:
+        """查找同场景、同人设下最近活跃的另一个带尾声记录的会话（用于跨窗口自动衔接）。"""
+        sc = (scenario or "work").strip()
+        pid = (active_persona or "none").strip() or "none"
+        ex_cid = (exclude_conversation_id or "").strip()
+        ts = float(now) if now is not None else time.time()
+        cutoff = ts - max(0.0, float(within_seconds))
+
+        def _op() -> SessionState | None:
+            if ex_cid:
+                rows = self.conn.execute(
+                    """
+                    SELECT * FROM session_states
+                    WHERE scenario = ? AND active_persona = ?
+                      AND conversation_id != ?
+                      AND last_seen_at >= ?
+                      AND recent_turns_json != '[]'
+                    ORDER BY last_seen_at DESC
+                    LIMIT 5
+                    """,
+                    (sc, pid, ex_cid, cutoff),
+                ).fetchall()
+            else:
+                rows = self.conn.execute(
+                    """
+                    SELECT * FROM session_states
+                    WHERE scenario = ? AND active_persona = ?
+                      AND last_seen_at >= ?
+                      AND recent_turns_json != '[]'
+                    ORDER BY last_seen_at DESC
+                    LIMIT 5
+                    """,
+                    (sc, pid, cutoff),
+                ).fetchall()
+            for r in rows:
+                sess = self._row_to_session(r)
+                if sess.recent_turns:
+                    return sess
+            return None
 
         return self._exec_read(_op)
 

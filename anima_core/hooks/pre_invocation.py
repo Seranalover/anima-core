@@ -99,10 +99,17 @@ def main() -> None:
             return
 
         conv_id = str(event.get("conversationId") or "").strip() or None
-        turn_index = _bump_turn_index(event.get("artifactDirectoryPath"), conv_id or "default")
+        artifact_dir = event.get("artifactDirectoryPath")
+        turn_index = _bump_turn_index(artifact_dir, conv_id or "default")
 
         engine = AnimaEngine()
         try:
+            prev_sess = engine.storage.get_session_state(conv_id) if conv_id else None
+            is_first_turn = (
+                turn_index == 0
+                if artifact_dir
+                else (prev_sess is None or prev_sess.turn_count == 0)
+            )
             query_text, switch_notice = _maybe_switch_mode_from_input(
                 engine, user_input, conversation_id=conv_id
             )
@@ -111,6 +118,7 @@ def main() -> None:
                 turn_index=turn_index,
                 session_id=conv_id or "default",
                 conversation_id=conv_id,
+                include_session_start=is_first_turn,
             )
             if switch_notice:
                 context_text = f"{switch_notice}\n\n{context_text}" if context_text else switch_notice
