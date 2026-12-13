@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.3.1 (2026-12-13)
+
+### Added & Changed
+- **Antigravity Plugin Marketplace Packaging & Unified CLI (`anima_core/cli.py`, `anima_core/hooks/`, `pyproject.toml`)**:
+  - Packaged lifecycle hooks into `anima_core.hooks` and added unified `anima-core` CLI entry points (`mcp`, `hook session-start|pre-invocation|stop`, `ui`), keeping `hooks/*.py` as compatibility wrappers.
+  - Added root `plugin.json`, portable `uvx`-based `mcp_config.json` & `hooks.json` (`SessionStart` timeout `60s`), `rules/AGENTS.md`, and `assets/logo.svg`, passing `agy plugin validate --strict .`.
+  - Updated `DEFAULT_DATA_DIR` (`config.py`) to default to `~/.anima-core` for packaged installs while preserving local workspace `.anima-core` fallback when running from source.
+  - Updated `README.md` and `README_zh.md` with `agy plugin install` and `uvx` pre-warm instructions.
+
 ## v0.3.0 (2026-12-13)
 
 ### Added
