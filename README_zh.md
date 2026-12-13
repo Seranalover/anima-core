@@ -45,6 +45,11 @@ Anima Core 试图解决传统插件“工程记忆没灵魂、陪伴角色不能
 agy plugin install https://github.com/Seranalover/anima-core
 ```
 
+> **首次预热提示**：第一次通过 `uvx` 拉取 `anima-core` 及依赖（`onnxruntime`、`numpy` 等）约需 20–30 秒。安装后建议在终端先执行一次预热命令，之后所有 Hook 与 MCP 服务都会秒开：
+> ```bash
+> uvx --from git+https://github.com/Seranalover/anima-core anima-core --help
+> ```
+
 默认数据目录为 `~/.anima-core`（可通过环境变量 `ANIMA_DATA_DIR` 覆盖）。随时在终端拉起独立浏览器工作台：
 
 ```bash

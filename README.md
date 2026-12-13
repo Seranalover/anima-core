@@ -45,6 +45,11 @@ Requires [`uv`](https://docs.astral.sh/uv/) (`uvx` in your `PATH`) and Python 3.
 agy plugin install https://github.com/Seranalover/anima-core
 ```
 
+> **First-run tip**: The very first `uvx` launch downloads `anima-core` and its Python dependencies (~20–30s depending on network). You can pre-warm the `uv` cache once right after installing so hooks start instantaneously from turn 1:
+> ```bash
+> uvx --from git+https://github.com/Seranalover/anima-core anima-core --help
+> ```
+
 Data is stored under `~/.anima-core` by default (override via `ANIMA_DATA_DIR`). To open the standalone Workbench UI anytime:
 
 ```bash
