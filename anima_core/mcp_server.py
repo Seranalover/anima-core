@@ -6,6 +6,7 @@ import json
 import sys
 from typing import Any
 
+from . import __version__
 from .diary import format_mood_summary
 from .engine import AnimaEngine
 from .web_ui import get_workbench_html
@@ -368,7 +369,7 @@ class AnimaMcpServer:
                 "result": {
                     "protocolVersion": proto,
                     "capabilities": {"tools": {}, "resources": {}},
-                    "serverInfo": {"name": "anima-core", "version": "0.2.0"},
+                    "serverInfo": {"name": "anima-core", "version": __version__},
                 },
             }
 

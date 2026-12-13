@@ -1,6 +1,6 @@
 # Anima Core 系统架构与技术文档
 
-> 版本：`0.2.0` (V2 Core: Schema v5)  
+> 版本：`0.3.0` (V2 Core: Schema v6)  
 > 项目目录：`<WORKSPACE_ROOT>/anima-core`  
 > 运行数据目录：`<WORKSPACE_ROOT>/.anima-core`（可通过 `ANIMA_DATA_DIR` 覆盖）
 

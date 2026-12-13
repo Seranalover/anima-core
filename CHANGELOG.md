@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.3.0 (2026-12-13)
 
 ### Added
 - **Sleep Cycle Consolidation & Pending Proposals (`dreamer.py`, `engine.py`, `mcp_server.py`, `hooks/session_start.py`, `hooks/stop.py`, `workbench.py`, `ui/workbench.html`)**:
