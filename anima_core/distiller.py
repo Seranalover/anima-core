@@ -26,7 +26,7 @@ _PURE_FILLER_RE = re.compile(
     re.IGNORECASE,
 )
 _SHORT_CONFIRM_RE = re.compile(
-    r"^(?:同意|赞同|可以|行|没问题|就这么办|按这个来|照这个做|就用这个|确认|批准|好的|好呀|ok|okay|yes|sure|agreed|sounds good)[!！。.~～\s]*$",
+    r"^(?:(?:好|好的|行|嗯|可以)[,，\s]*)?(?:同意|赞同|可以|行|没问题|就这么办|就这么定|就按你说的办|按你说的办|按你说的来|按这个来|照这个做|就用这个|确认|批准|好的|好呀|ok|okay|yes|sure|agreed|sounds good)[!！。.~～\s]*$",
     re.IGNORECASE,
 )
 _EMBEDDING_MODEL_HINT_RE = re.compile(r"(?:embed|bge|nomic|mxbai|rerank|minilm)", re.IGNORECASE)
@@ -217,7 +217,7 @@ def call_openai_compatible(
     user_prompt: str,
     timeout: float = 15.0,
     *,
-    max_tokens: int = 500,
+    max_tokens: int = 1024,
 ) -> str:
     """零第三方依赖调用 OpenAI-compatible /chat/completions 接口。"""
     url = f"{endpoint.base_url.rstrip('/')}/chat/completions"
@@ -313,7 +313,11 @@ def parse_json_payload(raw_text: str) -> Any:
     return None
 
 
-def parse_distill_actions(raw_text: str) -> list[DistillAction]:
+def parse_distill_actions(
+    raw_text: str,
+    *,
+    allow_assistant_only: bool = False,
+) -> list[DistillAction]:
     """容错解析轻量 LLM 返回的 JSON 决策列表。"""
     parsed = parse_json_payload(raw_text)
     if isinstance(parsed, dict):
@@ -342,7 +346,12 @@ def parse_distill_actions(raw_text: str) -> list[DistillAction]:
                 continue
         else:
             attribution = str(raw_attr).strip().lower()
-            if attribution not in ("user", "agreement"):
+            allowed_attrs = (
+                ("user", "agreement", "assistant_only")
+                if allow_assistant_only
+                else ("user", "agreement")
+            )
+            if attribution not in allowed_attrs:
                 continue
         text = str(item.get("text") or "").strip()
         if len(text) < 6 or len(text) > 200:

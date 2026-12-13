@@ -1578,9 +1578,11 @@ class AnimaEngine:
             ids = self._auto_capture_turn_memories(user_input, sc, pid)
             return {"mode": "tier0_fallback_error", "created": ids, "superseded": []}
 
-        actions = parse_distill_actions(raw_reply)
+        short_confirm = is_short_confirmation(user_input)
+        actions = parse_distill_actions(raw_reply, allow_assistant_only=short_confirm)
         created_ids: list[str] = []
         superseded_ids: list[str] = []
+        used_supersede_ids: set[str] = set()
 
         for act in actions:
             target_scope = act.scope
@@ -1605,24 +1607,38 @@ class AnimaEngine:
             target_tier = "temporary" if act.ttl_days else "episodic"
             if act.action == "UPDATE" and act.target_id and act.target_id in candidates:
                 old_rec = candidates[act.target_id]
-                # 保护 core 记忆不被后台蒸馏直接覆写
-                if old_rec.tier != "core" and old_rec.scope == target_scope:
+                sim = jaccard_similarity(old_rec.text, act.text)
+                # 保护 core 记忆不被后台蒸馏直接覆写；若与 core 高度重复则直接 NOOP，避免降级 ADD 制造冗余与假冲突
+                if old_rec.tier == "core":
+                    if sim >= 0.45:
+                        continue
+                elif (
+                    old_rec.id not in used_supersede_ids
+                    and old_rec.scope == target_scope
+                    and sim >= 0.10
+                ):
                     supersede_target = old_rec.id
+                    used_supersede_ids.add(old_rec.id)
                     if old_rec.tier == "long_term" and not act.ttl_days:
                         target_tier = "long_term"
 
             verified_quote, quote_origin = verify_quote_in_source(
                 act.quote, user_input, assistant_output
             )
-            eff_ep = act.epistemic_type
-            if verified_quote is None:
-                eff_ep = "inference"
-            elif quote_origin == "assistant":
-                # 仅助手原文不能证明用户陈述；仅当本轮用户输入为显式确认短语时，才允许保留 agreement
-                if eff_ep == "agreement" and is_short_confirmation(user_input):
-                    eff_ep = "agreement"
-                elif eff_ep in ("stated", "agreement"):
+            if act.attribution == "assistant_only":
+                if not (short_confirm and verified_quote is not None and quote_origin == "assistant"):
+                    continue
+                eff_ep = "agreement"
+            else:
+                eff_ep = act.epistemic_type
+                if verified_quote is None:
                     eff_ep = "inference"
+                elif quote_origin == "assistant":
+                    # 仅助手原文不能证明用户陈述；仅当本轮用户输入为显式确认短语时，才允许保留 agreement
+                    if eff_ep == "agreement" and short_confirm:
+                        eff_ep = "agreement"
+                    elif eff_ep in ("stated", "agreement"):
+                        eff_ep = "inference"
 
             ev: list[dict[str, Any]] = []
             if verified_quote:

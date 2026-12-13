@@ -2769,6 +2769,100 @@ class AnimaCoreTests(unittest.TestCase):
         self.assertIsNotNone(rec_confirmed)
         self.assertEqual(rec_confirmed.epistemic_type, "agreement")
 
+    def test_distiller_update_safety_core_dedup_and_short_confirm_bridge(self) -> None:
+        from anima_core.distiller import DistillEndpoint
+
+        self.engine.switch_scenario("work")
+        core_rec, _ = self.engine.remember(
+            "用户在工作模式下要求先讨论拍板再动手修改代码。",
+            scope="shared_work",
+            tier="core",
+            channel="work_protocol",
+            epistemic_type="agreement",
+            source="user",
+            compute_embedding=False,
+        )
+        ep_rec, _ = self.engine.remember(
+            "用户在工作模式下要求先讨论拍板再动手修改代码，别直接改。",
+            scope="shared_work",
+            tier="episodic",
+            channel="work_protocol",
+            epistemic_type="stated",
+            source="user",
+            compute_embedding=False,
+        )
+        ep = DistillEndpoint(base_url="http://127.0.0.1:1234/v1", model="gemma-4-e4b", provider="lmstudio")
+
+        # 1. 重复 core 记忆（小模型误输出 UPDATE）应直接 NOOP，不降级 ADD；
+        #    无关新记忆误指向同一个 episodic target_id，也不应顶掉旧记忆
+        def bad_update_llm(_ep: DistillEndpoint, _sys: str, _usr: str, _timeout: float) -> str:
+            return json.dumps(
+                {
+                    "actions": [
+                        {
+                            "action": "UPDATE",
+                            "scope": "shared_work",
+                            "target_id": core_rec.id,
+                            "text": "在工作模式下，用户要求先讨论拍板再动手修改代码。",
+                            "attribution": "user",
+                            "epistemic_type": "stated",
+                            "quote": "先讨论拍板再动手改代码",
+                        },
+                        {
+                            "action": "UPDATE",
+                            "scope": "shared_work",
+                            "target_id": ep_rec.id,
+                            "text": "用户主力机环境是 Windows 11 + PowerShell 5.1，命令使用分号隔开。",
+                            "attribution": "user",
+                            "epistemic_type": "stated",
+                            "quote": "主力机是 Windows 11 + PowerShell 5.1",
+                        },
+                    ]
+                },
+                ensure_ascii=False,
+            )
+
+        res = self.engine.distill_turn_memories(
+            "老规矩先讨论拍板再动手改代码；另外我主力机是 Windows 11 + PowerShell 5.1。",
+            endpoint_override=ep,
+            llm_caller=bad_update_llm,
+        )
+        self.assertEqual(len(res["superseded"]), 0)
+        self.assertEqual(len(res["created"]), 1)
+        ep_after = self.engine.storage.get_memory(ep_rec.id)
+        self.assertIsNotNone(ep_after)
+        self.assertFalse(ep_after.archived)
+
+        # 2. 短确认 + 小模型误标 assistant_only：应桥接为 agreement 保留下来
+        assistant_rule = "那我们约定以后所有临时测试脚本都放到工作区根目录的 .tmp/ 下。"
+        def assistant_only_llm(_ep: DistillEndpoint, _sys: str, _usr: str, _timeout: float) -> str:
+            return json.dumps(
+                {
+                    "actions": [
+                        {
+                            "action": "ADD",
+                            "scope": "shared_work",
+                            "text": "后续所有临时测试脚本都放到工作区根目录的 .tmp/ 下",
+                            "attribution": "assistant_only",
+                            "epistemic_type": "stated",
+                            "quote": "所有临时测试脚本都放到工作区根目录的 .tmp/ 下",
+                        }
+                    ]
+                },
+                ensure_ascii=False,
+            )
+
+        res_bridge = self.engine.distill_turn_memories(
+            "行，就按你说的办",
+            assistant_output=assistant_rule,
+            endpoint_override=ep,
+            llm_caller=assistant_only_llm,
+        )
+        self.assertEqual(len(res_bridge["created"]), 1)
+        rec_bridge = self.engine.storage.get_memory(res_bridge["created"][0])
+        self.assertIsNotNone(rec_bridge)
+        self.assertEqual(rec_bridge.epistemic_type, "agreement")
+
     def test_sleep_cycle_readiness_isolation_safety_and_proposal_approval(self) -> None:
         from anima_core.dreamer import (
             DREAM_LAST_AT_KEY,
