@@ -1,0 +1,25 @@
+{
+  "anima-memory-and-persona": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "uvx --from git+https://github.com/Seranalover/anima-core anima-core hook session-start",
+        "timeout": 30
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "uvx --from git+https://github.com/Seranalover/anima-core anima-core hook pre-invocation",
+        "timeout": 15
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "uvx --from git+https://github.com/Seranalover/anima-core anima-core hook stop",
+        "timeout": 15
+      }
+    ]
+  }
+}

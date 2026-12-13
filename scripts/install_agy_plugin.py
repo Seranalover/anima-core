@@ -26,8 +26,18 @@ def build_plugin_files(dest_dir: Path, project_root: Path = PROJECT_ROOT, python
     dest_dir.mkdir(parents=True, exist_ok=True)
     (dest_dir / "rules").mkdir(parents=True, exist_ok=True)
 
-    shutil.copy2(project_root / "plugin" / "plugin.json", dest_dir / "plugin.json")
-    shutil.copy2(project_root / "plugin" / "rules" / "AGENTS.md", dest_dir / "rules" / "AGENTS.md")
+    manifest_src = project_root / "plugin.json"
+    if not manifest_src.exists():
+        manifest_src = project_root / "plugin" / "plugin.json"
+    rules_src = project_root / "rules" / "AGENTS.md"
+    if not rules_src.exists():
+        rules_src = project_root / "plugin" / "rules" / "AGENTS.md"
+
+    shutil.copy2(manifest_src, dest_dir / "plugin.json")
+    shutil.copy2(rules_src, dest_dir / "rules" / "AGENTS.md")
+    assets_src = project_root / "assets"
+    if assets_src.is_dir():
+        shutil.copytree(assets_src, dest_dir / "assets", dirs_exist_ok=True)
 
     data_dir = str(project_root.parent / ".anima-core")
     mcp_cfg = {

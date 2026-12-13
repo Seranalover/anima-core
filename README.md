@@ -35,7 +35,23 @@ Anima Core bridges the gap between **engineering assistants** (who need strict t
 
 ---
 
-## Quick Start (Python 3.11+)
+## Quick Start
+
+### Option A: Install as an Antigravity Plugin (Recommended)
+
+Requires [`uv`](https://docs.astral.sh/uv/) (`uvx` in your `PATH`) and Python 3.11+:
+
+```bash
+agy plugin install https://github.com/Seranalover/anima-core
+```
+
+Data is stored under `~/.anima-core` by default (override via `ANIMA_DATA_DIR`). To open the standalone Workbench UI anytime:
+
+```bash
+uvx --from git+https://github.com/Seranalover/anima-core anima-core ui
+```
+
+### Option B: Local Source Setup (Python 3.11+)
 
 ```bash
 git clone https://github.com/Seranalover/anima-core.git

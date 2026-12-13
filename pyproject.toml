@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "anima-core"
 version = "0.3.0"
 description = "Dual-scope memory, hybrid BM25+ONNX retrieval, multi-dimensional affect, and scenario-isolated persona engine."
+readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
   "numpy>=1.26",
@@ -13,6 +14,15 @@ dependencies = [
   "tokenizers>=0.19",
   "huggingface_hub>=0.24",
 ]
+
+[project.scripts]
+anima-core = "anima_core.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["anima_core*"]
+
+[tool.setuptools.package-data]
+anima_core = ["ui/*.html", "*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

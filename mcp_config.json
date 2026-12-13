@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "anima-core": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "git+https://github.com/Seranalover/anima-core",
+        "anima-core",
+        "mcp"
+      ],
+      "env": {
+        "PYTHONUTF8": "1"
+      }
+    }
+  }
+}

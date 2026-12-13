@@ -35,7 +35,23 @@ Anima Core 试图解决传统插件“工程记忆没灵魂、陪伴角色不能
 
 ---
 
-## 一键安装（Python 3.11+）
+## 快速开始
+
+### 方式 A：作为 Antigravity 插件一键安装（推荐）
+
+需本机已安装 [`uv`](https://docs.astral.sh/uv/)（`PATH` 中包含 `uvx`）与 Python 3.11+：
+
+```bash
+agy plugin install https://github.com/Seranalover/anima-core
+```
+
+默认数据目录为 `~/.anima-core`（可通过环境变量 `ANIMA_DATA_DIR` 覆盖）。随时在终端拉起独立浏览器工作台：
+
+```bash
+uvx --from git+https://github.com/Seranalover/anima-core anima-core ui
+```
+
+### 方式 B：本地源码安装（Python 3.11+）
 
 ```bash
 git clone https://github.com/Seranalover/anima-core.git

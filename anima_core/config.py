@@ -7,7 +7,18 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-DEFAULT_DATA_DIR = Path(__file__).resolve().parent.parent.parent / ".anima-core"
+def _resolve_default_data_dir() -> Path:
+    """Resolve default data dir: keep local workspace .anima-core when running from source, else ~/.anima-core."""
+    source_data_dir = Path(__file__).resolve().parent.parent.parent / ".anima-core"
+    if (
+        "site-packages" not in Path(__file__).resolve().parts
+        and source_data_dir.exists()
+    ):
+        return source_data_dir
+    return Path.home() / ".anima-core"
+
+
+DEFAULT_DATA_DIR = _resolve_default_data_dir()
 DEFAULT_EMBEDDING_REPO = "Xenova/bge-small-zh-v1.5"
 DEFAULT_EMBEDDING_FILE = "onnx/model_quantized.onnx"
 
