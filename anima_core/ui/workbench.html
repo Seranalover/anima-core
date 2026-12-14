@@ -6,6 +6,7 @@
   <title>Anima Core 工作台</title>
   <style>
     :root {
+      color-scheme: light;
       --bg-1: var(--color-background-primary, #f7f8fa);
       --bg-2: var(--color-background-secondary, #ffffff);
       --bg-3: var(--color-background-tertiary, #eef0f4);
@@ -23,6 +24,7 @@
 
     @media (prefers-color-scheme: dark) {
       :root:not([data-theme="light"]) {
+        color-scheme: dark;
         --bg-1: var(--color-background-primary, #13151a);
         --bg-2: var(--color-background-secondary, #1b1e25);
         --bg-3: var(--color-background-tertiary, #252933);
@@ -34,6 +36,7 @@
     }
 
     [data-theme="dark"] {
+      color-scheme: dark;
       --bg-1: var(--color-background-primary, #13151a);
       --bg-2: var(--color-background-secondary, #1b1e25);
       --bg-3: var(--color-background-tertiary, #252933);
@@ -409,6 +412,77 @@
       min-width: 0;
       max-width: 100%;
     }
+
+    .date-filter-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+
+    .date-filter-row input[type="date"] {
+      padding: 4px 8px;
+      font-size: 12px;
+      min-width: 132px;
+    }
+
+    .pager-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-top: 12px;
+      padding-top: 10px;
+      border-top: 1px solid var(--bd-1);
+    }
+
+    .pager-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .pager-btn {
+      min-width: 28px;
+      padding: 4px 9px;
+      font-size: 12px;
+      line-height: 1.4;
+    }
+
+    .pager-btn.active {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+
+    .pager-ellipsis {
+      padding: 0 4px;
+      color: var(--fg-2);
+      font-size: 12px;
+      user-select: none;
+    }
+
+    .pager-size {
+      padding: 4px 7px;
+      font-size: 12px;
+    }
+
+    .pager-jump {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      margin-left: 4px;
+    }
+
+    .pager-jump input {
+      width: 54px;
+      padding: 4px 6px;
+      font-size: 12px;
+      text-align: center;
+    }
   </style>
 </head>
 <body>
@@ -602,8 +676,18 @@
             <input id="mem-archived" type="checkbox" /> <span data-i18n="mem.showArchived">显示已归档</span>
           </label>
         </div>
+        <div class="date-filter-row">
+          <span id="mem-date-label" class="muted" data-i18n="mem.dateLabelUpdated">按更新时间：</span>
+          <input id="mem-date-from" type="date" />
+          <span class="muted">~</span>
+          <input id="mem-date-to" type="date" />
+          <button type="button" class="tag-chip" data-mem-range="7d" data-i18n="date.range7d">近7天</button>
+          <button type="button" class="tag-chip" data-mem-range="month" data-i18n="date.rangeMonth">本月</button>
+          <button type="button" class="tag-chip active" data-mem-range="all" data-i18n="date.rangeAll">全部时间</button>
+        </div>
         <div id="mem-tag-bar" class="tag-bar"></div>
         <div id="mem-list"></div>
+        <div id="mem-pager" class="pager-bar" style="display: none;"></div>
       </div>
     </div>
 
@@ -761,14 +845,27 @@
             <h3 style="margin: 0;" data-i18n="dia.title">日记本与工作日志</h3>
             <span id="dia-count" class="pill">0</span>
           </div>
-          <button id="btn-new-diary" class="primary" data-i18n="dia.newBtn">+ 写一篇日记</button>
+          <div class="row">
+            <button id="btn-clear-dia-filters" data-i18n="dia.clearFilters">清空筛选</button>
+            <button id="btn-new-diary" class="primary" data-i18n="dia.newBtn">+ 写一篇日记</button>
+          </div>
         </div>
-        <div class="row">
+        <div class="row" style="margin-bottom: 8px;">
           <input id="dia-search" type="search" data-i18n-placeholder="dia.searchPlaceholder" placeholder="搜索日记标题、正文或标签..." style="flex: 1; min-width: 180px;" />
           <select id="dia-owner"></select>
         </div>
+        <div class="date-filter-row" style="margin-bottom: 0;">
+          <span class="muted" data-i18n="dia.dateLabel">按日期：</span>
+          <input id="dia-date-from" type="date" />
+          <span class="muted">~</span>
+          <input id="dia-date-to" type="date" />
+          <button type="button" class="tag-chip" data-dia-range="7d" data-i18n="date.range7d">近7天</button>
+          <button type="button" class="tag-chip" data-dia-range="month" data-i18n="date.rangeMonth">本月</button>
+          <button type="button" class="tag-chip active" data-dia-range="all" data-i18n="date.rangeAll">全部时间</button>
+        </div>
       </div>
       <div id="dia-list"></div>
+      <div id="dia-pager" class="pager-bar" style="display: none;"></div>
     </div>
   </div>
 
@@ -989,7 +1086,10 @@
         "mem.vecNone": "无",
         "mem.listTitle": "记忆列表",
         "mem.count": "{shown} / {total} 条",
+        "mem.countPaged": "本页 {shown} / 命中 {matched} 条",
         "mem.clearFilters": "清空筛选",
+        "mem.dateLabelUpdated": "按更新时间：",
+        "mem.dateLabelCreated": "按创建时间：",
         "mem.newBtn": "+ 新增记忆",
         "mem.searchPlaceholder": "实时关键词筛选（内容 / 标签 / 来源）...",
         "mem.scopeAll": "全部作用域",
@@ -1093,7 +1193,10 @@
         "dim.disgust": "嫌弃/抵触",
         "dia.title": "日记本与工作日志",
         "dia.count": "{count} 篇",
+        "dia.countPaged": "本页 {shown} / 共 {matched} 篇",
         "dia.newBtn": "+ 写一篇日记",
+        "dia.clearFilters": "清空筛选",
+        "dia.dateLabel": "按日期：",
         "dia.searchPlaceholder": "搜索日记标题、正文或标签...",
         "dia.allOwners": "全部主体",
         "dia.workOwner": "work (工作学习日志)",
@@ -1137,6 +1240,15 @@
         "common.delShort": "删",
         "common.cancel": "取消",
         "common.save": "保存",
+        "date.range7d": "近7天",
+        "date.rangeMonth": "本月",
+        "date.rangeAll": "全部时间",
+        "pager.summary": "第 {page} / {totalPages} 页 · 共 {total} 条",
+        "pager.perPage": "每页 {n} 条",
+        "pager.prev": "上一页",
+        "pager.next": "下一页",
+        "pager.jump": "跳转",
+        "pager.jumpTitle": "输入页码跳转",
         "toast.refreshed": "已刷新",
         "toast.switched": "已切换 {scope} 至 {scenario} / {persona}",
         "toast.scopeSession": "会话 {id}…",
@@ -1268,7 +1380,10 @@
         "mem.vecNone": "N/A",
         "mem.listTitle": "Memories",
         "mem.count": "{shown} / {total}",
+        "mem.countPaged": "Page {shown} / {matched} matched",
         "mem.clearFilters": "Clear Filters",
+        "mem.dateLabelUpdated": "Updated:",
+        "mem.dateLabelCreated": "Created:",
         "mem.newBtn": "+ New Memory",
         "mem.searchPlaceholder": "Filter by keyword (content / tags / source)...",
         "mem.scopeAll": "All Scopes",
@@ -1372,7 +1487,10 @@
         "dim.disgust": "Disgust",
         "dia.title": "Diaries & Worklogs",
         "dia.count": "{count} entries",
+        "dia.countPaged": "{shown} shown / {matched} total",
         "dia.newBtn": "+ Write Diary",
+        "dia.clearFilters": "Clear Filters",
+        "dia.dateLabel": "Date:",
         "dia.searchPlaceholder": "Search diary title, content, or tags...",
         "dia.allOwners": "All Owners",
         "dia.workOwner": "work (Work & Study Log)",
@@ -1416,6 +1534,15 @@
         "common.delShort": "Del",
         "common.cancel": "Cancel",
         "common.save": "Save",
+        "date.range7d": "Last 7d",
+        "date.rangeMonth": "This Month",
+        "date.rangeAll": "All Time",
+        "pager.summary": "Page {page} / {totalPages} · {total} items",
+        "pager.perPage": "{n} / page",
+        "pager.prev": "Prev",
+        "pager.next": "Next",
+        "pager.jump": "Go",
+        "pager.jumpTitle": "Jump to page",
         "toast.refreshed": "Refreshed",
         "toast.switched": "Switched {scope} to {scenario} / {persona}",
         "toast.scopeSession": "session {id}…",
@@ -1491,6 +1618,11 @@
       affPersonaManual: false,
       activeTag: "",
       searchTimer: null,
+      diaSearchTimer: null,
+      memPage: 1,
+      memPageSize: 20,
+      diaPage: 1,
+      diaPageSize: 10,
     };
 
     function t(key, vars = null) {
@@ -1548,6 +1680,7 @@
       }
       applyStaticI18n();
       if (state.dashboard) renderAll();
+      else updateMemoryDateLabel();
       if (state.lastRecallResult) renderRecallResults();
     }
 
@@ -1826,8 +1959,13 @@
       });
       fillPersonaSelect(document.getElementById("mem-persona"), d.personas, { includeAll: true, includeShared: true });
       fillPersonaSelect(document.getElementById("edit-mem-persona"), d.personas, {});
+      if (d.memory_pagination && d.memory_pagination.page) {
+        state.memPage = d.memory_pagination.page;
+      }
+      updateMemoryDateLabel();
+      syncDateRangeChips("mem-date-from", "mem-date-to", "[data-mem-range]");
       renderTagBar(d.available_tags || []);
-      renderMemoryList(d.memories || [], d.total_memories || 0);
+      renderMemoryList(d.memories || [], d.total_memories || 0, d.memory_pagination || null);
 
       // Personas tab
       const perSel = document.getElementById("per-select");
@@ -1858,7 +1996,11 @@
       // Diaries tab
       fillDiaryOwnerSelect(document.getElementById("dia-owner"), d.personas, true);
       fillDiaryOwnerSelect(document.getElementById("edit-dia-owner"), d.personas, false);
-      renderDiaryList(d.diaries || []);
+      if (d.diary_pagination && d.diary_pagination.page) {
+        state.diaPage = d.diary_pagination.page;
+      }
+      syncDateRangeChips("dia-date-from", "dia-date-to", "[data-dia-range]");
+      renderDiaryList(d.diaries || [], d.diary_pagination || null);
     }
 
     function fillDiaryOwnerSelect(selectEl, personas, includeAll) {
@@ -1890,8 +2032,167 @@
       return d.mood_summary || "";
     }
 
-    function renderDiaryList(diaries) {
-      document.getElementById("dia-count").textContent = t("dia.count", { count: diaries.length });
+    function formatLocalDate(dateObj) {
+      const pad = (n) => String(n).padStart(2, "0");
+      return `${dateObj.getFullYear()}-${pad(dateObj.getMonth() + 1)}-${pad(dateObj.getDate())}`;
+    }
+
+    function computeDatePreset(preset) {
+      if (preset === "all") return { from: "", to: "" };
+      const now = new Date();
+      const today = formatLocalDate(now);
+      if (preset === "7d") {
+        const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6);
+        return { from: formatLocalDate(start), to: today };
+      }
+      if (preset === "month") {
+        const start = new Date(now.getFullYear(), now.getMonth(), 1);
+        return { from: formatLocalDate(start), to: today };
+      }
+      return { from: "", to: "" };
+    }
+
+    function syncDateRangeChips(fromId, toId, selector) {
+      const fromVal = document.getElementById(fromId).value;
+      const toVal = document.getElementById(toId).value;
+      const p7 = computeDatePreset("7d");
+      const pm = computeDatePreset("month");
+      document.querySelectorAll(selector).forEach((btn) => {
+        const range = btn.dataset.memRange || btn.dataset.diaRange;
+        let active = false;
+        if (range === "all") active = !fromVal && !toVal;
+        else if (range === "7d") active = fromVal === p7.from && toVal === p7.to;
+        else if (range === "month") active = fromVal === pm.from && toVal === pm.to;
+        btn.classList.toggle("active", active);
+      });
+    }
+
+    function updateMemoryDateLabel() {
+      const sortBy = document.getElementById("mem-sort").value;
+      const lbl = document.getElementById("mem-date-label");
+      if (!lbl) return;
+      const isCreated = sortBy === "created_desc" || sortBy === "created_asc";
+      lbl.textContent = t(isCreated ? "mem.dateLabelCreated" : "mem.dateLabelUpdated");
+    }
+
+    function buildPageSequence(current, total) {
+      if (total <= 7) {
+        return Array.from({ length: total }, (_, i) => i + 1);
+      }
+      const pages = new Set([1, total, current - 1, current, current + 1]);
+      if (current <= 3) pages.add(2), pages.add(3), pages.add(4);
+      if (current >= total - 2) pages.add(total - 1), pages.add(total - 2), pages.add(total - 3);
+      const sorted = [...pages].filter((p) => p >= 1 && p <= total).sort((a, b) => a - b);
+      const out = [];
+      for (let i = 0; i < sorted.length; i++) {
+        if (i > 0 && sorted[i] - sorted[i - 1] > 1) out.push("...");
+        out.push(sorted[i]);
+      }
+      return out;
+    }
+
+    function renderPager(containerId, pagination, sizeOptions, onPageChange, onPageSizeChange) {
+      const bar = document.getElementById(containerId);
+      if (!bar) return;
+      bar.innerHTML = "";
+      if (!pagination || !pagination.total_matched) {
+        bar.style.display = "none";
+        return;
+      }
+      const { page, page_size, total_matched, total_pages } = pagination;
+      bar.style.display = "flex";
+
+      const info = document.createElement("span");
+      info.className = "muted";
+      info.textContent = t("pager.summary", { page, totalPages: total_pages, total: total_matched });
+
+      const controls = document.createElement("div");
+      controls.className = "pager-controls";
+
+      const sizeSel = document.createElement("select");
+      sizeSel.className = "pager-size";
+      for (const n of sizeOptions) {
+        const opt = document.createElement("option");
+        opt.value = String(n);
+        opt.textContent = t("pager.perPage", { n });
+        sizeSel.appendChild(opt);
+      }
+      sizeSel.value = String(sizeOptions.includes(page_size) ? page_size : sizeOptions[0]);
+      sizeSel.onchange = () => onPageSizeChange(Number(sizeSel.value));
+      controls.appendChild(sizeSel);
+
+      const prevBtn = document.createElement("button");
+      prevBtn.type = "button";
+      prevBtn.className = "pager-btn";
+      prevBtn.textContent = t("pager.prev");
+      prevBtn.disabled = page <= 1;
+      prevBtn.onclick = () => onPageChange(page - 1);
+      controls.appendChild(prevBtn);
+
+      for (const item of buildPageSequence(page, total_pages)) {
+        if (item === "...") {
+          const el = document.createElement("span");
+          el.className = "pager-ellipsis";
+          el.textContent = "…";
+          controls.appendChild(el);
+        } else {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "pager-btn" + (item === page ? " active" : "");
+          btn.textContent = String(item);
+          btn.disabled = item === page;
+          btn.onclick = () => onPageChange(item);
+          controls.appendChild(btn);
+        }
+      }
+
+      const nextBtn = document.createElement("button");
+      nextBtn.type = "button";
+      nextBtn.className = "pager-btn";
+      nextBtn.textContent = t("pager.next");
+      nextBtn.disabled = page >= total_pages;
+      nextBtn.onclick = () => onPageChange(page + 1);
+      controls.appendChild(nextBtn);
+
+      if (total_pages > 1) {
+        const jumpWrap = document.createElement("span");
+        jumpWrap.className = "pager-jump";
+        const jumpInput = document.createElement("input");
+        jumpInput.type = "number";
+        jumpInput.min = "1";
+        jumpInput.max = String(total_pages);
+        jumpInput.value = String(page);
+        jumpInput.title = t("pager.jumpTitle");
+        const jumpBtn = document.createElement("button");
+        jumpBtn.type = "button";
+        jumpBtn.className = "pager-btn";
+        jumpBtn.textContent = t("pager.jump");
+        const doJump = () => {
+          const parsed = Number.parseInt(jumpInput.value, 10);
+          if (!Number.isFinite(parsed)) return;
+          const clamped = Math.max(1, Math.min(total_pages, parsed));
+          if (clamped !== page) onPageChange(clamped);
+          else jumpInput.value = String(page);
+        };
+        jumpBtn.onclick = doJump;
+        jumpInput.onkeydown = (ev) => {
+          if (ev.key === "Enter") {
+            ev.preventDefault();
+            doJump();
+          }
+        };
+        jumpWrap.append(jumpInput, jumpBtn);
+        controls.appendChild(jumpWrap);
+      }
+
+      bar.append(info, controls);
+    }
+
+    function renderDiaryList(diaries, pagination = null) {
+      const totalMatched = pagination ? pagination.total_matched : diaries.length;
+      document.getElementById("dia-count").textContent = pagination
+        ? t("dia.countPaged", { shown: diaries.length, matched: totalMatched })
+        : t("dia.count", { count: diaries.length });
       const container = document.getElementById("dia-list");
       container.innerHTML = "";
       if (diaries.length === 0) {
@@ -1899,6 +2200,7 @@
         empty.className = "card muted";
         empty.textContent = t("dia.empty");
         container.appendChild(empty);
+        renderPager("dia-pager", pagination, [10, 20, 50], () => {}, () => {});
         return;
       }
 
@@ -1982,6 +2284,23 @@
         card.appendChild(foot);
         container.appendChild(card);
       }
+
+      renderPager(
+        "dia-pager",
+        pagination,
+        [10, 20, 50],
+        (nextPage) => {
+          state.diaPage = nextPage;
+          refreshDashboard()
+            .then(() => document.getElementById("tab-diaries").scrollIntoView({ behavior: "smooth", block: "start" }))
+            .catch((e) => showToast(e.message, true));
+        },
+        (nextSize) => {
+          state.diaPageSize = nextSize;
+          state.diaPage = 1;
+          refreshDashboard().catch((e) => showToast(e.message, true));
+        }
+      );
     }
 
     function openDiaryModal(d) {
@@ -2027,6 +2346,7 @@
         clearBtn.textContent = `#${state.activeTag} ✕`;
         clearBtn.onclick = () => {
           state.activeTag = "";
+          state.memPage = 1;
           refreshDashboard().catch((e) => showToast(e.message, true));
         };
         bar.appendChild(clearBtn);
@@ -2039,6 +2359,7 @@
         chip.textContent = `#${item.tag} (${item.count})`;
         chip.onclick = () => {
           state.activeTag = item.tag;
+          state.memPage = 1;
           refreshDashboard().catch((e) => showToast(e.message, true));
         };
         bar.appendChild(chip);
@@ -2106,6 +2427,7 @@
         bTag.title = t("mem.tagTitle");
         bTag.onclick = () => {
           state.activeTag = state.activeTag === tag ? "" : tag;
+          state.memPage = 1;
           refreshDashboard().catch((e) => showToast(e.message, true));
         };
         meta.appendChild(bTag);
@@ -2161,8 +2483,11 @@
       return box;
     }
 
-    function renderMemoryList(memories, totalCount = 0) {
-      document.getElementById("mem-count").textContent = t("mem.count", { shown: memories.length, total: totalCount });
+    function renderMemoryList(memories, totalCount = 0, pagination = null) {
+      const matchedCount = pagination ? pagination.total_matched : totalCount;
+      document.getElementById("mem-count").textContent = pagination
+        ? t("mem.countPaged", { shown: memories.length, matched: matchedCount })
+        : t("mem.count", { shown: memories.length, total: totalCount });
       const container = document.getElementById("mem-list");
       container.innerHTML = "";
       if (memories.length === 0) {
@@ -2170,6 +2495,7 @@
         empty.className = "muted";
         empty.textContent = t("mem.empty");
         container.appendChild(empty);
+        renderPager("mem-pager", pagination, [20, 50, 100], () => {}, () => {});
         return;
       }
 
@@ -2191,12 +2517,28 @@
           for (const m of items) det.appendChild(buildMemoryCard(m));
           container.appendChild(det);
         }
-        return;
+      } else {
+        for (const m of memories) {
+          container.appendChild(buildMemoryCard(m));
+        }
       }
 
-      for (const m of memories) {
-        container.appendChild(buildMemoryCard(m));
-      }
+      renderPager(
+        "mem-pager",
+        pagination,
+        [20, 50, 100],
+        (nextPage) => {
+          state.memPage = nextPage;
+          refreshDashboard()
+            .then(() => document.getElementById("mem-list").scrollIntoView({ behavior: "smooth", block: "nearest" }))
+            .catch((e) => showToast(e.message, true));
+        },
+        (nextSize) => {
+          state.memPageSize = nextSize;
+          state.memPage = 1;
+          refreshDashboard().catch((e) => showToast(e.message, true));
+        }
+      );
     }
 
     function openMemoryModal(m) {
@@ -2423,8 +2765,16 @@
         source: document.getElementById("mem-source").value,
         tag: state.activeTag,
         include_archived: document.getElementById("mem-archived").checked,
+        mem_date_from: document.getElementById("mem-date-from").value,
+        mem_date_to: document.getElementById("mem-date-to").value,
+        mem_page: state.memPage,
+        mem_page_size: state.memPageSize,
         diary_owner: document.getElementById("dia-owner").value || "all",
         diary_query: document.getElementById("dia-search").value,
+        diary_date_from: document.getElementById("dia-date-from").value,
+        diary_date_to: document.getElementById("dia-date-to").value,
+        diary_page: state.diaPage,
+        diary_page_size: state.diaPageSize,
       };
       state.dashboard = await callAction("dashboard", filters);
       renderAll();
@@ -2734,19 +3084,60 @@
       } catch (e) { showToast(e.message, true); }
     };
 
+    function bindDateFilterControls(fromId, toId, selector, attrName, onResetAndRefresh) {
+      const fromEl = document.getElementById(fromId);
+      const toEl = document.getElementById(toId);
+      fromEl.onchange = () => {
+        if (fromEl.value && toEl.value && fromEl.value > toEl.value) {
+          toEl.value = fromEl.value;
+        }
+        onResetAndRefresh();
+      };
+      toEl.onchange = () => {
+        if (fromEl.value && toEl.value && toEl.value < fromEl.value) {
+          fromEl.value = toEl.value;
+        }
+        onResetAndRefresh();
+      };
+      document.querySelectorAll(selector).forEach((btn) => {
+        btn.onclick = () => {
+          const preset = btn.dataset[attrName];
+          const range = computeDatePreset(preset);
+          fromEl.value = range.from;
+          toEl.value = range.to;
+          onResetAndRefresh();
+        };
+      });
+    }
+
     ["mem-scope", "mem-persona", "mem-tier", "mem-sort", "mem-source", "mem-archived"].forEach((id) => {
-      document.getElementById(id).onchange = () => refreshDashboard().catch((e) => showToast(e.message, true));
+      document.getElementById(id).onchange = () => {
+        state.memPage = 1;
+        updateMemoryDateLabel();
+        refreshDashboard().catch((e) => showToast(e.message, true));
+      };
+    });
+
+    bindDateFilterControls("mem-date-from", "mem-date-to", "[data-mem-range]", "memRange", () => {
+      state.memPage = 1;
+      syncDateRangeChips("mem-date-from", "mem-date-to", "[data-mem-range]");
+      refreshDashboard().catch((e) => showToast(e.message, true));
     });
 
     document.getElementById("mem-view").onchange = () => {
       if (state.dashboard) {
-        renderMemoryList(state.dashboard.memories || [], state.dashboard.total_memories || 0);
+        renderMemoryList(
+          state.dashboard.memories || [],
+          state.dashboard.total_memories || 0,
+          state.dashboard.memory_pagination || null
+        );
       }
     };
 
     document.getElementById("mem-search").oninput = () => {
       clearTimeout(state.searchTimer);
       state.searchTimer = setTimeout(() => {
+        state.memPage = 1;
         refreshDashboard().catch((e) => showToast(e.message, true));
       }, 240);
     };
@@ -2759,7 +3150,12 @@
       document.getElementById("mem-sort").value = "updated_desc";
       document.getElementById("mem-source").value = "all";
       document.getElementById("mem-archived").checked = false;
+      document.getElementById("mem-date-from").value = "";
+      document.getElementById("mem-date-to").value = "";
       state.activeTag = "";
+      state.memPage = 1;
+      updateMemoryDateLabel();
+      syncDateRangeChips("mem-date-from", "mem-date-to", "[data-mem-range]");
       refreshDashboard().catch((e) => showToast(e.message, true));
     };
 
@@ -2947,12 +3343,30 @@
       } catch (e) { showToast(e.message, true); }
     };
 
-    document.getElementById("dia-owner").onchange = () => refreshDashboard().catch((e) => showToast(e.message, true));
+    document.getElementById("dia-owner").onchange = () => {
+      state.diaPage = 1;
+      refreshDashboard().catch((e) => showToast(e.message, true));
+    };
     document.getElementById("dia-search").oninput = () => {
-      clearTimeout(state.searchTimer);
-      state.searchTimer = setTimeout(() => {
+      clearTimeout(state.diaSearchTimer);
+      state.diaSearchTimer = setTimeout(() => {
+        state.diaPage = 1;
         refreshDashboard().catch((e) => showToast(e.message, true));
       }, 240);
+    };
+    bindDateFilterControls("dia-date-from", "dia-date-to", "[data-dia-range]", "diaRange", () => {
+      state.diaPage = 1;
+      syncDateRangeChips("dia-date-from", "dia-date-to", "[data-dia-range]");
+      refreshDashboard().catch((e) => showToast(e.message, true));
+    });
+    document.getElementById("btn-clear-dia-filters").onclick = () => {
+      document.getElementById("dia-search").value = "";
+      document.getElementById("dia-owner").value = "all";
+      document.getElementById("dia-date-from").value = "";
+      document.getElementById("dia-date-to").value = "";
+      state.diaPage = 1;
+      syncDateRangeChips("dia-date-from", "dia-date-to", "[data-dia-range]");
+      refreshDashboard().catch((e) => showToast(e.message, true));
     };
     document.getElementById("btn-new-diary").onclick = () => openDiaryModal(null);
     document.getElementById("btn-cancel-dia").onclick = () => {

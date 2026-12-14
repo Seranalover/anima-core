@@ -30,7 +30,7 @@ Anima Core 试图解决传统插件“工程记忆没灵魂、陪伴角色不能
 - **零外部 API 费用的本地混合检索**：改良中英文 BM25（过滤纯单字误碰撞）+ 本地量化 ONNX 句向量（默认 `Xenova/bge-small-zh-v1.5`，512 维；英文或多语用户可通过 `ANIMA_EMBEDDING_REPO=Xenova/bge-small-en-v1.5` 等切换）+ RRF 融合排序，配合双/单通道向量门槛（`0.36`/`0.42`）、相对主命中尾部截断（`0.50`）与 `episodic` 30 天衰减；无模型或离线时毫秒级自动降级纯 BM25。
 - **无数字叙事心境 + 后台 10 维情感**：后台维护 Plutchik 8 维基础情绪与 `affection`/`guard` 供工作台可视化和后台时间消化；注入给模型时彻底剥离小数与仪表盘术语，只给纯自然语言心境便签（`【此刻心境】`），防止模型照表表演。
 - **SQLite + Markdown 双写日记本与工作记录分工**：碎片化技术事实与协作约定存进 SQLite（`shared_work`，`work_protocol` 通道）按需混合召回；角色日记与 `work` 每日工作日志则双写为 `.anima-core/diaries/<owner_key>/YYYY-MM-DD.md`。角色日记在 `.md` 文件及 MCP 查询返回（`mood_summary`）中统一呈现**无数字自然语言心境描写**，避免将原始情感数值回传给模型。
-- **双端零构建可视化工作台**：单文件 HTML（支持界面中英文一键切换）同时适配 **Antigravity 侧边栏 / 左栏全屏（MCP App）** 与 **独立本地 HTTP 控制台**，人设卡与情绪面板默认跟随当前活跃会话人设（`effective_persona`），内置排序、标签快筛、分组折叠、混合召回调试、人设编辑与情感滑块。
+- **双端零构建可视化工作台**：单文件 HTML（支持界面中英文一键切换）同时适配 **Antigravity 侧边栏 / 左栏全屏（MCP App）** 与 **独立本地 HTTP 控制台**，人设卡与情绪面板默认跟随当前活跃会话人设（`effective_persona`），内置记忆与日记的后端分页与按时间区间查找、排序、标签快筛、分组折叠、混合召回调试、人设编辑与情感滑块。
 - **开箱体验角色卡**：首次初始化空库时自动写入 `aria-mentor`（毒舌靠谱技术导师，带内核演示）、`momo-daily`（轻快日常搭子，带 `rp_keep_core=true` 演示）、`nox-chronicle`（冷静科幻档案官，`core_invariants=[]` 且 `rp_keep_core=false` 纯沉浸 `rp` 演示）3 张示例卡，装完立刻就能体验反差感。
 
 ---

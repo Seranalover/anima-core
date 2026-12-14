@@ -247,6 +247,7 @@ sequenceDiagram
   - 读取与写入严格按当前会话 `owner_key` 隔离（`work` 仅访问 `work`，`daily`/`rp` 仅访问当前人设）。
 - **双端工作台（`workbench.py` / `ui/workbench.html`）**：
   - 支持中英文一键切换与自动换行排版；`build_dashboard()` 在未显式传入 `conversation_id` 时自动取最近活跃会话人设作为 `status.effective_persona`，前端人设卡与情绪面板在未手动切换时默认跟随当前活跃人设。
+  - 记忆列表与日记列表均支持后端真分页（默认每页 20 条记忆 / 10 篇日记，可切页与调整每页条数）及按日期范围筛选（日记按 `entry_date`，记忆按排序基准跟随 `created_at` 或 `updated_at`）。
 
 ---
 

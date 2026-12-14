@@ -74,6 +74,7 @@ class MemoryRecord:
     archived: bool = False
     superseded_by: str | None = None
     embedding: np.ndarray | None = None
+    has_embedding: bool | None = None
 
 
 @dataclass
@@ -997,10 +998,11 @@ class AnimaStorage:
     # ---------- Memories ----------
 
     def _row_to_memory(self, row: sqlite3.Row) -> MemoryRecord:
+        keys = row.keys()
         emb = None
         if row["embedding"] is not None:
             emb = np.frombuffer(row["embedding"], dtype=np.float32).copy()
-        keys = row.keys()
+        has_emb = bool(row["has_embedding"]) if "has_embedding" in keys else (emb is not None)
         channel = row["channel"] if "channel" in keys and row["channel"] else "default"
         ep_raw = row["epistemic_type"] if "epistemic_type" in keys and row["epistemic_type"] else "unknown"
         ep_type = ep_raw if ep_raw in VALID_EPISTEMIC_TYPES else "unknown"
@@ -1033,6 +1035,7 @@ class AnimaStorage:
             archived=bool(row["archived"]),
             superseded_by=row["superseded_by"],
             embedding=emb,
+            has_embedding=has_emb,
         )
 
     def insert_memory(
@@ -1117,6 +1120,13 @@ class AnimaStorage:
 
         return self._exec_read(_op)
 
+    _MEMORY_LIGHT_SELECT = (
+        "id, scope, persona_id, tier, channel, text, tags_json, importance, confidence, "
+        "epistemic_type, evidence_json, emotion_tag, source, created_at, updated_at, "
+        "last_recalled_at, recall_count, expires_at, archived, superseded_by, "
+        "NULL AS embedding, (embedding IS NOT NULL) AS has_embedding"
+    )
+
     def list_memories(
         self,
         *,
@@ -1126,7 +1136,13 @@ class AnimaStorage:
         epistemic_types: list[str] | None = None,
         include_archived: bool = False,
         tier: str | None = None,
+        created_from: float | None = None,
+        created_before: float | None = None,
+        updated_from: float | None = None,
+        updated_before: float | None = None,
+        offset: int = 0,
         limit: int | None = 500,
+        include_embedding: bool = True,
     ) -> list[MemoryRecord]:
         clauses: list[str] = []
         params: list[Any] = []
@@ -1140,6 +1156,19 @@ class AnimaStorage:
         if tier:
             clauses.append("tier = ?")
             params.append(tier)
+
+        if created_from is not None:
+            clauses.append("created_at >= ?")
+            params.append(created_from)
+        if created_before is not None:
+            clauses.append("created_at < ?")
+            params.append(created_before)
+        if updated_from is not None:
+            clauses.append("updated_at >= ?")
+            params.append(updated_from)
+        if updated_before is not None:
+            clauses.append("updated_at < ?")
+            params.append(updated_before)
 
         if channels is not None:
             valid_ch = [ch for ch in channels if ch in VALID_CHANNELS]
@@ -1172,10 +1201,14 @@ class AnimaStorage:
             clauses.append("(" + " OR ".join(scope_parts) + ")")
 
         where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
-        sql = f"SELECT * FROM memories {where_sql} ORDER BY updated_at DESC"
+        cols = "*" if include_embedding else self._MEMORY_LIGHT_SELECT
+        sql = f"SELECT {cols} FROM memories {where_sql} ORDER BY updated_at DESC"
         if limit is not None and limit > 0:
             sql += " LIMIT ?"
             params.append(limit)
+            if offset > 0:
+                sql += " OFFSET ?"
+                params.append(offset)
         return self._exec_read(lambda: [self._row_to_memory(r) for r in self.conn.execute(sql, params).fetchall()])
 
     def update_embedding(self, memory_id: str, embedding: np.ndarray) -> None:
@@ -2124,15 +2157,14 @@ class AnimaStorage:
 
         return self._exec_read(_op)
 
-    def list_diaries(
+    def _diary_where_clause(
         self,
         *,
         owner_key: str | None = None,
         date_from: str | None = None,
         date_to: str | None = None,
         query: str | None = None,
-        limit: int = 200,
-    ) -> list[DiaryRecord]:
+    ) -> tuple[str, list[Any]]:
         clauses: list[str] = []
         params: list[Any] = []
         if owner_key:
@@ -2149,8 +2181,46 @@ class AnimaStorage:
             clauses.append("(title LIKE ? OR content LIKE ? OR tags_json LIKE ?)")
             params.extend([like, like, like])
         where_sql = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+        return where_sql, params
+
+    def count_diaries_filtered(
+        self,
+        *,
+        owner_key: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        query: str | None = None,
+    ) -> int:
+        where_sql, params = self._diary_where_clause(
+            owner_key=owner_key,
+            date_from=date_from,
+            date_to=date_to,
+            query=query,
+        )
+        sql = f"SELECT COUNT(*) AS cnt FROM diaries {where_sql}"
+        return self._exec_read(lambda: int(self.conn.execute(sql, params).fetchone()["cnt"]))
+
+    def list_diaries(
+        self,
+        *,
+        owner_key: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+        query: str | None = None,
+        offset: int = 0,
+        limit: int = 200,
+    ) -> list[DiaryRecord]:
+        where_sql, params = self._diary_where_clause(
+            owner_key=owner_key,
+            date_from=date_from,
+            date_to=date_to,
+            query=query,
+        )
         sql = f"SELECT * FROM diaries {where_sql} ORDER BY entry_date DESC, created_at DESC LIMIT ?"
         params.append(limit)
+        if offset > 0:
+            sql += " OFFSET ?"
+            params.append(offset)
         return self._exec_read(lambda: [self._row_to_diary(r) for r in self.conn.execute(sql, params).fetchall()])
 
     def update_diary(

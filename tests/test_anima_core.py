@@ -3440,6 +3440,112 @@ class AnimaCoreTests(unittest.TestCase):
         self.assertNotIn("近期跨窗口衔接", msg_turn1)
         self.assertNotIn("验收 A+B 跨窗口衔接", msg_turn1)
 
+    def test_workbench_pagination_and_date_filters(self) -> None:
+        from datetime import datetime
+        from anima_core.web_ui import get_workbench_html
+        from anima_core.workbench import build_dashboard
+
+        # 1. 创建 25 条记忆并人为分布在不同日期的 created_at / updated_at 上
+        mems = []
+        for idx in range(25):
+            rec, _ = self.engine.remember(
+                f"分页测试记忆 {idx:02d}",
+                scope="shared_work",
+                tags=["分页", f"组{idx % 3}"],
+                source="workbench",
+                compute_embedding=False,
+            )
+            mems.append(rec)
+
+        ts_nov = datetime(2026, 11, 5, 14, 0, 0).timestamp()
+        ts_dec10 = datetime(2026, 12, 10, 12, 0, 0).timestamp()
+        ts_dec15 = datetime(2026, 12, 15, 23, 30, 0).timestamp()
+
+        with self.engine.storage._lock:
+            for idx, rec in enumerate(mems):
+                if idx < 5:
+                    c_ts, u_ts = ts_nov, ts_nov
+                elif idx < 15:
+                    c_ts, u_ts = ts_dec10, ts_dec15
+                else:
+                    c_ts, u_ts = ts_dec15, ts_dec15
+                self.engine.storage.conn.execute(
+                    "UPDATE memories SET created_at = ?, updated_at = ? WHERE id = ?",
+                    (c_ts, u_ts, rec.id),
+                )
+            self.engine.storage.conn.commit()
+
+        # 默认第一页 20 条，第二页 5 条，超界页码自动 clamp 到最后一页
+        d_p1 = build_dashboard(self.engine, {})
+        self.assertEqual(len(d_p1["memories"]), 20)
+        self.assertEqual(d_p1["memory_pagination"]["page"], 1)
+        self.assertEqual(d_p1["memory_pagination"]["page_size"], 20)
+        self.assertEqual(d_p1["memory_pagination"]["total_matched"], 25)
+        self.assertEqual(d_p1["memory_pagination"]["total_pages"], 2)
+
+        d_p2 = build_dashboard(self.engine, {"mem_page": 2, "mem_page_size": 20})
+        self.assertEqual(len(d_p2["memories"]), 5)
+        self.assertEqual(d_p2["memory_pagination"]["page"], 2)
+
+        d_clamp = build_dashboard(self.engine, {"mem_page": 99, "mem_page_size": 20})
+        self.assertEqual(d_clamp["memory_pagination"]["page"], 2)
+        self.assertEqual(len(d_clamp["memories"]), 5)
+
+        # 按更新时间筛选 (updated_desc -> updated_at)
+        d_upd = build_dashboard(
+            self.engine,
+            {"sort_by": "updated_desc", "mem_date_from": "2026-12-15", "mem_date_to": "2026-12-15"},
+        )
+        self.assertEqual(d_upd["memory_pagination"]["time_field"], "updated_at")
+        self.assertEqual(d_upd["memory_pagination"]["total_matched"], 20)
+
+        # 按创建时间筛选 (created_desc -> created_at)
+        d_cre = build_dashboard(
+            self.engine,
+            {"sort_by": "created_desc", "mem_date_from": "2026-12-10", "mem_date_to": "2026-12-10"},
+        )
+        self.assertEqual(d_cre["memory_pagination"]["time_field"], "created_at")
+        self.assertEqual(d_cre["memory_pagination"]["total_matched"], 10)
+
+        # 非法日期格式抛 ValueError
+        with self.assertRaises(ValueError):
+            build_dashboard(self.engine, {"mem_date_from": "2026/12/10"})
+
+        # 2. 创建 12 篇不同日期的日记并测试分页与日期过滤
+        self.engine.switch_scenario("work")
+        for idx in range(12):
+            day = f"2026-11-{10 + idx:02d}" if idx < 4 else f"2026-12-{idx:02d}"
+            self.engine.write_diary(
+                f"日记正文 {idx:02d}",
+                title=f"日志 {idx:02d}",
+                entry_date=day,
+                tags=["测试"],
+            )
+
+        dia_p1 = build_dashboard(self.engine, {})
+        self.assertEqual(len(dia_p1["diaries"]), 10)
+        self.assertEqual(dia_p1["diary_pagination"]["page"], 1)
+        self.assertEqual(dia_p1["diary_pagination"]["page_size"], 10)
+        self.assertEqual(dia_p1["diary_pagination"]["total_matched"], 12)
+        self.assertEqual(dia_p1["diary_pagination"]["total_pages"], 2)
+
+        dia_p2 = build_dashboard(self.engine, {"diary_page": 99, "diary_page_size": 10})
+        self.assertEqual(dia_p2["diary_pagination"]["page"], 2)
+        self.assertEqual(len(dia_p2["diaries"]), 2)
+
+        dia_range = build_dashboard(
+            self.engine,
+            {"diary_date_from": "2026-12-01", "diary_date_to": "2026-12-31", "diary_page_size": 5, "diary_page": 2},
+        )
+        self.assertEqual(dia_range["diary_pagination"]["total_matched"], 8)
+        self.assertEqual(dia_range["diary_pagination"]["total_pages"], 2)
+        self.assertEqual(len(dia_range["diaries"]), 3)
+
+        # 3. 确认前端 HTML 包含新控件
+        html = get_workbench_html()
+        for token in ("mem-date-from", "mem-date-to", "mem-pager", "dia-date-from", "dia-date-to", "dia-pager", "renderPager"):
+            self.assertIn(token, html)
+
 
 if __name__ == "__main__":
     unittest.main()

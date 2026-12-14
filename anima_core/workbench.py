@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 import time
 from typing import Any
 
@@ -31,7 +32,7 @@ def _serialize_memory(rec: MemoryRecord) -> dict[str, Any]:
         "recall_count": rec.recall_count,
         "archived": rec.archived,
         "superseded_by": rec.superseded_by,
-        "has_embedding": rec.embedding is not None,
+        "has_embedding": rec.has_embedding if rec.has_embedding is not None else (rec.embedding is not None),
     }
 
 
@@ -110,6 +111,47 @@ def _serialize_persona(p: PersonaProfile, engine: AnimaEngine) -> dict[str, Any]
     }
 
 
+def _parse_positive_int(raw: Any, default: int, *, minimum: int = 1, maximum: int | None = None) -> int:
+    if raw is None or raw == "":
+        return default
+    try:
+        val = int(raw)
+    except (TypeError, ValueError):
+        return default
+    if val < minimum:
+        val = minimum
+    if maximum is not None and val > maximum:
+        val = maximum
+    return val
+
+
+def _parse_date_range(date_from_raw: Any, date_to_raw: Any) -> tuple[str, str, float | None, float | None]:
+    date_from = str(date_from_raw or "").strip()
+    date_to = str(date_to_raw or "").strip()
+    start_ts: float | None = None
+    end_exclusive_ts: float | None = None
+    if date_from:
+        try:
+            dt_from = datetime.strptime(date_from, "%Y-%m-%d")
+        except ValueError as exc:
+            raise ValueError(f"Invalid date_from format (expected YYYY-MM-DD): {date_from}") from exc
+        start_ts = dt_from.timestamp()
+    if date_to:
+        try:
+            dt_to = datetime.strptime(date_to, "%Y-%m-%d")
+        except ValueError as exc:
+            raise ValueError(f"Invalid date_to format (expected YYYY-MM-DD): {date_to}") from exc
+        end_exclusive_ts = (dt_to + timedelta(days=1)).timestamp()
+    return date_from, date_to, start_ts, end_exclusive_ts
+
+
+def _paginate_meta(total_matched: int, page: int, page_size: int) -> tuple[int, int, int]:
+    total_pages = max(1, (total_matched + page_size - 1) // page_size)
+    clamped_page = max(1, min(page, total_pages))
+    offset = (clamped_page - 1) * page_size
+    return clamped_page, total_pages, offset
+
+
 def build_dashboard(engine: AnimaEngine, filters: dict[str, Any] | None = None) -> dict[str, Any]:
     f = filters or {}
     scope = f.get("scope", "all")
@@ -121,11 +163,22 @@ def build_dashboard(engine: AnimaEngine, filters: dict[str, Any] | None = None) 
     sort_by = str(f.get("sort_by") or "updated_desc")
     include_archived = bool(f.get("include_archived", False))
     search = str(f.get("search") or "").strip().lower()
+    mem_date_from, mem_date_to, mem_ts_from, mem_ts_before = _parse_date_range(
+        f.get("mem_date_from"), f.get("mem_date_to")
+    )
+    mem_time_field = "created_at" if sort_by in ("created_desc", "created_asc") else "updated_at"
+    mem_page_size = _parse_positive_int(f.get("mem_page_size"), 20, minimum=1, maximum=200)
+    mem_page_req = _parse_positive_int(f.get("mem_page"), 1, minimum=1)
 
     all_mems = engine.storage.list_memories(
         include_archived=include_archived,
         tier=None if tier == "all" else tier,
-        limit=2000,
+        created_from=mem_ts_from if mem_time_field == "created_at" else None,
+        created_before=mem_ts_before if mem_time_field == "created_at" else None,
+        updated_from=mem_ts_from if mem_time_field == "updated_at" else None,
+        updated_before=mem_ts_before if mem_time_field == "updated_at" else None,
+        limit=None,
+        include_embedding=False,
     )
 
     tag_counts: dict[str, int] = {}
@@ -170,6 +223,10 @@ def build_dashboard(engine: AnimaEngine, filters: dict[str, Any] | None = None) 
     key_fn, rev = sort_keys.get(sort_by, sort_keys["updated_desc"])
     matched.sort(key=key_fn, reverse=rev)
 
+    mem_total_matched = len(matched)
+    mem_page, mem_total_pages, mem_offset = _paginate_meta(mem_total_matched, mem_page_req, mem_page_size)
+    paged_mems = matched[mem_offset : mem_offset + mem_page_size]
+
     available_tags = [
         {"tag": t, "count": c}
         for t, c in sorted(tag_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:30]
@@ -177,10 +234,27 @@ def build_dashboard(engine: AnimaEngine, filters: dict[str, Any] | None = None) 
 
     diary_owner = str(f.get("diary_owner") or "all")
     diary_query = str(f.get("diary_query") or "").strip()
+    dia_date_from, dia_date_to, _, _ = _parse_date_range(
+        f.get("diary_date_from"), f.get("diary_date_to")
+    )
+    dia_page_size = _parse_positive_int(f.get("diary_page_size"), 10, minimum=1, maximum=100)
+    dia_page_req = _parse_positive_int(f.get("diary_page"), 1, minimum=1)
+    dia_owner_arg = None if diary_owner == "all" else diary_owner
+    dia_query_arg = diary_query or None
+    dia_total_matched = engine.storage.count_diaries_filtered(
+        owner_key=dia_owner_arg,
+        date_from=dia_date_from or None,
+        date_to=dia_date_to or None,
+        query=dia_query_arg,
+    )
+    dia_page, dia_total_pages, dia_offset = _paginate_meta(dia_total_matched, dia_page_req, dia_page_size)
     diary_rows = engine.storage.list_diaries(
-        owner_key=None if diary_owner == "all" else diary_owner,
-        query=diary_query or None,
-        limit=200,
+        owner_key=dia_owner_arg,
+        date_from=dia_date_from or None,
+        date_to=dia_date_to or None,
+        query=dia_query_arg,
+        offset=dia_offset,
+        limit=dia_page_size,
     )
 
     all_persona_profiles = engine.storage.list_personas(include_archived=True)
@@ -211,10 +285,28 @@ def build_dashboard(engine: AnimaEngine, filters: dict[str, Any] | None = None) 
         "dim_labels": DIM_LABELS_ZH,
         "personas": personas,
         "archived_personas": archived_personas,
-        "memories": [_serialize_memory(m) for m in matched],
+        "memories": [_serialize_memory(m) for m in paged_mems],
         "available_tags": available_tags,
         "total_memories": len(all_mems),
+        "memory_pagination": {
+            "page": mem_page,
+            "page_size": mem_page_size,
+            "total_matched": mem_total_matched,
+            "total_pages": mem_total_pages,
+            "time_field": mem_time_field,
+            "date_from": mem_date_from,
+            "date_to": mem_date_to,
+        },
         "diaries": [_serialize_diary(d, engine, baselines=baselines) for d in diary_rows],
+        "total_diaries": dia_total_matched,
+        "diary_pagination": {
+            "page": dia_page,
+            "page_size": dia_page_size,
+            "total_matched": dia_total_matched,
+            "total_pages": dia_total_pages,
+            "date_from": dia_date_from,
+            "date_to": dia_date_to,
+        },
     }
 
 
