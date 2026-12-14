@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.3.2 (2026-12-15)
+
+### Added
+- **Workbench Pagination & Date-Range Filtering (`workbench.py`, `storage.py`, `ui/workbench.html`)**:
+  - Added backend pagination (`mem_page`/`mem_page_size`, `diary_page`/`diary_page_size`, returning `memory_pagination` and `diary_pagination`) removing the previous `2000` memory / `200` diary display caps, and skipped BLOB embedding deserialization in workbench list queries (`include_embedding=False`).
+  - Added date-range filtering (`mem_date_from`/`mem_date_to` following `created_at` or `updated_at` by sort mode, and `diary_date_from`/`diary_date_to` by `entry_date`), quick presets (`Last 7d`, `This Month`, `All Time`), page-size selectors, page jumper, and automatic page reset/clamping.
+- **Cross-Session Continuity & `PreInvocation` Turn-0 Fallback (`engine.py`, `storage.py`, `mcp_server.py`, `hooks/pre_invocation.py`, `hooks/stop.py`)**:
+  - Added A+B cross-session continuity: explicit `anima_save(kind="handoff")` (`session_handoff` slots with 48h TTL and per-slot supersede) plus automatic last-turn tail recording (`session_states` / `last_turn_tail`) and recent diary snippet injection across new windows within strict scenario/persona isolation.
+  - Added `PreInvocation` turn-0 cold-start fallback so hosts that do not run `SessionStart` still receive the persona contract, `core` memories, and cross-session continuity on the first turn without duplicating them on subsequent turns.
+
+### Fixed & Improved
+- **Distiller Update & Core-Dedup Safety (`distiller.py`, `engine.py`, `rules/AGENTS.md`)**:
+  - Hardened `UPDATE` and `core` deduplication guards against overwriting or duplicating core memories, and softened diary/initiative wording in `rules/AGENTS.md`.
+- **Version Metadata Alignment (`__init__.py`, `ui/workbench.html`)**:
+  - Synced `anima_core.__version__` (used by MCP `serverInfo.version`) and Workbench `appInfo.version` with `0.3.2`.
+
 ## v0.3.1 (2026-12-13)
 
 ### Added & Changed

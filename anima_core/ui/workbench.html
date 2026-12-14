@@ -1761,7 +1761,7 @@
           const initRes = await Promise.race([
             sendPostMessageRpc("ui/initialize", {
               protocolVersion: "2026-01-26",
-              appInfo: { name: "Anima Core", version: "0.3.0" },
+              appInfo: { name: "Anima Core", version: "0.3.2" },
               appCapabilities: { availableDisplayModes: ["inline"] },
             }),
             new Promise((_, rej) => setTimeout(() => rej(new Error("init-timeout")), 900)),

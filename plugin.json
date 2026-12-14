@@ -2,7 +2,7 @@
   "name": "anima-core",
   "displayName": "Anima Core",
   "description": "Dual-scope memory, hybrid local BM25+ONNX retrieval, narrative affect, and scenario-isolated persona engine (work / daily / rp).",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
     "Switch to work mode and check active persona & memory stats",
