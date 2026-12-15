@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.3.3 (2026-12-15)
+
+### Added
+- **Persona Visual Assets: Avatar Cropper & Multi-Image Reference Gallery (`storage.py`, `engine.py`, `workbench.py`, `web_ui.py`, `ui/workbench.html`)**:
+  - Upgraded SQLite schema (`v7 -> v8 -> v9` with pre-migration native hot backup) adding `avatar_path`, `reference_image_path`, and `reference_images_json` to `personas` (included in `persona_revisions` snapshots and rollbacks, automatically migrating legacy single-reference paths into the gallery).
+  - Stored visual assets locally under `<data_dir>/assets/personas/<persona_id>/` (avatar + `refs/<image_id>.<ext>`) up to `20 MiB` per file, enforcing magic-byte format validation (`PNG`, `JPEG`, `WebP`, `GIF` only, blocking `SVG`) and strict path-traversal containment.
+  - Added `upload_persona_image`, `update_persona_image_label`, `clear_persona_image`, and `get_persona_image` workbench actions, plus HTTP Web UI endpoints `GET /api/persona-image` and raw binary `POST /api/upload-persona-image` (guarded by `Host`/`Origin`/`X-Anima-Token`).
+  - Added a built-in zero-dependency `<canvas>` 1:1 avatar cropper modal (pan/zoom/circular guide exporting `512×512`), a multi-image reference gallery with editable labels and lightbox preview, and an opt-out high-quality image optimizer (`<= 2048px` WebP) in the Workbench Personas tab.
+  - Appended a compact one-line `〔视觉参考（按需读取，勿每轮重复加载）〕` path index to `build_session_start_context` when a persona has visual assets, keeping routine turn context free of image tokens while letting the model read reference images on demand.
+
 ## v0.3.2 (2026-12-15)
 
 ### Added
