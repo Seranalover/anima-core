@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 import re
 import shutil
 import time
@@ -1072,6 +1074,9 @@ class AnimaEngine:
         rp_keep_core: bool | None = None,
         recency_anchor_enabled: bool | None = None,
         write_guard_enabled: bool | None = None,
+        avatar_path: str | None = None,
+        reference_image_path: str | None = None,
+        reference_images: list[dict[str, Any]] | None = None,
         sync_memories: bool = False,
     ) -> PersonaProfile:
         pid = persona_id.strip()
@@ -1097,6 +1102,25 @@ class AnimaEngine:
             if write_guard_enabled is not None
             else (bool(old_prof.write_guard_enabled) if old_prof else True)
         )
+        resolved_avatar = (
+            str(avatar_path).strip()
+            if avatar_path is not None
+            else (str(old_prof.avatar_path or "") if old_prof else "")
+        )
+        resolved_refs = (
+            list(reference_images)
+            if reference_images is not None
+            else (list(old_prof.reference_images) if old_prof else [])
+        )
+        resolved_ref_img = (
+            str(reference_image_path).strip()
+            if reference_image_path is not None
+            else (
+                str(resolved_refs[0]["path"])
+                if resolved_refs
+                else (str(old_prof.reference_image_path or "") if old_prof else "")
+            )
+        )
         prof = PersonaProfile(
             persona_id=pid,
             display_name=display_name.strip(),
@@ -1111,11 +1135,307 @@ class AnimaEngine:
             rp_keep_core=resolved_rp_keep,
             recency_anchor_enabled=resolved_recency,
             write_guard_enabled=resolved_guard,
+            avatar_path=resolved_avatar,
+            reference_image_path=resolved_ref_img,
+            reference_images=resolved_refs,
         )
         self.storage.upsert_persona(prof)
         if sync_memories:
             self.sync_persona_callname_memories(pid, prof.user_callname, old_callname=old_callname)
         return prof
+
+    _PERSONA_IMAGE_KINDS = frozenset({"avatar", "reference"})
+    _MAX_PERSONA_IMAGE_BYTES = 20 * 1024 * 1024
+
+    @staticmethod
+    def _detect_image_format(data: bytes) -> tuple[str, str]:
+        """根据文件魔数识别受支持的图片格式，返回 (扩展名, MIME)。"""
+        if data.startswith(b"\x89PNG\r\n\x1a\n"):
+            return ".png", "image/png"
+        if data.startswith(b"\xff\xd8\xff"):
+            return ".jpg", "image/jpeg"
+        if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+            return ".webp", "image/webp"
+        if data.startswith((b"GIF87a", b"GIF89a")):
+            return ".gif", "image/gif"
+        raise ValueError("Unsupported image format; only PNG, JPEG, WebP, and GIF are allowed")
+
+    def _persona_assets_root(self) -> Path:
+        return (self.config.data_dir / "assets" / "personas").resolve()
+
+    def _persona_asset_dir(self, persona_id: str) -> Path:
+        pid = persona_id.strip()
+        if not pid or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", pid) or ".." in pid:
+            raise ValueError(f"Invalid persona_id for asset storage: {persona_id}")
+        root = self._persona_assets_root()
+        target = (root / pid).resolve()
+        if target.parent != root:
+            raise ValueError(f"Unsafe persona asset path: {persona_id}")
+        return target
+
+    @staticmethod
+    def _decode_image_data_url(data_url: str) -> bytes:
+        raw = str(data_url or "").strip()
+        if not raw:
+            raise ValueError("Empty image data")
+        if raw.startswith("data:"):
+            if "," not in raw:
+                raise ValueError("Malformed data URL")
+            header, b64_part = raw.split(",", 1)
+            if ";base64" not in header.lower():
+                raise ValueError("Image data URL must be base64 encoded")
+        else:
+            b64_part = raw
+        try:
+            decoded = base64.b64decode(b64_part, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError(f"Invalid base64 image payload: {exc}") from exc
+        if not decoded:
+            raise ValueError("Empty image payload")
+        if len(decoded) > AnimaEngine._MAX_PERSONA_IMAGE_BYTES:
+            raise ValueError("Image exceeds 20 MiB limit")
+        return decoded
+
+    def _safe_resolve_asset_relpath(self, rel_path: str) -> Path | None:
+        rel = str(rel_path or "").strip()
+        if not rel:
+            return None
+        data_root = self.config.data_dir.resolve()
+        candidate = (data_root / rel).resolve()
+        assets_root = self._persona_assets_root()
+        try:
+            candidate.relative_to(assets_root)
+        except ValueError:
+            return None
+        return candidate
+
+    def _clone_persona_with_media(
+        self,
+        prof: PersonaProfile,
+        *,
+        avatar_path: str | None = None,
+        reference_images: list[dict[str, Any]] | None = None,
+        reason: str,
+    ) -> PersonaProfile:
+        new_avatar = prof.avatar_path if avatar_path is None else avatar_path
+        new_refs = list(prof.reference_images) if reference_images is None else list(reference_images)
+        new_primary_ref = str(new_refs[0]["path"]) if new_refs else ""
+        updated = PersonaProfile(
+            persona_id=prof.persona_id,
+            display_name=prof.display_name,
+            description=prof.description,
+            prompt_text=prof.prompt_text,
+            corpus=list(prof.corpus),
+            affect_baseline=dict(prof.affect_baseline),
+            created_at=prof.created_at,
+            updated_at=prof.updated_at,
+            archived=prof.archived,
+            user_callname=prof.user_callname,
+            user_pronoun=prof.user_pronoun,
+            self_pronoun=prof.self_pronoun,
+            core_invariants=list(prof.core_invariants),
+            rp_keep_core=prof.rp_keep_core,
+            recency_anchor_enabled=prof.recency_anchor_enabled,
+            write_guard_enabled=prof.write_guard_enabled,
+            avatar_path=new_avatar,
+            reference_image_path=new_primary_ref,
+            reference_images=new_refs,
+        )
+        self.storage.upsert_persona(updated, change_reason=reason, source="workbench_image")
+        return self.storage.get_persona(prof.persona_id, include_archived=True) or updated
+
+    def save_persona_image(
+        self,
+        persona_id: str,
+        kind: str,
+        *,
+        data_url: str | None = None,
+        raw_bytes: bytes | None = None,
+        label: str = "",
+        image_id: str | None = None,
+    ) -> PersonaProfile:
+        """校验并保存人设头像或人设参考图（支持多张参考图与备注标签）到本地文件。"""
+        if kind not in self._PERSONA_IMAGE_KINDS:
+            raise ValueError(f"Invalid image kind: {kind}")
+        pid = persona_id.strip()
+        prof = self.storage.get_persona(pid, include_archived=True)
+        if prof is None:
+            raise ValueError(f"Persona not found: {pid}")
+
+        img_bytes = raw_bytes if raw_bytes is not None else self._decode_image_data_url(data_url or "")
+        if not img_bytes:
+            raise ValueError("Empty image payload")
+        if len(img_bytes) > self._MAX_PERSONA_IMAGE_BYTES:
+            raise ValueError("Image exceeds 20 MiB limit")
+        ext, _ = self._detect_image_format(img_bytes)
+
+        asset_dir = self._persona_asset_dir(pid)
+        data_root = self.config.data_dir.resolve()
+        if kind == "avatar":
+            asset_dir.mkdir(parents=True, exist_ok=True)
+            for old_file in asset_dir.glob("avatar.*"):
+                if old_file.is_file():
+                    old_file.unlink(missing_ok=True)
+            target_file = asset_dir / f"avatar{ext}"
+            target_file.write_bytes(img_bytes)
+            rel_path = target_file.relative_to(data_root).as_posix()
+            return self._clone_persona_with_media(prof, avatar_path=rel_path, reason="upload_avatar")
+
+        # kind == "reference": 支持多张人设参考图存放在 refs/<image_id>.<ext>
+        refs_dir = asset_dir / "refs"
+        refs_dir.mkdir(parents=True, exist_ok=True)
+        clean_id = str(image_id or "").strip()
+        if clean_id:
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,32}", clean_id):
+                raise ValueError(f"Invalid reference image_id: {image_id}")
+        else:
+            clean_id = f"ref_{uuid.uuid4().hex[:8]}"
+
+        for old_file in refs_dir.glob(f"{clean_id}.*"):
+            if old_file.is_file():
+                old_file.unlink(missing_ok=True)
+        target_file = refs_dir / f"{clean_id}{ext}"
+        target_file.write_bytes(img_bytes)
+        rel_path = target_file.relative_to(data_root).as_posix()
+
+        clean_label = str(label or "").strip()[:64]
+        new_refs = list(prof.reference_images)
+        now_ts = time.time()
+        replaced = False
+        for idx, item in enumerate(new_refs):
+            if str(item.get("id") or "") == clean_id:
+                old_candidate = self._safe_resolve_asset_relpath(str(item.get("path") or ""))
+                if old_candidate is not None and old_candidate != target_file and old_candidate.is_file():
+                    old_candidate.unlink(missing_ok=True)
+                new_refs[idx] = {
+                    "id": clean_id,
+                    "path": rel_path,
+                    "label": clean_label or str(item.get("label") or ""),
+                    "created_at": float(item.get("created_at") or now_ts),
+                }
+                replaced = True
+                break
+        if not replaced:
+            new_refs.append({
+                "id": clean_id,
+                "path": rel_path,
+                "label": clean_label,
+                "created_at": now_ts,
+            })
+        return self._clone_persona_with_media(
+            prof, reference_images=new_refs, reason="upload_reference"
+        )
+
+    def update_persona_image_label(
+        self, persona_id: str, image_id: str, label: str
+    ) -> PersonaProfile:
+        """修改指定人设参考图的备注标签。"""
+        pid = persona_id.strip()
+        prof = self.storage.get_persona(pid, include_archived=True)
+        if prof is None:
+            raise ValueError(f"Persona not found: {pid}")
+        clean_id = str(image_id or "").strip()
+        clean_label = str(label or "").strip()[:64]
+        new_refs: list[dict[str, Any]] = []
+        found = False
+        for item in prof.reference_images:
+            copied = dict(item)
+            if str(copied.get("id") or "") == clean_id:
+                copied["label"] = clean_label
+                found = True
+            new_refs.append(copied)
+        if not found:
+            raise ValueError(f"Reference image not found: {image_id}")
+        return self._clone_persona_with_media(
+            prof, reference_images=new_refs, reason="rename_reference"
+        )
+
+    def clear_persona_image(
+        self, persona_id: str, kind: str, *, image_id: str | None = None
+    ) -> PersonaProfile:
+        """清除人设头像或指定/全部人设参考图（删除本地文件并更新路径）。"""
+        if kind not in self._PERSONA_IMAGE_KINDS:
+            raise ValueError(f"Invalid image kind: {kind}")
+        pid = persona_id.strip()
+        prof = self.storage.get_persona(pid, include_archived=True)
+        if prof is None:
+            raise ValueError(f"Persona not found: {pid}")
+
+        asset_dir = self._persona_asset_dir(pid)
+        if kind == "avatar":
+            if asset_dir.exists():
+                for old_file in asset_dir.glob("avatar.*"):
+                    if old_file.is_file():
+                        old_file.unlink(missing_ok=True)
+            return self._clone_persona_with_media(prof, avatar_path="", reason="clear_avatar")
+
+        clean_id = str(image_id or "").strip()
+        if clean_id:
+            remaining: list[dict[str, Any]] = []
+            removed = False
+            for item in prof.reference_images:
+                if str(item.get("id") or "") == clean_id:
+                    removed = True
+                    candidate = self._safe_resolve_asset_relpath(str(item.get("path") or ""))
+                    if candidate is not None and candidate.is_file():
+                        candidate.unlink(missing_ok=True)
+                else:
+                    remaining.append(dict(item))
+            if not removed:
+                raise ValueError(f"Reference image not found: {image_id}")
+            return self._clone_persona_with_media(
+                prof, reference_images=remaining, reason="clear_reference_item"
+            )
+
+        # 未指定 image_id 时清空该人设的全部参考图
+        for item in prof.reference_images:
+            candidate = self._safe_resolve_asset_relpath(str(item.get("path") or ""))
+            if candidate is not None and candidate.is_file():
+                candidate.unlink(missing_ok=True)
+        if asset_dir.exists():
+            for old_file in asset_dir.glob("reference.*"):
+                if old_file.is_file():
+                    old_file.unlink(missing_ok=True)
+            refs_dir = asset_dir / "refs"
+            if refs_dir.exists():
+                shutil.rmtree(refs_dir, ignore_errors=True)
+        return self._clone_persona_with_media(prof, reference_images=[], reason="clear_reference")
+
+    def resolve_persona_image_file(
+        self, persona_id: str, kind: str, *, image_id: str | None = None
+    ) -> tuple[Path, str] | None:
+        """安全解析人设图片的本地绝对路径与 MIME 类型。"""
+        if kind not in self._PERSONA_IMAGE_KINDS:
+            return None
+        pid = persona_id.strip()
+        prof = self.storage.get_persona(pid, include_archived=True)
+        if prof is None:
+            return None
+
+        rel = ""
+        if kind == "avatar":
+            rel = str(prof.avatar_path or "").strip()
+        else:
+            clean_id = str(image_id or "").strip()
+            if clean_id:
+                for item in prof.reference_images:
+                    if str(item.get("id") or "") == clean_id:
+                        rel = str(item.get("path") or "").strip()
+                        break
+            elif prof.reference_images:
+                rel = str(prof.reference_images[0].get("path") or "").strip()
+            else:
+                rel = str(prof.reference_image_path or "").strip()
+
+        candidate = self._safe_resolve_asset_relpath(rel)
+        if candidate is None or not candidate.is_file():
+            return None
+        try:
+            head = candidate.read_bytes()[:16]
+            _, mime = self._detect_image_format(head)
+        except Exception:
+            return None
+        return candidate, mime
 
     def sync_persona_callname_memories(
         self,
@@ -1433,6 +1753,31 @@ class AnimaEngine:
         contract = self.personas.build_contract_prompt(sc, persona)
         if contract:
             sections.append(contract)
+
+        if persona is not None:
+            visual_parts: list[str] = []
+            av_file = self.resolve_persona_image_file(persona.persona_id, "avatar")
+            if av_file is not None:
+                visual_parts.append(f"头像={av_file[0]}")
+            ref_entries: list[str] = []
+            for item in persona.reference_images:
+                img_id = str(item.get("id") or "").strip()
+                resolved = self.resolve_persona_image_file(
+                    persona.persona_id, "reference", image_id=img_id or None
+                )
+                if resolved is not None:
+                    lbl = str(item.get("label") or "").strip()
+                    ref_entries.append(f"[{lbl}]={resolved[0]}" if lbl else str(resolved[0]))
+            if not ref_entries and persona.reference_image_path:
+                ref_file = self.resolve_persona_image_file(persona.persona_id, "reference")
+                if ref_file is not None:
+                    ref_entries.append(str(ref_file[0]))
+            if ref_entries:
+                visual_parts.append(f"人设图({len(ref_entries)}): " + "; ".join(ref_entries))
+            if visual_parts:
+                sections.append(
+                    "〔视觉参考（按需读取，勿每轮重复加载）〕" + " | ".join(visual_parts)
+                )
 
         res = self.recall(
             "",

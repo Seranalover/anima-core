@@ -3546,6 +3546,171 @@ class AnimaCoreTests(unittest.TestCase):
         for token in ("mem-date-from", "mem-date-to", "mem-pager", "dia-date-from", "dia-date-to", "dia-pager", "renderPager"):
             self.assertIn(token, html)
 
+    def test_persona_avatar_and_reference_image_lifecycle(self) -> None:
+        import base64
+        import threading
+        import urllib.error
+        import urllib.request
+        from anima_core.web_ui import create_http_server, get_workbench_html
+        from anima_core.workbench import handle_workbench_action
+
+        self.engine.upsert_persona(
+            persona_id="neko-test",
+            display_name="测试猫娘",
+            prompt_text="蓝紫长发猫娘",
+        )
+
+        # 1. 合法 PNG / JPEG 上传与路径持久化
+        png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1f\x15c4"
+        jpg_bytes = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xff\xd9"
+        png_url = "data:image/png;base64," + base64.b64encode(png_bytes).decode("ascii")
+        jpg_url = "data:image/jpeg;base64," + base64.b64encode(jpg_bytes).decode("ascii")
+
+        res_av = handle_workbench_action(
+            self.engine,
+            "upload_persona_image",
+            {"persona_id": "neko-test", "kind": "avatar", "data_url": png_url},
+        )
+        self.assertTrue(res_av["ok"])
+        self.assertEqual(res_av["persona"]["avatar_path"], "assets/personas/neko-test/avatar.png")
+        self.assertTrue((self.data_dir / "assets/personas/neko-test/avatar.png").is_file())
+
+        res_ref = handle_workbench_action(
+            self.engine,
+            "upload_persona_image",
+            {"persona_id": "neko-test", "kind": "reference", "data_url": jpg_url, "label": "三视图"},
+        )
+        self.assertTrue(res_ref["ok"])
+        refs_1 = res_ref["persona"]["reference_images"]
+        self.assertEqual(len(refs_1), 1)
+        ref1_id = refs_1[0]["id"]
+        self.assertEqual(refs_1[0]["label"], "三视图")
+        self.assertEqual(res_ref["persona"]["reference_image_path"], f"assets/personas/neko-test/refs/{ref1_id}.jpg")
+
+        # 1.5 上传第二张参考图并改备注
+        res_ref2 = handle_workbench_action(
+            self.engine,
+            "upload_persona_image",
+            {"persona_id": "neko-test", "kind": "reference", "data_url": png_url, "label": "常服立绘"},
+        )
+        refs_2 = res_ref2["persona"]["reference_images"]
+        self.assertEqual(len(refs_2), 2)
+        ref2_id = refs_2[1]["id"]
+        renamed = handle_workbench_action(
+            self.engine,
+            "update_persona_image_label",
+            {"persona_id": "neko-test", "image_id": ref2_id, "label": "冬装DLC"},
+        )
+        self.assertEqual(renamed["persona"]["reference_images"][1]["label"], "冬装DLC")
+
+        # 2. 保存文本资料不会误清头像与多图画廊
+        saved = handle_workbench_action(
+            self.engine,
+            "save_persona",
+            {
+                "persona_id": "neko-test",
+                "display_name": "测试猫娘改",
+                "prompt_text": "蓝紫长发猫娘 v2",
+            },
+        )
+        self.assertEqual(saved["persona"]["avatar_path"], "assets/personas/neko-test/avatar.png")
+        self.assertEqual(len(saved["persona"]["reference_images"]), 2)
+
+        # 2.5 SessionStart 开局注入应附带按需读取的本地视觉参考绝对路径（含备注名）
+        self.engine.switch_scenario("daily", persona_id="neko-test")
+        ss_with_img = self.engine.build_session_start_context()
+        self.assertIn("〔视觉参考（按需读取，勿每轮重复加载）〕", ss_with_img)
+        self.assertIn("avatar.png", ss_with_img)
+        self.assertIn("[三视图]=", ss_with_img)
+        self.assertIn("[冬装DLC]=", ss_with_img)
+
+        # 3. 拒绝 SVG / 非法格式
+        svg_url = "data:image/svg+xml;base64," + base64.b64encode(b"<svg></svg>").decode("ascii")
+        with self.assertRaises(ValueError):
+            handle_workbench_action(
+                self.engine,
+                "upload_persona_image",
+                {"persona_id": "neko-test", "kind": "avatar", "data_url": svg_url},
+            )
+
+        # 4. get_persona_image 与 HTTP /api/persona-image + /api/upload-persona-image 端点验证
+        got = handle_workbench_action(
+            self.engine,
+            "get_persona_image",
+            {"persona_id": "neko-test", "kind": "reference", "image_id": ref2_id},
+        )
+        self.assertTrue(got["exists"])
+        self.assertEqual(got["mime"], "image/png")
+        self.assertEqual(got["data_url"], png_url)
+
+        server = create_http_server(host="127.0.0.1", port=0, engine=self.engine)
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with urllib.request.urlopen(
+                f"http://127.0.0.1:{port}/api/persona-image?persona_id=neko-test&kind=reference&image_id={ref2_id}"
+            ) as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertEqual(resp.headers.get("Content-Type"), "image/png")
+                self.assertEqual(resp.read(), png_bytes)
+
+            # 原生二进制上传接口 POST /api/upload-persona-image
+            req = urllib.request.Request(
+                f"http://127.0.0.1:{port}/api/upload-persona-image?persona_id=neko-test&kind=reference&label=raw",
+                data=jpg_bytes,
+                method="POST",
+                headers={
+                    "Content-Type": "image/jpeg",
+                    "X-Anima-Token": server.auth_token,  # type: ignore[attr-defined]
+                },
+            )
+            with urllib.request.urlopen(req) as up_resp:
+                self.assertEqual(up_resp.status, 200)
+                up_data = json.loads(up_resp.read().decode("utf-8"))
+                self.assertTrue(up_data["ok"])
+                self.assertEqual(len(up_data["data"]["persona"]["reference_images"]), 3)
+
+            # 单删第二张参考图，第一和第三张保留
+            del_one = handle_workbench_action(
+                self.engine,
+                "clear_persona_image",
+                {"persona_id": "neko-test", "kind": "reference", "image_id": ref2_id},
+            )
+            self.assertEqual(len(del_one["persona"]["reference_images"]), 2)
+            self.assertFalse((self.data_dir / f"assets/personas/neko-test/refs/{ref2_id}.png").exists())
+
+            # 清除头像后本地文件被删除，HTTP 返回 404
+            cleared = handle_workbench_action(
+                self.engine,
+                "clear_persona_image",
+                {"persona_id": "neko-test", "kind": "avatar"},
+            )
+            self.assertEqual(cleared["persona"]["avatar_path"], "")
+            self.assertFalse((self.data_dir / "assets/personas/neko-test/avatar.png").exists())
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(
+                    f"http://127.0.0.1:{port}/api/persona-image?persona_id=neko-test&kind=avatar"
+                )
+            self.assertEqual(ctx.exception.code, 404)
+        finally:
+            server.shutdown()
+            server.server_close()
+
+        # 5. 前端 HTML 包含裁剪弹窗、多图画廊与大图优化控件
+        html = get_workbench_html()
+        for token in (
+            "per-avatar-img",
+            "per-ref-gallery",
+            "per-img-optimize",
+            "avatar-crop-mask",
+            "avatar-crop-canvas",
+            "btn-upload-avatar",
+            "btn-upload-ref",
+            "img-lightbox-mask",
+        ):
+            self.assertIn(token, html)
+
 
 if __name__ == "__main__":
     unittest.main()

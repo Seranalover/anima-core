@@ -102,6 +102,10 @@ def _serialize_persona(p: PersonaProfile, engine: AnimaEngine) -> dict[str, Any]
         "rp_keep_core": bool(p.rp_keep_core),
         "recency_anchor_enabled": bool(p.recency_anchor_enabled),
         "write_guard_enabled": bool(p.write_guard_enabled),
+        "avatar_path": str(p.avatar_path or ""),
+        "reference_image_path": str(p.reference_image_path or ""),
+        "reference_images": list(p.reference_images),
+        "updated_at": float(p.updated_at or 0.0),
         "affect": snap.to_dict(),
         "archived": p.archived,
         "related_counts": engine.storage.persona_related_counts(p.persona_id),
@@ -489,6 +493,51 @@ def handle_workbench_action(engine: AnimaEngine, action: str, payload: dict[str,
     if action == "rollback_persona":
         prof = engine.rollback_persona(args["persona_id"], args["rev_id"])
         return {"ok": True, "persona": _serialize_persona(prof, engine)}
+
+    if action == "upload_persona_image":
+        prof = engine.save_persona_image(
+            args["persona_id"],
+            str(args.get("kind") or "").strip(),
+            data_url=str(args.get("data_url") or ""),
+            label=str(args.get("label") or ""),
+            image_id=args.get("image_id") or None,
+        )
+        return {"ok": True, "persona": _serialize_persona(prof, engine)}
+
+    if action == "update_persona_image_label":
+        prof = engine.update_persona_image_label(
+            args["persona_id"],
+            str(args.get("image_id") or "").strip(),
+            str(args.get("label") or ""),
+        )
+        return {"ok": True, "persona": _serialize_persona(prof, engine)}
+
+    if action == "clear_persona_image":
+        prof = engine.clear_persona_image(
+            args["persona_id"],
+            str(args.get("kind") or "").strip(),
+            image_id=args.get("image_id") or None,
+        )
+        return {"ok": True, "persona": _serialize_persona(prof, engine)}
+
+    if action == "get_persona_image":
+        resolved = engine.resolve_persona_image_file(
+            args["persona_id"],
+            str(args.get("kind") or "").strip(),
+            image_id=args.get("image_id") or None,
+        )
+        if resolved is None:
+            return {"ok": True, "exists": False, "data_url": ""}
+        import base64
+
+        file_path, mime = resolved
+        b64 = base64.b64encode(file_path.read_bytes()).decode("ascii")
+        return {
+            "ok": True,
+            "exists": True,
+            "mime": mime,
+            "data_url": f"data:{mime};base64,{b64}",
+        }
 
     if action == "consolidation_candidates":
         return engine.find_consolidation_candidates(

@@ -13,13 +13,14 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from .engine import AnimaEngine
-from .workbench import handle_workbench_action
+from .workbench import _serialize_persona, handle_workbench_action
 
 UI_HTML_PATH = Path(__file__).resolve().parent / "ui" / "workbench.html"
-MAX_BODY_BYTES = 2 * 1024 * 1024  # 2 MiB
+MAX_BODY_BYTES = 30 * 1024 * 1024  # 30 MiB (supports up to 20 MiB base64 JSON payloads)
+MAX_UPLOAD_IMAGE_BYTES = 20 * 1024 * 1024  # 20 MiB raw binary upload limit
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
@@ -124,6 +125,26 @@ def create_http_server(
             if path == "/api/health":
                 self._send_json(HTTPStatus.OK, {"ok": True, "status": shared_engine.status_summary()})
                 return
+            if path == "/api/persona-image":
+                query = parse_qs(urlparse(self.path).query)
+                pid = (query.get("persona_id") or [""])[0].strip()
+                kind = (query.get("kind") or [""])[0].strip()
+                img_id = (query.get("image_id") or [""])[0].strip() or None
+                resolved = shared_engine.resolve_persona_image_file(pid, kind, image_id=img_id)
+                if resolved is None:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": "Image not found"})
+                    return
+                img_path, mime = resolved
+                raw = img_path.read_bytes()
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", mime)
+                self.send_header("Content-Length", str(len(raw)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+                self.end_headers()
+                self.wfile.write(raw)
+                return
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
 
         def do_POST(self) -> None:  # noqa: N802
@@ -136,7 +157,52 @@ def create_http_server(
             if not self._has_valid_token():
                 self._send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "Missing or invalid X-Anima-Token"})
                 return
-            path = self.path.split("?", 1)[0]
+            parsed_url = urlparse(self.path)
+            path = parsed_url.path
+            if path == "/api/upload-persona-image":
+                ctype = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+                if not (ctype.startswith("image/") or ctype == "application/octet-stream"):
+                    self._send_json(
+                        HTTPStatus.UNSUPPORTED_MEDIA_TYPE,
+                        {"ok": False, "error": "Content-Type must be image/* or application/octet-stream"},
+                    )
+                    return
+                raw_len = (self.headers.get("Content-Length") or "0").strip()
+                try:
+                    length = int(raw_len)
+                except ValueError:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Invalid Content-Length"})
+                    return
+                if length <= 0:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Empty upload body"})
+                    return
+                if length > MAX_UPLOAD_IMAGE_BYTES:
+                    self._send_json(
+                        HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                        {"ok": False, "error": "Image exceeds 20 MiB limit"},
+                    )
+                    return
+                try:
+                    query = parse_qs(parsed_url.query)
+                    pid = (query.get("persona_id") or [""])[0].strip()
+                    kind = (query.get("kind") or [""])[0].strip()
+                    label = (query.get("label") or [""])[0].strip()
+                    img_id = (query.get("image_id") or [""])[0].strip() or None
+                    raw_bytes = self.rfile.read(length)
+                    prof = shared_engine.save_persona_image(
+                        pid,
+                        kind,
+                        raw_bytes=raw_bytes,
+                        label=label,
+                        image_id=img_id,
+                    )
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {"ok": True, "data": {"ok": True, "persona": _serialize_persona(prof, shared_engine)}},
+                    )
+                except Exception as exc:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+                return
             if path != "/api/call":
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
                 return

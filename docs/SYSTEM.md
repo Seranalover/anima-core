@@ -1,6 +1,6 @@
 # Anima Core 系统架构与技术文档
 
-> 版本：`0.3.1+` (V2 Core: Schema v7)  
+> 版本：`0.3.3` (V2 Core: Schema v9)  
 > 项目目录：`<WORKSPACE_ROOT>/anima-core`  
 > 运行数据目录：`<WORKSPACE_ROOT>/.anima-core`（可通过 `ANIMA_DATA_DIR` 覆盖）
 
@@ -143,12 +143,12 @@ sequenceDiagram
 
 ### 4.1 多作用域、通道隔离、可信度与分层存储（`storage.py`）
 
-数据库开启 `PRAGMA journal_mode=WAL`、`PRAGMA synchronous=NORMAL`、`PRAGMA busy_timeout=15000` 与 `PRAGMA foreign_keys=ON`（Schema v7，升级前自动执行 `sqlite3.Connection.backup()` 一致性热备并做 `integrity_check`，**备份失败则立即中止迁移**），包含 **9 张表**：
+数据库开启 `PRAGMA journal_mode=WAL`、`PRAGMA synchronous=NORMAL`、`PRAGMA busy_timeout=15000` 与 `PRAGMA foreign_keys=ON`（Schema v9，升级前自动执行 `sqlite3.Connection.backup()` 一致性热备并做 `integrity_check`，**备份失败则立即中止迁移**），包含 **9 张表**：
 
 | 表名 | 作用 | 关键字段 |
 | :--- | :--- | :--- |
 | `memories` | 记忆条目、可信度与向量 | `id`, `scope`, `persona_id`, `tier`, `channel`, `text`, `tags_json`, `importance`, `confidence`, `epistemic_type`, `evidence_json`, `expires_at`, `archived`, `superseded_by`, `embedding` |
-| `personas` | 角色卡、只读内核与情绪基线 | `persona_id`, `display_name`, `description`, `prompt_text`, `corpus_json`, `affect_baseline_json`, `core_invariants_json`, `rp_keep_core`, `recency_anchor_enabled`, `write_guard_enabled`, `archived` |
+| `personas` | 角色卡、只读内核、视觉路径与情绪基线 | `persona_id`, `display_name`, `description`, `prompt_text`, `corpus_json`, `affect_baseline_json`, `core_invariants_json`, `rp_keep_core`, `recency_anchor_enabled`, `write_guard_enabled`, `avatar_path`, `reference_image_path`, `reference_images_json`, `archived` |
 | `persona_revisions` | 人设全量版本快照 | `rev_id`, `persona_id`, `version`, `snapshot_json`（含人设/风格规则/`core`记忆正文）, `change_reason`, `source`, `created_at` |
 | `style_rules` | 习得风格约定 | `id`, `persona_id`, `rule`, `channel`, `created_at` |
 | `corpus_pins` | 用户认可的高质量回复样本 | `id`, `persona_id`, `user_text`, `assistant_text`, `created_at` |
@@ -248,6 +248,7 @@ sequenceDiagram
 - **双端工作台（`workbench.py` / `ui/workbench.html`）**：
   - 支持中英文一键切换与自动换行排版；`build_dashboard()` 在未显式传入 `conversation_id` 时自动取最近活跃会话人设作为 `status.effective_persona`，前端人设卡与情绪面板在未手动切换时默认跟随当前活跃人设。
   - 记忆列表与日记列表均支持后端真分页（默认每页 20 条记忆 / 10 篇日记，可切页与调整每页条数）及按日期范围筛选（日记按 `entry_date`，记忆按排序基准跟随 `created_at` 或 `updated_at`）。
+  - 人设面板支持头像 1:1 裁剪、多张人设参考图管理（单张上限 `20 MiB`，默认可选 `<= 2048px` WebP 优化，基于魔数仅放行 `PNG`/`JPEG`/`WebP`/`GIF`）与本地资产路径存储（`<data_dir>/assets/personas/<persona_id>/`）；`SessionStart` 开局仅注入一行轻量视觉参考路径索引（按需读取，不消耗日常多模态 Token）。
 
 ---
 

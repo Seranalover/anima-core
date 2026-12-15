@@ -22,7 +22,7 @@ VALID_TIERS = frozenset({"core", "long_term", "episodic", "temporary"})
 VALID_SCENARIOS = frozenset({"daily", "rp", "work"})
 VALID_CHANNELS = frozenset({"default", "work_protocol", "private_relation"})
 VALID_EPISTEMIC_TYPES = frozenset({"stated", "agreement", "inference", "belief", "unknown"})
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 9
 
 _SNIPPET_CODE_BLOCK_RE = re.compile(r"```[\s\S]*?```")
 _SNIPPET_WS_RE = re.compile(r"\s+")
@@ -46,6 +46,50 @@ def _normalize_invariants(items: Any) -> list[str]:
         s = str(item or "").strip()
         if s and s not in out:
             out.append(s)
+    return out
+
+
+def _normalize_reference_images(items: Any, legacy_path: str = "") -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    seen_paths: set[str] = set()
+    seen_ids: set[str] = set()
+    if isinstance(items, (list, tuple)):
+        for raw in items:
+            if isinstance(raw, str):
+                path = raw.strip()
+                img_id = ""
+                label = ""
+                created_at = 0.0
+            elif isinstance(raw, dict):
+                path = str(raw.get("path") or "").strip()
+                img_id = str(raw.get("id") or "").strip()
+                label = str(raw.get("label") or "").strip()
+                try:
+                    created_at = float(raw.get("created_at") or 0.0)
+                except (TypeError, ValueError):
+                    created_at = 0.0
+            else:
+                continue
+            if not path or path in seen_paths:
+                continue
+            if not img_id or img_id in seen_ids:
+                img_id = f"ref_{uuid.uuid4().hex[:8]}"
+            seen_paths.add(path)
+            seen_ids.add(img_id)
+            out.append({
+                "id": img_id,
+                "path": path,
+                "label": label,
+                "created_at": created_at,
+            })
+    leg = str(legacy_path or "").strip()
+    if leg and leg not in seen_paths:
+        out.insert(0, {
+            "id": "ref_legacy",
+            "path": leg,
+            "label": "",
+            "created_at": 0.0,
+        })
     return out
 
 _T = TypeVar("_T")
@@ -108,6 +152,9 @@ class PersonaProfile:
     rp_keep_core: bool = True
     recency_anchor_enabled: bool = True
     write_guard_enabled: bool = True
+    avatar_path: str = ""
+    reference_image_path: str = ""
+    reference_images: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass
@@ -281,7 +328,10 @@ class AnimaStorage:
                 core_invariants_json TEXT NOT NULL DEFAULT '[]',
                 rp_keep_core INTEGER NOT NULL DEFAULT 1,
                 recency_anchor_enabled INTEGER NOT NULL DEFAULT 1,
-                write_guard_enabled INTEGER NOT NULL DEFAULT 1
+                write_guard_enabled INTEGER NOT NULL DEFAULT 1,
+                avatar_path TEXT NOT NULL DEFAULT '',
+                reference_image_path TEXT NOT NULL DEFAULT '',
+                reference_images_json TEXT NOT NULL DEFAULT '[]'
             );
 
             CREATE TABLE IF NOT EXISTS persona_revisions (
@@ -390,6 +440,11 @@ class AnimaStorage:
             )
             session_cols = self._table_columns("session_states") if has_sessions else set()
             needs_v7 = not has_sessions or "recent_turns_json" not in session_cols
+            needs_v8 = (
+                "avatar_path" not in persona_cols
+                or "reference_image_path" not in persona_cols
+            )
+            needs_v9 = "reference_images_json" not in persona_cols
 
             if (
                 not needs_v2
@@ -398,6 +453,8 @@ class AnimaStorage:
                 and not needs_v5
                 and not needs_v6
                 and not needs_v7
+                and not needs_v8
+                and not needs_v9
                 and cur_ver >= SCHEMA_VERSION
             ):
                 return
@@ -408,7 +465,7 @@ class AnimaStorage:
                     has_existing_data = True
                     break
 
-            if needs_v2 or needs_v3 or needs_v4 or needs_v5 or needs_v6 or needs_v7:
+            if needs_v2 or needs_v3 or needs_v4 or needs_v5 or needs_v6 or needs_v7 or needs_v8 or needs_v9:
                 if has_existing_data:
                     try:
                         self.backup_to(label=f"pre_v{SCHEMA_VERSION}")
@@ -449,6 +506,33 @@ class AnimaStorage:
                         self.conn.execute(
                             "ALTER TABLE personas ADD COLUMN write_guard_enabled INTEGER NOT NULL DEFAULT 1"
                         )
+                    if "avatar_path" not in self._table_columns("personas"):
+                        self.conn.execute(
+                            "ALTER TABLE personas ADD COLUMN avatar_path TEXT NOT NULL DEFAULT ''"
+                        )
+                    if "reference_image_path" not in self._table_columns("personas"):
+                        self.conn.execute(
+                            "ALTER TABLE personas ADD COLUMN reference_image_path TEXT NOT NULL DEFAULT ''"
+                        )
+                    if "reference_images_json" not in self._table_columns("personas"):
+                        self.conn.execute(
+                            "ALTER TABLE personas ADD COLUMN reference_images_json TEXT NOT NULL DEFAULT '[]'"
+                        )
+                        # 将 v8 存量单图路径同步迁入 reference_images_json
+                        rows = self.conn.execute(
+                            "SELECT persona_id, reference_image_path, updated_at FROM personas WHERE reference_image_path != ''"
+                        ).fetchall()
+                        for r in rows:
+                            migrated = [{
+                                "id": "ref_legacy",
+                                "path": str(r["reference_image_path"]),
+                                "label": "",
+                                "created_at": float(r["updated_at"] or 0.0),
+                            }]
+                            self.conn.execute(
+                                "UPDATE personas SET reference_images_json = ? WHERE persona_id = ?",
+                                (json.dumps(migrated, ensure_ascii=False), r["persona_id"]),
+                            )
                     if needs_mem_channel and "channel" not in self._table_columns("memories"):
                         self.conn.execute(
                             "ALTER TABLE memories ADD COLUMN channel TEXT NOT NULL DEFAULT 'default'"
@@ -1398,6 +1482,21 @@ class AnimaStorage:
             if "write_guard_enabled" in keys and row["write_guard_enabled"] is not None
             else True
         )
+        avatar_path = str(row["avatar_path"] or "") if "avatar_path" in keys else ""
+        reference_image_path = (
+            str(row["reference_image_path"] or "") if "reference_image_path" in keys else ""
+        )
+        try:
+            raw_refs = (
+                json.loads(row["reference_images_json"] or "[]")
+                if "reference_images_json" in keys
+                else []
+            )
+        except Exception:
+            raw_refs = []
+        ref_images = _normalize_reference_images(raw_refs, legacy_path=reference_image_path)
+        if ref_images and not reference_image_path:
+            reference_image_path = str(ref_images[0]["path"])
         return PersonaProfile(
             persona_id=row["persona_id"],
             display_name=row["display_name"],
@@ -1415,6 +1514,9 @@ class AnimaStorage:
             rp_keep_core=rp_keep_core,
             recency_anchor_enabled=recency_anchor_enabled,
             write_guard_enabled=write_guard_enabled,
+            avatar_path=avatar_path,
+            reference_image_path=reference_image_path,
+            reference_images=ref_images,
         )
 
     def _create_persona_revision_in_tx(
@@ -1452,6 +1554,11 @@ class AnimaStorage:
                 "rp_keep_core": bool(persona.rp_keep_core),
                 "recency_anchor_enabled": bool(persona.recency_anchor_enabled),
                 "write_guard_enabled": bool(persona.write_guard_enabled),
+                "avatar_path": str(persona.avatar_path or ""),
+                "reference_image_path": str(persona.reference_image_path or ""),
+                "reference_images": _normalize_reference_images(
+                    persona.reference_images, legacy_path=persona.reference_image_path
+                ),
             },
             "style_rules": style_rules,
             "core_memories": [
@@ -1571,6 +1678,11 @@ class AnimaStorage:
         rp_keep_int = int(bool(persona.rp_keep_core))
         recency_int = int(bool(persona.recency_anchor_enabled))
         guard_int = int(bool(persona.write_guard_enabled))
+        ref_images = _normalize_reference_images(
+            persona.reference_images, legacy_path=persona.reference_image_path
+        )
+        primary_ref = ref_images[0]["path"] if ref_images else ""
+        ref_images_s = json.dumps(ref_images, ensure_ascii=False)
 
         with self.transaction():
             existing = self.get_persona(persona.persona_id, include_archived=True)
@@ -1586,8 +1698,9 @@ class AnimaStorage:
                     persona_id, display_name, description, prompt_text,
                     corpus_json, affect_baseline_json, created_at, updated_at, archived,
                     user_callname, user_pronoun, self_pronoun,
-                    core_invariants_json, rp_keep_core, recency_anchor_enabled, write_guard_enabled
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    core_invariants_json, rp_keep_core, recency_anchor_enabled, write_guard_enabled,
+                    avatar_path, reference_image_path, reference_images_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(persona_id) DO UPDATE SET
                     display_name = excluded.display_name,
                     description = excluded.description,
@@ -1602,7 +1715,10 @@ class AnimaStorage:
                     core_invariants_json = excluded.core_invariants_json,
                     rp_keep_core = excluded.rp_keep_core,
                     recency_anchor_enabled = excluded.recency_anchor_enabled,
-                    write_guard_enabled = excluded.write_guard_enabled
+                    write_guard_enabled = excluded.write_guard_enabled,
+                    avatar_path = excluded.avatar_path,
+                    reference_image_path = excluded.reference_image_path,
+                    reference_images_json = excluded.reference_images_json
                 """,
                 (
                     persona.persona_id,
@@ -1621,6 +1737,9 @@ class AnimaStorage:
                     rp_keep_int,
                     recency_int,
                     guard_int,
+                    str(persona.avatar_path or "").strip(),
+                    primary_ref,
+                    ref_images_s,
                 ),
             )
 
@@ -1752,8 +1871,9 @@ class AnimaStorage:
                     persona_id, display_name, description, prompt_text,
                     corpus_json, affect_baseline_json, created_at, updated_at, archived,
                     user_callname, user_pronoun, self_pronoun,
-                    core_invariants_json, rp_keep_core, recency_anchor_enabled, write_guard_enabled
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)
+                    core_invariants_json, rp_keep_core, recency_anchor_enabled, write_guard_enabled,
+                    avatar_path, reference_image_path, reference_images_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(persona_id) DO UPDATE SET
                     display_name = excluded.display_name,
                     description = excluded.description,
@@ -1768,7 +1888,10 @@ class AnimaStorage:
                     core_invariants_json = excluded.core_invariants_json,
                     rp_keep_core = excluded.rp_keep_core,
                     recency_anchor_enabled = excluded.recency_anchor_enabled,
-                    write_guard_enabled = excluded.write_guard_enabled
+                    write_guard_enabled = excluded.write_guard_enabled,
+                    avatar_path = excluded.avatar_path,
+                    reference_image_path = excluded.reference_image_path,
+                    reference_images_json = excluded.reference_images_json
                 """,
                 (
                     persona_id,
@@ -1786,6 +1909,25 @@ class AnimaStorage:
                     int(bool(p_data.get("rp_keep_core", True))),
                     int(bool(p_data.get("recency_anchor_enabled", True))),
                     int(bool(p_data.get("write_guard_enabled", True))),
+                    str(p_data.get("avatar_path") or "").strip(),
+                    (
+                        _normalize_reference_images(
+                            p_data.get("reference_images"),
+                            legacy_path=str(p_data.get("reference_image_path") or ""),
+                        )[0]["path"]
+                        if _normalize_reference_images(
+                            p_data.get("reference_images"),
+                            legacy_path=str(p_data.get("reference_image_path") or ""),
+                        )
+                        else ""
+                    ),
+                    json.dumps(
+                        _normalize_reference_images(
+                            p_data.get("reference_images"),
+                            legacy_path=str(p_data.get("reference_image_path") or ""),
+                        ),
+                        ensure_ascii=False,
+                    ),
                 ),
             )
 
