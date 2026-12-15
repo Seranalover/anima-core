@@ -1041,6 +1041,7 @@
           <h3 data-i18n="per.revTitle">版本快照与回滚 (persona_revisions)</h3>
           <div class="muted" style="font-size: 12px; margin-bottom: 8px;" data-i18n="per.revHint">每次修改人设、风格规则或归档/删除前自动留存完整内容快照。</div>
           <div id="revision-list"></div>
+          <div id="revision-pager" class="pager-bar" style="display: none;"></div>
         </div>
 
         <div class="card">
@@ -1060,12 +1061,14 @@
               <select id="aff-persona"></select>
             </span>
           </div>
-          <div class="row">
-            <button id="btn-reset-affect" class="danger" data-i18n="aff.resetBtn">重置回性格基线</button>
-            <button id="btn-save-affect" class="primary" data-i18n="aff.saveBtn">保存微调</button>
+          <div class="row" style="gap: 8px; flex-wrap: wrap;">
+            <button id="btn-toggle-affect-lock" type="button" data-i18n="aff.unlockBtn">🔒 已锁定 · 点击解锁</button>
+            <button id="btn-reset-affect" class="danger" data-i18n="aff.resetBtn" disabled>重置回性格基线</button>
+            <button id="btn-save-affect" class="primary" data-i18n="aff.saveBtn" disabled>保存微调</button>
           </div>
         </div>
-        <div id="aff-reason" class="muted" style="margin-top: 8px;"></div>
+        <div id="aff-lock-hint" class="muted" style="margin-top: 8px; font-size: 12px;" data-i18n="aff.lockHintLocked">当前处于只读防误触保护，点击「解锁」后才能拖动滑块或重置情绪。</div>
+        <div id="aff-reason" class="muted" style="margin-top: 6px;"></div>
       </div>
 
       <div class="card">
@@ -1161,6 +1164,21 @@
       <div class="row" style="justify-content: flex-end; gap: 8px;">
         <button id="btn-crop-cancel" type="button" data-i18n="common.cancel">取消</button>
         <button id="btn-crop-confirm" type="button" class="primary" data-i18n="per.cropConfirm">确认裁剪并上传</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Unified Custom Confirm / Prompt Modal (works in both HTTP & MCP App iframe) -->
+  <div id="action-confirm-mask" class="modal-mask" style="z-index: 2100;">
+    <div class="modal" style="max-width: 440px;">
+      <h3 id="action-confirm-title" style="margin-top: 0;">确认操作</h3>
+      <div id="action-confirm-msg" style="white-space: pre-wrap; font-size: 13px; line-height: 1.55; margin-bottom: 12px;"></div>
+      <div id="action-confirm-input-wrap" class="field" style="display: none;">
+        <input id="action-confirm-input" type="text" />
+      </div>
+      <div class="row" style="justify-content: flex-end; gap: 8px;">
+        <button id="action-confirm-cancel" type="button" data-i18n="common.cancel">取消</button>
+        <button id="action-confirm-ok" type="button" class="danger">确认</button>
       </div>
     </div>
   </div>
@@ -1468,7 +1486,29 @@
         "per.archEmpty": "当前没有已归档人设。",
         "per.archItem": "{name} ({pid}) · 记忆 {mems} / 日记 {diaries}",
         "per.archiveConfirm": "确定归档人设 \"{pid}\" 吗？\n（将保留其关联的 {mems} 条记忆、{diaries} 篇日记与风格规则，仅隐藏人设卡并解除激活，之后仍可恢复）",
+        "confirm.defaultTitle": "确认高危操作",
+        "confirm.okBtn": "确认执行",
+        "confirm.hardMemTitle": "彻底删除记忆（不可恢复）",
+        "confirm.hardMemMsg": "确定要永久彻底删除这条记忆吗？删除后无法恢复：\n「{snippet}」",
+        "confirm.diaryTitle": "删除日记",
+        "confirm.diaryMsg": "确定删除「{owner}」的这篇日记吗（{title}）？此操作会同步删除本地 Markdown 文件且不可恢复。",
+        "confirm.clearAvatarTitle": "清除角色头像",
+        "confirm.clearAvatarMsg": "确定清除「{pid}」的当前头像吗？本地头像文件将被删除。",
+        "confirm.clearRefTitle": "删除人设参考图",
+        "confirm.clearRefMsg": "确定删除参考图「{label}」吗？本地图片文件将被删除。",
+        "confirm.delStyleTitle": "删除风格约定",
+        "confirm.delStyleMsg": "确定删除这条习得风格规则吗？\n「{rule}」",
+        "confirm.delPinTitle": "删除语料摘录",
+        "confirm.delPinMsg": "确定删除这条高赞语料摘录吗？",
+        "confirm.rollbackTitle": "回滚人设版本",
+        "confirm.archivePersonaTitle": "归档人设",
+        "confirm.resetAffectTitle": "重置十维情绪",
+        "confirm.resetAffectMsg": "确定将「{pid}」的十维情绪与好感/防备重置回人设基线吗？当前动态波动将会清零。",
         "aff.personaLabel": "查看角色：",
+        "aff.unlockBtn": "🔒 已锁定 · 点击解锁",
+        "aff.lockBtn": "🔓 已解锁 · 点击锁定",
+        "aff.lockHintLocked": "当前处于只读防误触保护，点击「解锁」后才能拖动滑块或重置情绪。",
+        "aff.lockHintUnlocked": "已解锁编辑：可拖动滑块调整情绪并保存，切换角色或保存后将自动回锁。",
         "aff.resetBtn": "重置回性格基线",
         "aff.saveBtn": "保存微调",
         "aff.panelTitle": "10 维实时情感状态与关系底色",
@@ -1786,7 +1826,29 @@
         "per.archEmpty": "No archived personas.",
         "per.archItem": "{name} ({pid}) · Memories {mems} / Diaries {diaries}",
         "per.archiveConfirm": "Archive persona \"{pid}\"?\n({mems} memories, {diaries} diaries, and style rules will be preserved; only the persona card is hidden and deactivated, and it can be restored later.)",
+        "confirm.defaultTitle": "Confirm Action",
+        "confirm.okBtn": "Confirm",
+        "confirm.hardMemTitle": "Permanently Delete Memory",
+        "confirm.hardMemMsg": "Permanently delete this memory? This cannot be undone:\n\"{snippet}\"",
+        "confirm.diaryTitle": "Delete Diary Entry",
+        "confirm.diaryMsg": "Delete this diary entry for \"{owner}\" ({title})? The Markdown file will also be removed.",
+        "confirm.clearAvatarTitle": "Clear Avatar",
+        "confirm.clearAvatarMsg": "Clear the avatar for \"{pid}\"? The local image file will be deleted.",
+        "confirm.clearRefTitle": "Delete Reference Image",
+        "confirm.clearRefMsg": "Delete reference image \"{label}\"? The local file will be deleted.",
+        "confirm.delStyleTitle": "Delete Style Rule",
+        "confirm.delStyleMsg": "Delete this learned style rule?\n\"{rule}\"",
+        "confirm.delPinTitle": "Delete Pinned Example",
+        "confirm.delPinMsg": "Delete this pinned dialogue example?",
+        "confirm.rollbackTitle": "Rollback Persona Snapshot",
+        "confirm.archivePersonaTitle": "Archive Persona",
+        "confirm.resetAffectTitle": "Reset 10-Dim Affect",
+        "confirm.resetAffectMsg": "Reset live affect, affection, and guard for \"{pid}\" back to baseline?",
         "aff.personaLabel": "Persona:",
+        "aff.unlockBtn": "🔒 Locked · Click to Unlock",
+        "aff.lockBtn": "🔓 Unlocked · Click to Lock",
+        "aff.lockHintLocked": "Read-only protection is active. Click Unlock to adjust sliders or reset affect.",
+        "aff.lockHintUnlocked": "Editing unlocked: adjust sliders and save. Auto-locks on persona switch or save.",
         "aff.resetBtn": "Reset to Baseline",
         "aff.saveBtn": "Save Adjustments",
         "aff.panelTitle": "10-Dim Live Affect & Relationship Baseline",
@@ -1944,6 +2006,10 @@
       memPageSize: 20,
       diaPage: 1,
       diaPageSize: 10,
+      revPage: 1,
+      revPageSize: 5,
+      revPersonaId: "",
+      affectUnlocked: false,
     };
 
     function t(key, vars = null) {
@@ -1989,6 +2055,72 @@
           ? t("memModal.titleEdit")
           : t("memModal.titleNew");
       }
+      if (typeof syncAffectLockUI === "function") {
+        syncAffectLockUI();
+      }
+    }
+
+    function openActionModal({ title, message, confirmText = "", danger = true, withInput = false, inputValue = "", placeholder = "" }) {
+      return new Promise((resolve) => {
+        const mask = document.getElementById("action-confirm-mask");
+        const titleEl = document.getElementById("action-confirm-title");
+        const msgEl = document.getElementById("action-confirm-msg");
+        const inputWrap = document.getElementById("action-confirm-input-wrap");
+        const inputEl = document.getElementById("action-confirm-input");
+        const cancelBtn = document.getElementById("action-confirm-cancel");
+        const okBtn = document.getElementById("action-confirm-ok");
+
+        titleEl.textContent = title || t("confirm.defaultTitle");
+        msgEl.textContent = message || "";
+        okBtn.textContent = confirmText || t("confirm.okBtn");
+        okBtn.className = danger ? "danger" : "primary";
+
+        if (withInput) {
+          inputWrap.style.display = "block";
+          inputEl.value = inputValue || "";
+          inputEl.placeholder = placeholder || "";
+        } else {
+          inputWrap.style.display = "none";
+          inputEl.value = "";
+        }
+
+        const finish = (accepted) => {
+          mask.style.display = "none";
+          document.removeEventListener("keydown", onKey);
+          cancelBtn.onclick = null;
+          okBtn.onclick = null;
+          mask.onclick = null;
+          if (!withInput) {
+            resolve(Boolean(accepted));
+          } else {
+            resolve(accepted ? inputEl.value : null);
+          }
+        };
+        const onKey = (ev) => {
+          if (ev.key === "Escape") finish(false);
+          else if (ev.key === "Enter" && withInput) finish(true);
+        };
+        cancelBtn.onclick = () => finish(false);
+        okBtn.onclick = () => finish(true);
+        mask.onclick = (ev) => {
+          if (ev.target === mask) finish(false);
+        };
+        document.addEventListener("keydown", onKey);
+        mask.style.display = "flex";
+        if (withInput) {
+          setTimeout(() => { inputEl.focus(); inputEl.select(); }, 20);
+        } else {
+          setTimeout(() => cancelBtn.focus(), 20);
+        }
+      });
+    }
+
+    function confirmAction(opts) {
+      return openActionModal({ ...opts, withInput: false });
+    }
+
+    function promptInputAction(opts) {
+      return openActionModal({ ...opts, danger: false, withInput: true });
     }
 
     function setLang(lang, persist = true) {
@@ -2590,9 +2722,15 @@
         btnDel.className = "danger";
         btnDel.textContent = t("common.delete");
         btnDel.onclick = async () => {
-          if (d.owner_key !== "work" && !confirm(t("dia.delConfirm", { owner: d.owner_key }))) {
-            return;
-          }
+          const ok = await confirmAction({
+            title: t("confirm.diaryTitle"),
+            message: t("confirm.diaryMsg", {
+              owner: d.owner_key,
+              title: d.title || d.entry_date || d.id,
+            }),
+            confirmText: t("common.delete"),
+          });
+          if (!ok) return;
           try {
             await callAction("delete_diary", { id: d.id });
             showToast(t("toast.diaDeleted"));
@@ -2791,6 +2929,13 @@
       btnDel.className = "danger";
       btnDel.textContent = t("mem.deleteHard");
       btnDel.onclick = async () => {
+        const snippet = (m.text || "").length > 60 ? `${m.text.slice(0, 59)}…` : (m.text || "");
+        const ok = await confirmAction({
+          title: t("confirm.hardMemTitle"),
+          message: t("confirm.hardMemMsg", { snippet }),
+          confirmText: t("mem.deleteHard"),
+        });
+        if (!ok) return;
         try {
           await callAction("delete_memory", { id: m.id, hard_delete: true });
           showToast(t("toast.memDeleted"));
@@ -2976,7 +3121,12 @@
         btnRename.style.padding = "2px 6px";
         btnRename.style.fontSize = "11px";
         btnRename.onclick = async () => {
-          const next = window.prompt(t("per.renamePrompt"), item.label || "");
+          const next = await promptInputAction({
+            title: t("per.renameBtn"),
+            message: t("per.renamePrompt"),
+            value: item.label || "",
+            confirmText: t("common.save"),
+          });
           if (next === null) return;
           try {
             await callAction("update_persona_image_label", {
@@ -3005,6 +3155,12 @@
         btnDel.style.fontSize = "11px";
         btnDel.style.alignSelf = "flex-end";
         btnDel.onclick = async () => {
+          const ok = await confirmAction({
+            title: t("confirm.clearRefTitle"),
+            message: t("confirm.clearRefMsg", { label: item.label || item.id }),
+            confirmText: t("common.delete"),
+          });
+          if (!ok) return;
           try {
             await callAction("clear_persona_image", {
               persona_id: persona.persona_id,
@@ -3066,6 +3222,12 @@
         del.className = "danger";
         del.textContent = t("common.delShort");
         del.onclick = async () => {
+          const ok = await confirmAction({
+            title: t("confirm.delStyleTitle"),
+            message: t("confirm.delStyleMsg", { rule: r.rule }),
+            confirmText: t("common.delete"),
+          });
+          if (!ok) return;
           try {
             await callAction("delete_style_rule", { id: r.id });
             showToast(t("toast.styleDeleted"));
@@ -3088,6 +3250,12 @@
         del.className = "danger";
         del.textContent = t("common.delShort");
         del.onclick = async () => {
+          const ok = await confirmAction({
+            title: t("confirm.delPinTitle"),
+            message: t("confirm.delPinMsg"),
+            confirmText: t("common.delete"),
+          });
+          if (!ok) return;
           try {
             await callAction("delete_corpus_pin", { id: pin.id });
             showToast(t("toast.pinDeleted"));
@@ -3098,39 +3266,11 @@
         pinEl.appendChild(row);
       }
 
-      const revEl = document.getElementById("revision-list");
-      revEl.innerHTML = "";
-      if (!(p.revisions || []).length) {
-        const emptyRev = document.createElement("div");
-        emptyRev.className = "muted";
-        emptyRev.textContent = t("per.revEmpty");
-        revEl.appendChild(emptyRev);
-      } else {
-        for (const rev of p.revisions || []) {
-          const row = document.createElement("div");
-          row.className = "list-item";
-          const txt = document.createElement("span");
-          txt.textContent = t("per.revItem", {
-            ver: rev.version,
-            reason: rev.change_reason || rev.source,
-            time: formatShortTime(rev.created_at),
-            rules: rev.style_count,
-            core: rev.core_count,
-          });
-          const rbBtn = document.createElement("button");
-          rbBtn.textContent = t("per.rollback");
-          rbBtn.onclick = async () => {
-            if (!window.confirm(t("per.rollbackConfirm", { pid: p.persona_id, ver: rev.version, reason: rev.change_reason || rev.source }))) return;
-            try {
-              await callAction("rollback_persona", { persona_id: p.persona_id, rev_id: rev.rev_id });
-              showToast(t("toast.rolledBack", { ver: rev.version }));
-              await refreshDashboard();
-            } catch (e) { showToast(e.message, true); }
-          };
-          row.append(txt, rbBtn);
-          revEl.appendChild(row);
-        }
+      if (state.revPersonaId !== p.persona_id) {
+        state.revPersonaId = p.persona_id;
+        state.revPage = 1;
       }
+      renderPersonaRevisions(p);
 
       const archEl = document.getElementById("archived-persona-list");
       archEl.innerHTML = "";
@@ -3166,6 +3306,98 @@
           archEl.appendChild(row);
         }
       }
+    }
+
+    function renderPersonaRevisions(p) {
+      const revEl = document.getElementById("revision-list");
+      revEl.innerHTML = "";
+      const allRevs = p?.revisions || [];
+      if (!allRevs.length) {
+        const emptyRev = document.createElement("div");
+        emptyRev.className = "muted";
+        emptyRev.textContent = t("per.revEmpty");
+        revEl.appendChild(emptyRev);
+        renderPager("revision-pager", null, [5, 10, 25], () => {}, () => {});
+        return;
+      }
+      const totalMatched = allRevs.length;
+      const pageSize = Math.max(1, state.revPageSize || 5);
+      const totalPages = Math.max(1, Math.ceil(totalMatched / pageSize));
+      const curPage = Math.max(1, Math.min(state.revPage || 1, totalPages));
+      state.revPage = curPage;
+      const start = (curPage - 1) * pageSize;
+      const slice = allRevs.slice(start, start + pageSize);
+
+      for (const rev of slice) {
+        const row = document.createElement("div");
+        row.className = "list-item";
+        const txt = document.createElement("span");
+        txt.textContent = t("per.revItem", {
+          ver: rev.version,
+          reason: rev.change_reason || rev.source,
+          time: formatShortTime(rev.created_at),
+          rules: rev.style_count,
+          core: rev.core_count,
+        });
+        const rbBtn = document.createElement("button");
+        rbBtn.textContent = t("per.rollback");
+        rbBtn.onclick = async () => {
+          const ok = await confirmAction({
+            title: t("confirm.rollbackTitle"),
+            message: t("per.rollbackConfirm", {
+              pid: p.persona_id,
+              ver: rev.version,
+              reason: rev.change_reason || rev.source,
+            }),
+            confirmText: t("per.rollback"),
+          });
+          if (!ok) return;
+          try {
+            await callAction("rollback_persona", { persona_id: p.persona_id, rev_id: rev.rev_id });
+            showToast(t("toast.rolledBack", { ver: rev.version }));
+            await refreshDashboard();
+          } catch (e) { showToast(e.message, true); }
+        };
+        row.append(txt, rbBtn);
+        revEl.appendChild(row);
+      }
+
+      renderPager(
+        "revision-pager",
+        { page: curPage, page_size: pageSize, total_matched: totalMatched, total_pages: totalPages },
+        [5, 10, 25],
+        (nextPage) => {
+          state.revPage = nextPage;
+          renderPersonaRevisions(p);
+        },
+        (nextSize) => {
+          state.revPageSize = nextSize;
+          state.revPage = 1;
+          renderPersonaRevisions(p);
+        }
+      );
+    }
+
+    function syncAffectLockUI() {
+      const unlocked = Boolean(state.affectUnlocked);
+      const toggleBtn = document.getElementById("btn-toggle-affect-lock");
+      const hintEl = document.getElementById("aff-lock-hint");
+      const saveBtn = document.getElementById("btn-save-affect");
+      const resetBtn = document.getElementById("btn-reset-affect");
+      const reasonInput = document.getElementById("aff-edit-reason");
+      if (toggleBtn) {
+        toggleBtn.textContent = unlocked ? t("aff.lockBtn") : t("aff.unlockBtn");
+        toggleBtn.className = unlocked ? "primary" : "";
+      }
+      if (hintEl) {
+        hintEl.textContent = unlocked ? t("aff.lockHintUnlocked") : t("aff.lockHintLocked");
+      }
+      if (saveBtn) saveBtn.disabled = !unlocked;
+      if (resetBtn) resetBtn.disabled = !unlocked;
+      if (reasonInput) reasonInput.disabled = !unlocked;
+      document.querySelectorAll("#aff-bars input[data-affect-key]").forEach((inp) => {
+        inp.disabled = !unlocked;
+      });
     }
 
     function renderAffectPanel() {
@@ -3231,6 +3463,7 @@
         row.append(lbl, inputWrap, num);
         barsEl.appendChild(row);
       }
+      syncAffectLockUI();
     }
 
     // ---------- Data Fetching & Events ----------
@@ -4010,6 +4243,12 @@
     document.getElementById("btn-clear-avatar").onclick = async () => {
       const pid = document.getElementById("per-select").value;
       if (!pid) return;
+      const ok = await confirmAction({
+        title: t("confirm.clearAvatarTitle"),
+        message: t("confirm.clearAvatarMsg", { pid }),
+        confirmText: t("per.clearBtn"),
+      });
+      if (!ok) return;
       try {
         await callAction("clear_persona_image", { persona_id: pid, kind: "avatar" });
         showToast(t("per.imgCleared"));
@@ -4061,7 +4300,12 @@
         mems: cnt.total_memories || 0,
         diaries: cnt.diaries || 0,
       });
-      if (!window.confirm(msg)) return;
+      const ok = await confirmAction({
+        title: t("confirm.archivePersonaTitle"),
+        message: msg,
+        confirmText: t("per.delBtn"),
+      });
+      if (!ok) return;
       try {
         await callAction("delete_persona", { persona_id: pid, hard_delete: false });
         showToast(t("toast.perArchived", { pid }));
@@ -4098,10 +4342,17 @@
 
     document.getElementById("aff-persona").onchange = () => {
       state.affPersonaManual = true;
+      state.affectUnlocked = false;
       renderAffectPanel();
     };
 
+    document.getElementById("btn-toggle-affect-lock").onclick = () => {
+      state.affectUnlocked = !state.affectUnlocked;
+      syncAffectLockUI();
+    };
+
     document.getElementById("btn-save-affect").onclick = async () => {
+      if (!state.affectUnlocked) return;
       const pid = document.getElementById("aff-persona").value;
       if (!pid) return;
       const dims = {};
@@ -4118,16 +4369,25 @@
       try {
         await callAction("set_affect", { persona_id: pid, dims, affection, guard, reason });
         document.getElementById("aff-edit-reason").value = "";
+        state.affectUnlocked = false;
         showToast(t("toast.affectSaved"));
         await refreshDashboard();
       } catch (e) { showToast(e.message, true); }
     };
 
     document.getElementById("btn-reset-affect").onclick = async () => {
+      if (!state.affectUnlocked) return;
       const pid = document.getElementById("aff-persona").value;
       if (!pid) return;
+      const ok = await confirmAction({
+        title: t("confirm.resetAffectTitle"),
+        message: t("confirm.resetAffectMsg", { pid }),
+        confirmText: t("aff.resetBtn"),
+      });
+      if (!ok) return;
       try {
         await callAction("reset_affect", { persona_id: pid });
+        state.affectUnlocked = false;
         showToast(t("toast.affectReset"));
         await refreshDashboard();
       } catch (e) { showToast(e.message, true); }

@@ -3615,6 +3615,8 @@ class AnimaCoreTests(unittest.TestCase):
         )
         self.assertEqual(saved["persona"]["avatar_path"], "assets/personas/neko-test/avatar.png")
         self.assertEqual(len(saved["persona"]["reference_images"]), 2)
+        # 图片上传与改备注不应刷出多余的 persona_revisions（仅 save_persona 留存了 1 条）
+        self.assertEqual(len(saved["persona"]["revisions"]), 1)
 
         # 2.5 SessionStart 开局注入应附带按需读取的本地视觉参考绝对路径（含备注名）
         self.engine.switch_scenario("daily", persona_id="neko-test")
@@ -3679,6 +3681,8 @@ class AnimaCoreTests(unittest.TestCase):
             )
             self.assertEqual(len(del_one["persona"]["reference_images"]), 2)
             self.assertFalse((self.data_dir / f"assets/personas/neko-test/refs/{ref2_id}.png").exists())
+            # 后续图片操作同样不增加版本快照噪音
+            self.assertEqual(len(del_one["persona"]["revisions"]), 1)
 
             # 清除头像后本地文件被删除，HTTP 返回 404
             cleared = handle_workbench_action(
@@ -3697,7 +3701,7 @@ class AnimaCoreTests(unittest.TestCase):
             server.shutdown()
             server.server_close()
 
-        # 5. 前端 HTML 包含裁剪弹窗、多图画廊与大图优化控件
+        # 5. 前端 HTML 包含裁剪弹窗、多图画廊、快照分页、统一二次确认弹窗与情绪锁
         html = get_workbench_html()
         for token in (
             "per-avatar-img",
@@ -3708,8 +3712,14 @@ class AnimaCoreTests(unittest.TestCase):
             "btn-upload-avatar",
             "btn-upload-ref",
             "img-lightbox-mask",
+            "revision-pager",
+            "action-confirm-mask",
+            "btn-toggle-affect-lock",
+            "syncAffectLockUI",
         ):
             self.assertIn(token, html)
+        self.assertNotIn("window.confirm", html)
+        self.assertNotIn("window.prompt", html)
 
 
 if __name__ == "__main__":

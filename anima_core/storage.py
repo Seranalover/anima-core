@@ -1667,7 +1667,12 @@ class AnimaStorage:
         return self._exec_read(_op)
 
     def upsert_persona(
-        self, persona: PersonaProfile, *, change_reason: str = "update", source: str = "upsert_persona"
+        self,
+        persona: PersonaProfile,
+        *,
+        change_reason: str = "update",
+        source: str = "upsert_persona",
+        record_revision: bool = True,
     ) -> None:
         now = time.time()
         created = persona.created_at or now
@@ -1686,7 +1691,7 @@ class AnimaStorage:
 
         with self.transaction():
             existing = self.get_persona(persona.persona_id, include_archived=True)
-            if existing is not None:
+            if existing is not None and record_revision:
                 self._create_persona_revision_in_tx(
                     persona.persona_id,
                     change_reason=change_reason,

@@ -1241,7 +1241,12 @@ class AnimaEngine:
             reference_image_path=new_primary_ref,
             reference_images=new_refs,
         )
-        self.storage.upsert_persona(updated, change_reason=reason, source="workbench_image")
+        self.storage.upsert_persona(
+            updated,
+            change_reason=reason,
+            source="workbench_image",
+            record_revision=False,
+        )
         return self.storage.get_persona(prof.persona_id, include_archived=True) or updated
 
     def save_persona_image(
