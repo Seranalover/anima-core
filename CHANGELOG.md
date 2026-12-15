@@ -10,6 +10,12 @@
   - Added a built-in zero-dependency `<canvas>` 1:1 avatar cropper modal (pan/zoom/circular guide exporting `512×512`), a multi-image reference gallery with editable labels and lightbox preview, and an opt-out high-quality image optimizer (`<= 2048px` WebP) in the Workbench Personas tab.
   - Appended a compact one-line `〔视觉参考（按需读取，勿每轮重复加载）〕` path index to `build_session_start_context` when a persona has visual assets, keeping routine turn context free of image tokens while letting the model read reference images on demand.
 
+### Fixed & Improved
+- **Workbench Safety Guards, Revision Pagination & Affect Panel Lock (`storage.py`, `engine.py`, `ui/workbench.html`)**:
+  - Skipped generating redundant `persona_revisions` snapshots on persona image upload/rename/clear (`upsert_persona(..., record_revision=False)`), and added client-side pagination (`5` per page by default) to the Version Snapshots & Rollback list.
+  - Replaced all native `window.confirm` / `window.prompt` calls with an in-app modal (`#action-confirm-mask`) compatible with both HTTP Web UI and sandboxed MCP App iframes, covering permanent memory deletion, all diary deletions, persona image deletion, style rule / pinned example deletion, persona archiving, snapshot rollback, and affect reset.
+  - Added a default read-only lock (`#btn-toggle-affect-lock`, auto-relocking on persona switch or save/reset) to the 10-Dim Live Affect sliders and action buttons to prevent accidental drag edits.
+
 ## v0.3.2 (2026-12-15)
 
 ### Added
