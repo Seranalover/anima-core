@@ -107,6 +107,89 @@ class TestDshBridge(unittest.TestCase):
         self.assertEqual(cfg.default_scenario, "daily")
         self.assertEqual(cfg.default_persona, "draconia-malfoy")
 
+    def test_review_fixes_affect_dedup_timestamp_and_dsh_token_reduction(self) -> None:
+        # 1. 第 1 条：平静无变化不注入【此刻心境】；quick_sense_turn 带具体触发事件
+        self.engine.upsert_persona(
+            persona_id="review-p",
+            display_name="大小姐",
+            prompt_text="傲娇人设。",
+            corpus=[{"user": "你好", "assistant": "哼。"}],
+        )
+        self.engine.switch_scenario("daily", "review-p", conversation_id="rev-sess")
+        calm_rt = self.engine.build_dsh_runtime_section("今天天气如何", turn_index=0, conversation_id="rev-sess")
+        self.assertNotIn("【此刻心境】", calm_rt["runtime"])
+
+        snap = self.engine.affect.quick_sense_turn(
+            "review-p",
+            "刚才帮我把桥接延迟 bug 改掉了，谢谢大小姐",
+            assistant_output="我已经把同步阻塞改成了内存缓存预取。",
+        )
+        self.assertIsNotNone(snap)
+        self.assertIn("桥接延迟 bug", snap.last_reason)
+        active_rt = self.engine.build_dsh_runtime_section("继续看代码", turn_index=1, conversation_id="rev-sess")
+        self.assertIn("【此刻心境】", active_rt["runtime"])
+        self.assertIn("桥接延迟 bug", active_rt["runtime"])
+
+        # 2 & 3. 第 2/3 条：importer 保留时间戳、跨库去重、非来源未知；召回折叠近重复但不误杀极性冲突
+        old_dsh = Path(self._tmp.name) / "old_dsh"
+        (old_dsh / "storages").mkdir(parents=True, exist_ok=True)
+        (old_dsh / "fish-memory").mkdir(parents=True, exist_ok=True)
+        nov_ts_ms = 1762041600000  # 2025-11-02 UTC
+        (old_dsh / "storages" / "lume_persona_identity.json").write_text(
+            json.dumps(
+                {
+                    "tables": {
+                        "custom_personas": {},
+                        "style_rules": {},
+                        "memory_facts": {
+                            "review-p": [
+                                {"text": "用户不喜欢被叫主人", "at": nov_ts_ms},
+                                {"text": "核心底线：任何时候准许她拒绝无理要求", "at": nov_ts_ms},
+                            ]
+                        },
+                    }
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        (old_dsh / "fish-memory" / "ws_test.json").write_text(
+            json.dumps(
+                {
+                    "memories": [
+                        {"text": "不喜欢被叫主人", "importance": 0.8, "createdAt": nov_ts_ms},
+                        {"text": "他最近在喝热美式咖啡", "importance": 0.8, "createdAt": nov_ts_ms},
+                    ]
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        from anima_core.importer import import_dsh_readonly
+
+        rep = import_dsh_readonly(self.engine, dsh_home=old_dsh, compute_embeddings=False)
+        self.assertGreaterEqual(rep["skipped_duplicates"], 1)
+
+        # 同一会话的 section() 包含 core 长期档案，且 turn_index >= 1 时不再重复挂跨窗口/示例
+        self.engine.remember("他以前非常喜欢喝拿铁咖啡", scope="shared_user", epistemic_type="stated")
+        self.engine.remember("他后来不再喝拿铁咖啡了", scope="shared_user", epistemic_type="stated")
+        self.engine.remember("他平时喜欢喝冰美式咖啡", scope="shared_user", epistemic_type="stated")
+        self.engine.remember("平时喜欢喝冰美式咖啡呀", scope="shared_user", epistemic_type="stated", skip_duplicate_check=True)
+
+        sec = self.engine.build_dsh_contract_section(conversation_id="rev-sess")
+        self.assertIn("【核心长期档案", sec["contract"])
+        self.assertIn("准许她拒绝无理要求", sec["contract"])
+
+        rt_t0 = self.engine.build_dsh_runtime_section("美式咖啡和拿铁", turn_index=0, conversation_id="rev-sess")["runtime"]
+        rt_t2 = self.engine.build_dsh_runtime_section("美式咖啡和拿铁", turn_index=2, conversation_id="rev-sess")["runtime"]
+        self.assertNotIn("【核心长期档案", rt_t0)
+        self.assertNotIn("【参考口吻示例", rt_t2)
+        self.assertNotIn("早期记录·来源未知", rt_t0)
+        # 日期格式显示出来，不再全部来源未知
+        self.assertRegex(rt_t0, r"\d{4}-\d{2}-\d{2}（.*）")
+        # 召回折掉同义近重复之一，且保留极性对比的拿铁两条
+        self.assertFalse("他平时喜欢喝冰美式咖啡" in rt_t0 and "平时喜欢喝冰美式咖啡呀" in rt_t0)
+
 
 if __name__ == "__main__":
     unittest.main()

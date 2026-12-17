@@ -124,13 +124,18 @@ class AnimaCoreTests(unittest.TestCase):
         self.assertNotIn("日常喜欢用哼字句", turn_work_persona)
         self.assertNotIn("【此刻心境】", turn_work_persona)
 
-        # rp 模式下注入无数字的自然语言心境和 persona 记忆
+        # rp 模式下默认平静时不强行注入心境；发生情绪触发后注入无数字的自然语言心境和 persona 记忆
         self.engine.switch_scenario("rp", "alpha-persona")
+        turn_rp_calm = self.engine.build_turn_context("你还记得我们的约定吗")
+        self.assertIn("准他叫她的名字", turn_rp_calm)
+        self.assertIn("日常喜欢用哼字句", turn_rp_calm)
+        self.assertNotIn("工作输出先列关键限制", turn_rp_calm)
+        self.assertNotIn("【此刻心境】", turn_rp_calm)
+
+        self.engine.update_affect({"joy": 0.2}, persona_id="alpha-persona", reason="因为约定了专属称呼而开心")
         turn_rp = self.engine.build_turn_context("你还记得我们的约定吗")
-        self.assertIn("准他叫她的名字", turn_rp)
-        self.assertIn("日常喜欢用哼字句", turn_rp)
-        self.assertNotIn("工作输出先列关键限制", turn_rp)
         self.assertIn("【此刻心境】", turn_rp)
+        self.assertIn("因为约定了专属称呼而开心", turn_rp)
         self.assertNotRegex(turn_rp, r"好感=|架子=|\d\.\d{2}")
 
     def test_memory_supersede_and_dedup(self) -> None:

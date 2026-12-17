@@ -1138,6 +1138,7 @@ class AnimaStorage:
         emotion_tag: str | None = None,
         source: str = "manual",
         created_at: float | None = None,
+        updated_at: float | None = None,
         expires_at: float | None = None,
         embedding: np.ndarray | None = None,
         memory_id: str | None = None,
@@ -1155,6 +1156,7 @@ class AnimaStorage:
 
         now = time.time()
         ts = float(created_at) if created_at is not None else now
+        upd_ts = float(updated_at) if updated_at is not None else (ts if created_at is not None else now)
         mid = memory_id or f"mem_{uuid.uuid4().hex[:12]}"
         emb_blob = embedding.astype(np.float32).tobytes() if embedding is not None else None
         clean_tags = [str(t).strip() for t in (tags or []) if str(t).strip()]
@@ -1186,7 +1188,7 @@ class AnimaStorage:
                     emotion_tag,
                     source,
                     ts,
-                    now,
+                    upd_ts,
                     expires_at,
                     emb_blob,
                 ),

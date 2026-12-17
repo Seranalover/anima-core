@@ -10,7 +10,7 @@ import numpy as np
 
 from .embeddings import LocalOnnxEmbedder
 from .storage import MemoryRecord
-from .tokenizer import bm25_rank
+from .tokenizer import bm25_rank, is_near_duplicate_text
 
 
 @dataclass
@@ -137,4 +137,28 @@ def hybrid_recall(
     if results and min_score_ratio > 0:
         cutoff = results[0].score * min_score_ratio
         results = [s for s in results if s.score >= cutoff]
-    return results[:limit]
+
+    deduped: list[ScoredMemory] = []
+    for item in results:
+        duplicate = False
+        for kept in deduped:
+            vec_sim: float | None = None
+            ea = item.record.embedding
+            eb = kept.record.embedding
+            if ea is not None and eb is not None and ea.size == eb.size and ea.size > 0:
+                vec_sim = float(np.dot(ea, eb))
+            if is_near_duplicate_text(
+                item.record.text,
+                kept.record.text,
+                jaccard_threshold=0.70,
+                overlap_threshold=0.72,
+                vec_sim=vec_sim,
+                vec_threshold=0.88,
+            ):
+                duplicate = True
+                break
+        if not duplicate:
+            deduped.append(item)
+        if len(deduped) >= limit:
+            break
+    return deduped

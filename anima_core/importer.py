@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .engine import AnimaEngine
+from .tokenizer import is_near_duplicate_text
 
 _WORK_KEYWORDS_RE = re.compile(
     r"Unity|UE5|Python|Rust|TypeScript|Git|代码|游戏开发|插件|报错|脚本|工作区|仓库",
@@ -86,6 +87,17 @@ def import_dsh_readonly(
         "skipped_duplicates": 0,
     }
 
+    # 已有活跃记忆用于跨 scope 模糊去重，避免 lume 与 fish 同义词条重复入库
+    seen_texts: list[str] = [
+        m.text for m in engine.storage.list_memories(include_archived=False, limit=2000)
+    ]
+
+    def _is_fuzzy_dup(candidate: str) -> bool:
+        for prev in seen_texts:
+            if is_near_duplicate_text(prev, candidate, jaccard_threshold=0.72):
+                return True
+        return False
+
     # 1. 只读读取 lume_persona_identity.json
     imported_persona_ids: list[str] = []
     lume_file = root / "storages" / "lume_persona_identity.json"
@@ -118,21 +130,31 @@ def import_dsh_readonly(
                 text = (fact.get("text") or "").strip()
                 if not text:
                     continue
+                if _is_fuzzy_dup(text):
+                    report["skipped_duplicates"] += 1
+                    continue
                 scope, tier = classify_memory_scope(text)
                 if fact.get("scope") == "temporary" and tier != "core":
                     tier = "episodic"
-                _, status = engine.remember(
+                raw_ts = fact.get("at") or fact.get("createdAt") or fact.get("updatedAt") or fact.get("timestamp")
+                parsed_ts = _parse_ts(raw_ts)
+                ep_type = "stated" if parsed_ts is not None else "unknown"
+                rec, status = engine.remember(
                     text,
                     scope=scope,
                     persona_id=pid if scope == "persona" else None,
                     tier=tier,
                     importance=0.9 if tier == "core" else 0.72,
+                    epistemic_type=ep_type,
                     source="import:lume",
+                    created_at=parsed_ts,
+                    updated_at=parsed_ts,
                     compute_embedding=compute_embeddings,
                 )
                 if status == "duplicate":
                     report["skipped_duplicates"] += 1
                 else:
+                    seen_texts.append(rec.text)
                     report["lume_memories_imported"] += 1
 
     # 2. 只读读取 fish-memory/*.json（排除 .bak）
@@ -162,6 +184,9 @@ def import_dsh_readonly(
             if imported_fish >= max_fish_memories:
                 break
             text = mem["text"].strip()
+            if _is_fuzzy_dup(text):
+                report["skipped_duplicates"] += 1
+                continue
             tags = [str(t) for t in mem.get("tags") or []]
             scope, tier = classify_memory_scope(text, source_file=fname, tags=tags)
             if mem.get("category") == "stable_profile" and imp >= 0.9:
@@ -176,20 +201,27 @@ def import_dsh_readonly(
                 scope = "shared_user"
                 active_pid = None
 
-            _, status = engine.remember(
+            raw_ts = mem.get("at") or mem.get("createdAt") or mem.get("updatedAt") or mem.get("timestamp")
+            parsed_ts = _parse_ts(raw_ts)
+            ep_type = "stated" if parsed_ts is not None else "unknown"
+            rec, status = engine.remember(
                 text,
                 scope=scope,
                 persona_id=active_pid,
                 tier=tier,
                 tags=tags,
                 importance=imp,
+                epistemic_type=ep_type,
                 emotion_tag=mem.get("emotion") if isinstance(mem.get("emotion"), str) else None,
                 source=f"import:fish:{fname}",
+                created_at=parsed_ts,
+                updated_at=parsed_ts,
                 compute_embedding=compute_embeddings,
             )
             if status == "duplicate":
                 report["skipped_duplicates"] += 1
             else:
+                seen_texts.append(rec.text)
                 imported_fish += 1
         report["fish_memories_imported"] = imported_fish
 

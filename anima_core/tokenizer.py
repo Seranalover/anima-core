@@ -62,6 +62,72 @@ def jaccard_similarity(a: str, b: str) -> float:
     return inter / (len(sa) + len(sb) - inter)
 
 
+_DEDUP_STRIP_RE = re.compile(r"[\s，,。！？!?.：:；;\"'“”‘’`~～、()（）\[\]【】·\-]+")
+_DEDUP_SUBJECT_PREFIX_RE = re.compile(r"^(?:用户|他|她|我|主人|大木头|大笨蛋)")
+_NUMBER_SEQ_RE = re.compile(r"\d+")
+_POLARITY_NEG_RE = re.compile(
+    r"不再|戒掉|改用|换成|改为|放弃|不用了|讨厌|不喜欢|不要|不叫|别叫|禁止|已经不是|其实不|"
+    r"\b(?:no longer|stopped|quit|switched to|instead of|don't|doesn't|didn't|never|avoid|hate|dislike)\b",
+    re.I,
+)
+
+
+def normalize_dedup_text(text: str) -> str:
+    """去除标点空白及常见指代前缀，用于近重复归一化比对。"""
+    cleaned = _DEDUP_STRIP_RE.sub("", (text or "").strip().lower())
+    return _DEDUP_SUBJECT_PREFIX_RE.sub("", cleaned)
+
+
+def has_polarity_conflict(text_a: str, text_b: str) -> bool:
+    """判断两句高度相关的话是否存在肯定/否定或转折极性变化。"""
+    neg_a = bool(_POLARITY_NEG_RE.search(text_a))
+    neg_b = bool(_POLARITY_NEG_RE.search(text_b))
+    if neg_a != neg_b:
+        return True
+    n_a = ("不" in text_a or "没" in text_a or "别" in text_a) or bool(re.search(r"\bnot\b", text_a, re.I))
+    n_b = ("不" in text_b or "没" in text_b or "别" in text_b) or bool(re.search(r"\bnot\b", text_b, re.I))
+    return n_a != n_b
+
+
+def is_near_duplicate_text(
+    text_a: str,
+    text_b: str,
+    *,
+    jaccard_threshold: float = 0.72,
+    overlap_threshold: float | None = None,
+    vec_sim: float | None = None,
+    vec_threshold: float = 0.88,
+) -> bool:
+    """判断两条记忆文本是否语义近重复（严格避开极性冲突与不同数字编号）。"""
+    if has_polarity_conflict(text_a, text_b):
+        return False
+    nums_a = _NUMBER_SEQ_RE.findall(text_a)
+    nums_b = _NUMBER_SEQ_RE.findall(text_b)
+    if (nums_a or nums_b) and nums_a != nums_b:
+        return False
+    na = normalize_dedup_text(text_a)
+    nb = normalize_dedup_text(text_b)
+    if not na or not nb:
+        return False
+    if na == nb:
+        return True
+    shorter, longer = (na, nb) if len(na) <= len(nb) else (nb, na)
+    if len(shorter) >= 6 and shorter in longer and (len(shorter) / len(longer)) >= 0.55:
+        return True
+    if jaccard_similarity(text_a, text_b) >= jaccard_threshold:
+        return True
+    if overlap_threshold is not None:
+        sa = set(tokenize(text_a, include_unigrams=False))
+        sb = set(tokenize(text_b, include_unigrams=False))
+        if sa and sb:
+            common = len(sa & sb)
+            if common >= 4 and (common / min(len(sa), len(sb))) >= overlap_threshold:
+                return True
+    if vec_sim is not None and vec_sim >= vec_threshold:
+        return True
+    return False
+
+
 def bm25_rank(
     query: str,
     docs: Iterable[T],

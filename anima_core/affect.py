@@ -91,6 +91,17 @@ def _clamp(v: float, lo: float = 0.0, hi: float = 1.0) -> float:
     return max(lo, min(hi, float(v)))
 
 
+def _excerpt_trigger_text(text: str, max_len: int = 24) -> str:
+    """提取简短具体的对话触发片段，去掉代码块与多余空白。"""
+    cleaned = re.sub(r"```.*?```", " ", text or "", flags=re.DOTALL)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" \t\r\n，,。！？!?.~～\"'“”")
+    if not cleaned:
+        return ""
+    if len(cleaned) <= max_len:
+        return cleaned
+    return cleaned[: max(1, max_len - 1)].rstrip() + "…"
+
+
 @dataclass
 class AffectSnapshot:
     persona_id: str
@@ -112,7 +123,11 @@ class AffectSnapshot:
         }
 
     def format_mood_prose(
-        self, baseline: dict[str, float] | None = None, *, lang: str = "zh"
+        self,
+        baseline: dict[str, float] | None = None,
+        *,
+        lang: str = "zh",
+        suppress_calm: bool = False,
     ) -> str:
         """把状态转译为纯自然语言心境描写（绝不暴露任何数值或仪表盘术语）。"""
         base = {**DEFAULT_BASELINE, **(baseline or {})}
@@ -170,7 +185,7 @@ class AffectSnapshot:
                 "disgust": "有些嫌弃和抵触",
             }
 
-        # 2. 挑出最显著的 1~2 个内在情绪，转为口语化体感（不写数值）
+        # 2. 挑出最显著的 1~2 个内在情绪（相对基线确有明显偏离才触发），转为口语化体感（不写数值）
         salient = sorted(
             self.dims.items(),
             key=lambda kv: (kv[1] - base.get(kv[0], 0.2)) + 0.35 * kv[1],
@@ -178,41 +193,50 @@ class AffectSnapshot:
         )
         mood_phrases: list[str] = []
         for k, v in salient:
-            if v >= 0.42 or (v - base.get(k, 0.2)) >= 0.14:
+            delta = v - base.get(k, 0.2)
+            if delta >= 0.14 or (v >= 0.58 and delta >= 0.06):
                 mood_phrases.append(feel_map[k])
             if len(mood_phrases) >= 2:
                 break
-
-        parts = [stance]
-        if mood_phrases:
-            parts.append((", " if is_en else "，").join(mood_phrases))
 
         # 3. 近期触发原因：随后台时间流逝自然软化，久了已消化就不再反复挂嘴边
         max_shift = max(
             [abs(self.dims[k] - base.get(k, 0.2)) for k in AFFECT_DIMS]
             + [abs(self.affection - base_aff), abs(self.guard - base_grd)]
         )
+        reason_clause = ""
         if self.last_reason:
             event_ts = self.last_event_at if self.last_event_at is not None else self.updated_at
             elapsed_hours = max(0.0, (self.updated_at - event_ts) / 3600.0)
             if elapsed_hours < 4.0 and max_shift >= 0.06:
-                parts.append(
+                reason_clause = (
                     f"Still on mind: {self.last_reason}"
                     if is_en
                     else f"刚才的事还挂在心上：{self.last_reason}"
                 )
             elif elapsed_hours < 48.0 and max_shift >= 0.10:
-                parts.append(
+                reason_clause = (
                     f"Lingering feeling from earlier: {self.last_reason}"
                     if is_en
                     else f"前一阵子{self.last_reason}，心里还留着一点余波"
                 )
 
+        if suppress_calm and max_shift < 0.08 and not mood_phrases and not reason_clause:
+            return ""
+
+        parts = [stance]
+        if mood_phrases:
+            parts.append((", " if is_en else "，").join(mood_phrases))
+        if reason_clause:
+            parts.append(reason_clause)
+
         return ("; " if is_en else "；").join(parts)
 
     def format_prompt_line(self, baseline: dict[str, float] | None = None) -> str:
-        """把状态转译为纯自然语言心境便签：绝不向模型暴露任何数值或仪表盘术语。"""
-        prose = self.format_mood_prose(baseline, lang="zh")
+        """把状态转译为纯自然语言心境便签；平静且无事件时返回空串，绝不暴露数值。"""
+        prose = self.format_mood_prose(baseline, lang="zh", suppress_calm=True)
+        if not prose:
+            return ""
         return f"【此刻心境】{prose}；（只作说话底色参考，不要把这段念出来，也别刻意照着演）"
 
 
@@ -312,11 +336,27 @@ class AffectEngine:
             last_event_at=ts,
         )
 
-    def quick_sense_turn(self, persona_id: str, user_text: str, now: float | None = None) -> AffectSnapshot | None:
-        """供 Stop hook 毫秒级感知明显情绪信号；平淡对话不乱改状态。"""
+    def quick_sense_turn(
+        self,
+        persona_id: str,
+        user_text: str,
+        *,
+        assistant_output: str | None = None,
+        now: float | None = None,
+    ) -> AffectSnapshot | None:
+        """供 Stop hook 毫秒级感知明显情绪信号；平淡对话不乱改状态，并尽量记录具体事件片段。"""
         text = user_text.strip()
         if not text:
             return None
+
+        user_excerpt = _excerpt_trigger_text(text, max_len=24)
+        asst_excerpt = _excerpt_trigger_text(assistant_output or "", max_len=20)
+        if len(user_excerpt) <= 8 and asst_excerpt:
+            ctx_hint = f"围绕「{asst_excerpt}」时对方说「{user_excerpt}」"
+        elif user_excerpt:
+            ctx_hint = f"对方说「{user_excerpt}」"
+        else:
+            ctx_hint = ""
 
         deltas: dict[str, float] = {}
         aff_d = 0.0
@@ -328,27 +368,27 @@ class AffectEngine:
             deltas["disgust"] = 0.14
             aff_d -= 0.03
             grd_d += 0.10
-            reasons.append("对方出言不客气")
+            reasons.append(f"{ctx_hint}（出言不客气）" if ctx_hint else "对方出言不客气")
         elif _TEASE_RE.search(text) or _TEASE_EN_RE.search(text):
             deltas["surprise"] = 0.16
             deltas["fear"] = 0.12
             deltas["anger"] = 0.10
             deltas["anticipation"] = 0.06
             grd_d += 0.06
-            reasons.append("被对方拿话戳或打趣")
+            reasons.append(f"{ctx_hint}（拿话戳或打趣）" if ctx_hint else "被对方拿话戳或打趣")
 
         if _WARM_RE.search(text) or _WARM_EN_RE.search(text):
             deltas["trust"] = deltas.get("trust", 0.0) + 0.12
             deltas["anticipation"] = deltas.get("anticipation", 0.0) + 0.10
             aff_d += 0.02
             grd_d -= 0.05
-            reasons.append("对方表达了关心或告别")
+            reasons.append(f"{ctx_hint}（表达关心或告别）" if ctx_hint else "对方表达了关心或告别")
 
         if _POSITIVE_RE.search(text) or _POSITIVE_EN_RE.search(text):
             deltas["joy"] = deltas.get("joy", 0.0) + 0.14
             deltas["trust"] = deltas.get("trust", 0.0) + 0.06
             aff_d += 0.015
-            reasons.append("得到对方认可")
+            reasons.append(f"{ctx_hint}（得到对方认可）" if ctx_hint else "得到对方认可")
 
         if not deltas and aff_d == 0.0 and grd_d == 0.0:
             return None
@@ -358,6 +398,6 @@ class AffectEngine:
             deltas,
             affection_delta=aff_d,
             guard_delta=grd_d,
-            reason="，".join(reasons),
+            reason="；".join(reasons),
             now=now,
         )
