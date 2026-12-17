@@ -96,7 +96,7 @@ python scripts/setup.py
   - [x] 记忆可信度标签、人设版本快照回滚与认知演化链追溯
   - [x] 5 档自适应异步蒸馏（Ollama/LM Studio/API/`host`/L0 降级）与 `anima_query` 渐进式披露
   - [x] 跨夜/积压低频 Sleep Cycle 梦境整理、近期念头注入与双通道待拍板审批
-  - [ ] DeepSeek Harness (`dsh`) 原生 Cordis 插件适配器
+  - [x] DeepSeek Harness (`dsh`) 原生 Cordis 插件适配器（见 [dsh-plugin/README.md](dsh-plugin/README.md)）与 `--data-dir` 多 Agent 物理隔离
 
 ---
 

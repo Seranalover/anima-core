@@ -97,7 +97,7 @@ Anima Core minimizes confirmation popups out of the box:
   - [x] Epistemic credibility labels, persona revision rollback & cognitive lineage
   - [x] 5-mode adaptive async distillation (Ollama/LM Studio/API/`host`/L0 fallback) & `anima_query` progressive disclosure
   - [x] Backlog/overnight Sleep Cycle memory consolidation, short-TTL thoughts & dual-channel proposal approval
-  - [ ] DeepSeek Harness (`dsh`) Cordis plugin adapter
+  - [x] DeepSeek Harness (`dsh`) Cordis plugin adapter ([dsh-plugin/README.md](dsh-plugin/README.md)) & `--data-dir` multi-agent isolation
 
 ---
 

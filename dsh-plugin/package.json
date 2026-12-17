@@ -1,0 +1,24 @@
+{
+  "name": "anima-dsh-plugin",
+  "description": "Anima Core DSH Adapter — Cordis plugin connecting DeepSeek Harness (DSH) to the local Anima Core memory, persona, and distillation engine via a persistent stdio bridge.",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "^4.0.1"
+  }
+}

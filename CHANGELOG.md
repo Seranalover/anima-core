@@ -1,5 +1,15 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **DeepSeek Harness (`dsh`) Cordis Adapter & Persistent Stdio Bridge (`anima_core/bridge.py`, `anima_core/engine.py`, `dsh-plugin/`)**:
+  - Added `build_dsh_contract_section()` (byte-identical session contract + visual reference index) and `build_dsh_runtime_section()` (core memories, cross-session continuity, recall hits, affect, style rules, examples, recency anchor) in `engine.py` to preserve prompt prefix caching.
+  - Added persistent NDJSON stdio bridge (`anima-core bridge`) supporting `ping` (with `default_contract` warm-up), `get_contract`, `prefetch_turn`, `turn_end` (async distiller/dreamer dispatch), `dispose_session`, and `--readonly-lume-sync`.
+  - Added `dsh-plugin` (`anima-dsh-plugin`) Cordis bundle registering `anima:persona` (`section`, `interpolate: false`) and `anima:runtime` (`context`, `interpolate: false`), non-blocking memory-only `text()` reads with last-runtime fallback, `session/disposed` cleanup, and per-session conflict detection.
+- **Multi-Agent Data Directory Isolation (`anima_core/cli.py`, `anima_core/bridge.py`, `dsh-plugin/lib/bridge-client.js`)**:
+  - Added unified `--data-dir` support across `mcp`, `hook`, `ui`, and `bridge` CLI subcommands, propagating `ANIMA_DATA_DIR` to spawned background `distiller` / `dreamer` subprocesses and loading each directory's own `config.json`.
+
 ## v0.3.3 (2026-12-15)
 
 ### Added

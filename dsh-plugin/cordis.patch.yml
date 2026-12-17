@@ -1,0 +1,4 @@
+# anima-dsh-plugin roster patch
+- insert:
+    - id: anima-core
+      name: 'anima-dsh-plugin'

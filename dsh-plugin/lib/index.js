@@ -1,0 +1,282 @@
+import { BridgeClient } from "./bridge-client.js";
+import { currentUserText, isUserAuthored, messageText, visibleText } from "./text.js";
+
+const DEFAULT_PERSONA_ORDER = 10000;
+const DEFAULT_RUNTIME_ORDER = 10050;
+const CONFLICT_MARKER = "〔说话人切换〕";
+const MAX_CACHE_ENTRIES_PER_SESSION = 32;
+
+export const name = "anima-core";
+export const inject = ["systemPrompt"];
+
+function createSessionState() {
+  return {
+    lastContract: "",
+    lastRuntime: "",
+    runtimeByCacheKey: new Map(),
+    pendingPrefetchKeys: new Set(),
+    pendingContract: false,
+    conflictBlocked: false,
+    conflictLogged: false,
+    userText: "",
+    assistantText: "",
+    turnIndex: 0,
+  };
+}
+
+function setBoundedCache(map, key, value) {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  while (map.size > MAX_CACHE_ENTRIES_PER_SESSION) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+function hasExternalPersonaMarker(eventData, ownCandidates = []) {
+  let sysText =
+    typeof eventData?.systemPrompt === "string"
+      ? eventData.systemPrompt
+      : typeof eventData?.system === "string"
+        ? eventData.system
+        : "";
+  if (!sysText) return false;
+  for (const own of ownCandidates) {
+    if (own) sysText = sysText.replace(own, "");
+  }
+  return sysText.includes(CONFLICT_MARKER);
+}
+
+export function apply(ctx, config = {}) {
+  const enabled = config.enabled ?? true;
+  if (!enabled) {
+    ctx.logger?.info?.("anima-core: 插件已通过 config.enabled=false 禁用注入。");
+    return;
+  }
+
+  const personaOrder = config.personaOrder ?? DEFAULT_PERSONA_ORDER;
+  const runtimeOrder = config.runtimeOrder ?? DEFAULT_RUNTIME_ORDER;
+  const layeredOn = (config.layeredInjection ?? true) && typeof ctx.systemPrompt?.context === "function";
+
+  if ((config.layeredInjection ?? true) && typeof ctx.systemPrompt?.context !== "function") {
+    ctx.logger?.warn?.(
+      "anima-core: 当前宿主不支持 systemPrompt.context，动态记忆段并回 section()（前缀缓存收益降低，功能不受影响）。"
+    );
+  }
+
+  const bridge = new BridgeClient({
+    pythonPath: config.pythonPath,
+    animaCoreRoot: config.animaCoreRoot,
+    dataDir: config.dataDir,
+    readonlyLumeSync: config.readonlyLumeSync ?? true,
+    logger: ctx.logger,
+  });
+
+  if (!config.dataDir && !process.env.ANIMA_DATA_DIR) {
+    ctx.logger?.warn?.(
+      "anima-core: 未配置 config.dataDir 或 ANIMA_DATA_DIR，将使用默认数据目录；为防止多 Agent 串库，请在 cordis.patch.yml 中显式配置 config.dataDir。"
+    );
+  }
+
+  const sessions = new Map();
+  let defaultContract = "";
+
+  // Warm up bridge and fetch default contract fallback on startup (non-blocking)
+  bridge
+    .request("ping", {})
+    .then((info) => {
+      if (typeof info?.default_contract === "string" && info.default_contract) {
+        defaultContract = info.default_contract;
+      }
+      ctx.logger?.info?.(
+        `anima-core: stdio 桥接已就绪 (v${info.version}, default=${info.default_scenario}/${info.default_persona})`
+      );
+    })
+    .catch((err) => {
+      ctx.logger?.warn?.(`anima-core: stdio 桥接预热失败，将在首轮对话时重试: ${err?.message || err}`);
+    });
+
+  function getSession(sid) {
+    let st = sessions.get(sid);
+    if (!st) {
+      st = createSessionState();
+      sessions.set(sid, st);
+    }
+    return st;
+  }
+
+  function warmContract(sid) {
+    const st = getSession(sid);
+    if (st.conflictBlocked || st.lastContract || st.pendingContract) return;
+    st.pendingContract = true;
+    bridge
+      .request("get_contract", { conversation_id: sid })
+      .then((res) => {
+        if (typeof res?.contract === "string" && res.contract) {
+          st.lastContract = res.contract;
+        }
+      })
+      .catch((err) => {
+        ctx.logger?.warn?.(`anima-core: get_contract(${sid}) 失败: ${err?.message || err}`);
+      })
+      .finally(() => {
+        st.pendingContract = false;
+      });
+  }
+
+  function prefetchTurn(sid, query) {
+    const st = getSession(sid);
+    if (st.conflictBlocked) return;
+    const key = `${sid}|${query}`;
+    if (st.runtimeByCacheKey.has(key) || st.pendingPrefetchKeys.has(key)) return;
+    st.pendingPrefetchKeys.add(key);
+
+    bridge
+      .request("prefetch_turn", {
+        conversation_id: sid,
+        query,
+        turn_index: st.turnIndex,
+      })
+      .then((res) => {
+        if (typeof res?.contract === "string" && res.contract) {
+          st.lastContract = res.contract;
+        }
+        if (typeof res?.runtime === "string" && res.runtime) {
+          setBoundedCache(st.runtimeByCacheKey, key, res.runtime);
+          st.lastRuntime = res.runtime;
+        }
+      })
+      .catch((err) => {
+        ctx.logger?.warn?.(`anima-core: prefetch_turn(${sid}) 失败: ${err?.message || err}`);
+      })
+      .finally(() => {
+        st.pendingPrefetchKeys.delete(key);
+      });
+  }
+
+  function getStableText(sid) {
+    const st = getSession(sid);
+    if (st.conflictBlocked) return "";
+    if (!st.lastContract) warmContract(sid);
+    const contractText = st.lastContract || defaultContract;
+    if (layeredOn) return contractText;
+    const runtime = getRuntimeText(sid, st.userText);
+    return [contractText, runtime].filter(Boolean).join("\n\n");
+  }
+
+  function getRuntimeText(sid, query) {
+    const st = getSession(sid);
+    if (st.conflictBlocked) return "";
+    const key = `${sid}|${query}`;
+    const cached = st.runtimeByCacheKey.get(key);
+    if (cached) {
+      st.lastRuntime = cached;
+      return cached;
+    }
+    prefetchTurn(sid, query);
+    // Never return empty once lastRuntime has been populated
+    return st.lastRuntime;
+  }
+
+  ctx.effect(() => {
+    return ctx.systemPrompt.section({
+      name: "anima:persona",
+      order: personaOrder,
+      interpolate: false,
+      text: (context) => {
+        const sid = context?.agent?.session?.id ?? context?.agent?.id;
+        return sid ? getStableText(String(sid)) : defaultContract;
+      },
+    });
+  }, "anima.persona-section");
+
+  if (layeredOn) {
+    ctx.effect(() => {
+      return ctx.systemPrompt.context({
+        name: "anima:runtime",
+        order: runtimeOrder,
+        interpolate: false,
+        text: (context) => {
+          const sid = context?.agent?.session?.id ?? context?.agent?.id;
+          if (!sid) return "";
+          const s = String(sid);
+          const st = getSession(s);
+          const query = currentUserText(context, st.userText);
+          return getRuntimeText(s, query);
+        },
+      });
+    }, "anima.runtime-context");
+  }
+
+  ctx.effect(() => {
+    return ctx.on("session/event", (session, event) => {
+      const sid = session?.id ?? session?.agent?.id;
+      if (!sid || !event) return;
+      const s = String(sid);
+      const st = getSession(s);
+
+      switch (event.type) {
+        case "request/context": {
+          if (hasExternalPersonaMarker(event.data, [st.lastContract, defaultContract])) {
+            st.conflictBlocked = true;
+            if (!st.conflictLogged) {
+              st.conflictLogged = true;
+              ctx.logger?.error?.(
+                `anima-core: 会话 ${s} 的系统提示词中检测到外部「${CONFLICT_MARKER}」，已停止本会话注入。请确认 profile 中 lume 已设置 disabled: true。`
+              );
+            }
+          }
+          break;
+        }
+        case "user/message": {
+          if (!isUserAuthored(event.data)) break;
+          const text = messageText(event.data);
+          if (!text) break;
+          st.userText = text;
+          warmContract(s);
+          prefetchTurn(s, text);
+          break;
+        }
+        case "assistant/message": {
+          const text = visibleText(event.data?.message ?? event.data);
+          if (text) st.assistantText = text;
+          break;
+        }
+        case "turn/end": {
+          const userInput = st.userText;
+          const assistantOutput = st.assistantText;
+          st.userText = "";
+          st.assistantText = "";
+          st.turnIndex += 1;
+          if (!userInput) break;
+          bridge
+            .request("turn_end", {
+              conversation_id: s,
+              user_input: userInput,
+              assistant_output: assistantOutput || null,
+            })
+            .catch((err) => {
+              ctx.logger?.warn?.(`anima-core: turn_end(${s}) 异步回写失败: ${err?.message || err}`);
+            });
+          break;
+        }
+      }
+    });
+  }, "anima.session-events");
+
+  ctx.effect(() => {
+    return ctx.on("session/disposed", (session) => {
+      const sid = session?.id ?? session?.agent?.id;
+      if (!sid) return;
+      const s = String(sid);
+      sessions.delete(s);
+      bridge.request("dispose_session", { conversation_id: s }).catch(() => {});
+    });
+  }, "anima.session-disposed");
+
+  ctx.on("dispose", () => {
+    sessions.clear();
+    bridge.close();
+  });
+}
