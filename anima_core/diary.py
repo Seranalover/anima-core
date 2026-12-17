@@ -20,19 +20,34 @@ def sanitize_owner_key(owner_key: str) -> str:
 
 
 def build_mood_snapshot(
-    snap: AffectSnapshot | None, baseline: dict[str, float] | None = None
+    snap: AffectSnapshot | None,
+    baseline: dict[str, float] | None = None,
+    *,
+    mood_note: str | None = None,
 ) -> dict[str, Any]:
-    """把写日记时的多维情感状态转译为自然语言心境描写，同时保留结构化字段供工作台回溯。"""
+    """把写日记时的多维情感状态转译为心情快照（优先使用自述 mood_note，否则仅在情绪明显波动时生成）。"""
+    clean_note = (mood_note or "").strip()
     if snap is None:
-        return {}
+        if not clean_note:
+            return {}
+        return {"mood_text": clean_note, "mood_text_en": clean_note, "mood_source": "manual"}
     top_dims = [
         {"dim": k, "label": DIM_LABELS_ZH.get(k, k), "value": round(v, 3)}
         for k, v in sorted(snap.dims.items(), key=lambda kv: kv[1], reverse=True)[:3]
         if v >= 0.25
     ]
+    if clean_note:
+        mood_zh = clean_note
+        mood_en = clean_note
+        mood_source = "manual"
+    else:
+        mood_zh = snap.format_mood_prose(baseline, lang="zh", suppress_calm=True)
+        mood_en = snap.format_mood_prose(baseline, lang="en", suppress_calm=True)
+        mood_source = "auto"
     return {
-        "mood_text": snap.format_mood_prose(baseline, lang="zh"),
-        "mood_text_en": snap.format_mood_prose(baseline, lang="en"),
+        "mood_text": mood_zh,
+        "mood_text_en": mood_en,
+        "mood_source": mood_source,
         "affection": round(snap.affection, 3),
         "guard": round(snap.guard, 3),
         "top_dims": top_dims,
@@ -50,10 +65,10 @@ def format_mood_summary(
     """将日记心情快照格式化为不含裸数字的自然语言心境描写（兼容历史存量记录）。"""
     if not snapshot:
         return ""
-    if lang == "en" and snapshot.get("mood_text_en"):
-        return str(snapshot["mood_text_en"])
-    if lang != "en" and snapshot.get("mood_text"):
-        return str(snapshot["mood_text"])
+    if lang == "en" and "mood_text_en" in snapshot:
+        return str(snapshot.get("mood_text_en") or "")
+    if lang != "en" and "mood_text" in snapshot:
+        return str(snapshot.get("mood_text") or "")
 
     raw_dims = snapshot.get("dims") or {}
     dims = {k: float(raw_dims.get(k, DEFAULT_BASELINE[k])) for k in AFFECT_DIMS}
@@ -72,7 +87,7 @@ def format_mood_summary(
         updated_at=0.0,
         last_event_at=0.0,
     )
-    return rebuilt.format_mood_prose(baseline, lang=lang)
+    return rebuilt.format_mood_prose(baseline, lang=lang, suppress_calm=True)
 
 
 class DiaryManager:
@@ -142,13 +157,14 @@ class DiaryManager:
         tags: list[str] | None = None,
         affect_snapshot: AffectSnapshot | None = None,
         affect_baseline: dict[str, float] | None = None,
+        mood_note: str | None = None,
         created_at: float | None = None,
     ) -> tuple[DiaryRecord, Path | None]:
         date_str = entry_date.strip() if entry_date else datetime.now().strftime("%Y-%m-%d")
         if not _DATE_RE.match(date_str):
             raise ValueError("entry_date must be YYYY-MM-DD")
         mood_dict = (
-            build_mood_snapshot(affect_snapshot, baseline=affect_baseline)
+            build_mood_snapshot(affect_snapshot, baseline=affect_baseline, mood_note=mood_note)
             if owner_key != "work"
             else {}
         )

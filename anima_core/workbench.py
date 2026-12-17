@@ -614,6 +614,7 @@ def handle_workbench_action(engine: AnimaEngine, action: str, payload: dict[str,
             entry_date=args.get("entry_date") or None,
             tags=args.get("tags") or [],
             owner_key=args.get("owner_key") or None,
+            mood_note=args.get("mood_note") or None,
         )
         return {
             "ok": True,

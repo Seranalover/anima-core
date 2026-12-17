@@ -507,13 +507,23 @@ class AnimaCoreTests(unittest.TestCase):
             prompt_text="傲娇设定",
         )
 
-        # 1. 角色乙写日记：带情感快照 + 生成专属目录 Markdown
+        # 1. 角色乙写日记：平静无 mood_note 时保留结构化快照但 Markdown 不印模板；传 mood_note 时优先展示自述心情
         self.engine.switch_scenario("daily", "beta-persona")
+        d_beta_calm, md_beta_calm = self.engine.write_diary(
+            "今天日常巡检一切平稳。",
+            title="日常记录",
+            entry_date="2026-12-09",
+        )
+        self.assertIn("affection", d_beta_calm.mood_snapshot)
+        assert md_beta_calm is not None
+        self.assertNotIn("心境快照", Path(md_beta_calm).read_text(encoding="utf-8"))
+
         d_beta, md_beta = self.engine.write_diary(
             "今天把日记系统焊上去了，记忆终于分门别类收好了。",
             title="日记模块上线",
             entry_date="2026-12-10",
             tags=["里程碑"],
+            mood_note="搞定双写还挺有成就感的！",
         )
         self.assertEqual(d_beta.owner_key, "beta-persona")
         self.assertIn("affection", d_beta.mood_snapshot)
@@ -522,7 +532,7 @@ class AnimaCoreTests(unittest.TestCase):
         self.assertTrue(Path(md_beta).exists())
         md_text = Path(md_beta).read_text(encoding="utf-8")
         self.assertIn("日记模块上线", md_text)
-        self.assertIn("心境快照", md_text)
+        self.assertIn("心境快照：搞定双写还挺有成就感的！", md_text)
 
         # 2. 切到角色甲：读不到角色乙日记，各自严格隔离
         self.engine.switch_scenario("daily", "alpha-persona")

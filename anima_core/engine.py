@@ -1560,6 +1560,7 @@ class AnimaEngine:
         tags: list[str] | None = None,
         owner_key: str | None = None,
         conversation_id: str | None = None,
+        mood_note: str | None = None,
     ) -> tuple[DiaryRecord, str | None]:
         key, sc = self.resolve_diary_owner(owner_key, conversation_id=conversation_id)
         snap = self.affect.get_state(key) if key != "work" else None
@@ -1573,6 +1574,7 @@ class AnimaEngine:
             tags=tags,
             affect_snapshot=snap,
             affect_baseline=persona.affect_baseline if persona else None,
+            mood_note=mood_note,
         )
         return rec, str(md_path) if md_path else None
 

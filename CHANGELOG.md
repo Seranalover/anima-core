@@ -9,6 +9,7 @@
   - Added `dsh-plugin` (`anima-dsh-plugin`) Cordis bundle registering `anima:persona` (`section`, `interpolate: false`) and `anima:runtime` (`context`, `interpolate: false`), non-blocking memory-only `text()` reads with last-runtime fallback, `session/disposed` cleanup, and per-session conflict detection.
 - **Affect Silence, Concrete Event Reasons, Deduplication & Timestamp Preservation (`anima_core/affect.py`, `anima_core/retrieval.py`, `anima_core/importer.py`, `anima_core/tokenizer.py`, `anima_core/engine.py`)**:
   - Suppressed `【此刻心境】` prompt injection when affect stays near baseline without an active event, and enriched `quick_sense_turn` `last_reason` with concrete conversation context excerpts.
+  - Added optional `mood_note` to `anima_save(kind="diary")` / `write_diary` so diaries render authentic persona mood notes (suppressing boilerplate calm snapshots in Markdown while retaining structured metrics).
   - Added near-duplicate folding in `hybrid_recall` (protecting polarity conflicts and distinct numeric identifiers) and cross-scope fuzzy deduplication in `import_dsh_readonly`.
   - Preserved original `lume` / `fish` timestamps (`created_at` / `updated_at`) during read-only import, assigned accurate default `epistemic_type` for dated imports, and formatted injected memory/diary/handoff dates as `YYYY-MM-DD（N天前）`.
 - **Multi-Agent Data Directory Isolation (`anima_core/cli.py`, `anima_core/bridge.py`, `dsh-plugin/lib/bridge-client.js`)**:

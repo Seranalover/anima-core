@@ -120,6 +120,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 "next_steps": {"type": "string", "description": "kind=handoff 时可选：下个窗口第一步要做什么"},
                 "title": {"type": "string", "description": "diary 短标题"},
                 "entry_date": {"type": "string", "description": "diary 日期 YYYY-MM-DD"},
+                "mood_note": {
+                    "type": "string",
+                    "description": "kind=diary 时可选：用角色口吻写一句此刻真实心情；留空时仅在情绪明显波动时生成心境快照",
+                },
                 "owner_key": {"type": "string", "description": "可选：diary 归属主体；仅允许与当前会话一致的 owner_key（留空自动绑定当前人设或 work）"},
                 "persona_id": {"type": "string", "description": "style/memory/affect 可选目标人设 ID"},
                 "deltas": {
@@ -623,6 +627,7 @@ class AnimaMcpServer:
                         "entry_date": args.get("entry_date"),
                         "tags": args.get("tags"),
                         "owner_key": args.get("owner_key"),
+                        "mood_note": args.get("mood_note"),
                         "conversation_id": args.get("conversation_id"),
                     },
                     allow_internal=True,
@@ -975,6 +980,7 @@ class AnimaMcpServer:
                 entry_date=args.get("entry_date"),
                 tags=args.get("tags"),
                 owner_key=allowed_owner,
+                mood_note=args.get("mood_note"),
                 conversation_id=resolved_cid,
             )
             persona_obj = (
