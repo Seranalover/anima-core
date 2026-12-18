@@ -8,7 +8,7 @@ Anima Core 试图解决传统插件“工程记忆没灵魂、陪伴角色不能
 
 > **当前宿主支持进度**：
 > - **Antigravity**：已完成并可日常使用（MCP Server + 生命周期 Hooks + 原生 MCP App 工作台 + 独立本地 HTTP Web UI）。
-> - **DeepSeek Harness (`dsh`)**：规划中（后续仅需套一层薄 Cordis 适配器，直接复用同一套 `anima_core` 引擎与 SQLite 数据库）。
+> - **DeepSeek Harness (`dsh`)**：已支持（原生 `dsh-plugin` Cordis 适配器 + 常驻 `anima-core bridge` NDJSON stdio 桥接 + `--data-dir` / `ANIMA_DATA_DIR` 多 Agent 物理隔离，见 [dsh-plugin/README.md](dsh-plugin/README.md)）。
 
 ---
 

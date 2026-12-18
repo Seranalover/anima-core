@@ -8,7 +8,7 @@ Anima Core bridges the gap between **engineering assistants** (who need strict t
 
 > **Current Host Support**:
 > - **Antigravity**: Production-ready native plugin (MCP Server + Lifecycle Hooks + Native MCP App Workbench + Local HTTP Web UI).
-> - **DeepSeek Harness (`dsh`)**: In Roadmap (thin Cordis adapter reusing the same `anima_core` engine and SQLite database).
+> - **DeepSeek Harness (`dsh`)**: Supported (`dsh-plugin` Cordis adapter + persistent `anima-core bridge` NDJSON stdio worker + `--data-dir` / `ANIMA_DATA_DIR` multi-agent isolation; see [dsh-plugin/README.md](dsh-plugin/README.md)).
 
 ---
 

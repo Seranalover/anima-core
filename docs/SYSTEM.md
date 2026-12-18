@@ -1,14 +1,14 @@
 # Anima Core 系统架构与技术文档
 
-> 版本：`0.3.3` (V2 Core: Schema v9)  
+> 版本：`0.4.0` (V2 Core: Schema v9)  
 > 项目目录：`<WORKSPACE_ROOT>/anima-core`  
-> 运行数据目录：`<WORKSPACE_ROOT>/.anima-core`（可通过 `ANIMA_DATA_DIR` 覆盖）
+> 运行数据目录：`<WORKSPACE_ROOT>/.anima-core`（可通过 `--data-dir` 或 `ANIMA_DATA_DIR` 覆盖，支持多 Agent 物理隔离）
 
 ---
 
 ## 1. 系统定位与设计原则
 
-**Anima Core** 是一套平台无关的 AI 记忆、混合检索、多维情感与场景隔离人设引擎。当前通过 **MCP Server + 生命周期 Hooks + Rules** 接入 **Antigravity** 试跑，后续可直接包裹一层 Cordis 适配器移植回 **DeepSeek Harness (`dsh`)**。
+**Anima Core** 是一套平台无关的 AI 记忆、混合检索、多维情感与场景隔离人设引擎。现已支持通过 **MCP Server + 生命周期 Hooks + Rules** 接入 **Antigravity**，并通过原生 Cordis 插件 **`dsh-plugin` + 常驻 `anima-core bridge`** 接入 **DeepSeek Harness (`dsh`)**。
 
 核心设计原则：
 1. **内核与宿主解耦**：业务逻辑全部收口在 `anima_core/`，不耦合 Antigravity 或 DSH 的具体运行时 API；`hooks/` 与 `mcp_server.py` 只是薄适配层。
@@ -99,11 +99,20 @@ sequenceDiagram
 │   ├── diary.py          # 日记管理、无数字心境描写与 SQLite/Markdown 双写同步
 │   ├── importer.py       # DSH 只读迁移器 (Lume / 鱼的记忆 / 飞鱼情绪)
 │   ├── distiller.py      # L0 门控、5 档自适应异步蒸馏、原文 quote 核验与后台 worker
+│   ├── dreamer.py        # 条件门控低频 Sleep Cycle 梦境整理与待拍板提案生成
+│   ├── bridge.py         # DSH 等外部宿主用的常驻 NDJSON stdio 桥接服务
+│   ├── cli.py            # 统一 CLI 入口 (mcp / hook / ui / bridge，支持 --data-dir)
 │   ├── engine.py         # 统一门面 AnimaEngine（可信度校验、L0/LLM 捕获、L2 聚类与演化链）
 │   ├── workbench.py      # 前端工作台共享动作分发器
 │   ├── web_ui.py         # 独立本地 HTTP Web 服务（Host/Origin/Token/限长保护）
 │   ├── ui/workbench.html # 双端复用零构建管理前端 (MCP App + HTTP)
 │   └── mcp_server.py     # 零外部依赖 JSON-RPC 2.0 Stdio MCP Server (含 ui:// 资源)
+├── dsh-plugin/           # DeepSeek Harness (DSH) 原生 Cordis 适配器包
+│   ├── lib/              # index.js, bridge-client.js, text.js
+│   ├── test/             # plugin.test.mjs 实进程联调测试
+│   ├── cordis.patch.yml
+│   ├── package.json
+│   └── README.md
 ├── hooks/
 │   ├── session_start.py  # SessionStart 钩子：注入激活人设契约与 core 档案
 │   ├── pre_invocation.py # PreInvocation 钩子：首步防抖注入记忆与情绪快照
@@ -118,7 +127,8 @@ sequenceDiagram
 ├── docs/
 │   └── SYSTEM.md         # 本文档
 ├── tests/
-│   └── test_anima_core.py# 单元测试与端到端集成测试
+│   ├── test_anima_core.py# 单元测试与端到端集成测试
+│   └── test_dsh_bridge.py# DSH 桥接、分层契约、去重与隔离测试
 ├── .venv/                # 独立 Python 虚拟环境 (含 onnxruntime==1.20.1)
 └── pyproject.toml
 ```
@@ -344,9 +354,9 @@ python scripts/setup.py
 
 ---
 
-## 8. 后续迁移回 DeepSeek Harness (`dsh`) 的思路
+## 8. DeepSeek Harness (`dsh`) 接入实现
 
-当需要在 `dsh` 中正式替换 `lume` + `dsh-fish-memory` + `dsh-feiyu-mood` 时，不需要重写任何核心算法，只需新增一个极薄的 **DSH Cordis 插件壳**：
-1. 在 DSH 插件启动时以子进程（Stdio MCP / JSON-RPC）或本地 HTTP daemon 拉起 `anima_core`；
-2. 利用 DSH 原生分层能力：`build_session_start_context()` 挂入 `systemPrompt.section`（保住前缀缓存），`build_turn_context()` 挂入 `systemPrompt.context`（尾部快照不破坏前缀缓存）；
-3. 停用原 `lume-dsh-plugin`、`dsh-fish-memory`、`dsh-feiyu-mood`，直接复用同一份 `<WORKSPACE_ROOT>/.anima-core/anima.db` 数据即可实现两端的记忆与情绪互通。
+已通过 `dsh-plugin`（`anima-dsh-plugin`）与常驻桥接命令 `anima-core bridge` 正式接入 `dsh`：
+1. **常驻 stdio 通信**：`BridgeClient` 维护常驻 `python -m anima_core.cli bridge` 子进程走 NDJSON 行协议；`user/message` 时异步预取、`turn/end` 异步回写并触发蒸馏/梦境，`systemPrompt` 的同步 `text()` 回调只读内存缓存（未命中时沿用上次文本，首轮用 `ping` 返回的 `default_contract` 兜底）；
+2. **缓存友好双层通道**：`build_dsh_contract_section()`（稳定人设契约 + 视觉索引 + 静态日期 `core` 档案）挂载到 `systemPrompt.section`（`interpolate: false`），`build_dsh_runtime_section()`（风格、前两轮示例、首轮跨窗口衔接/日记/念头、记忆召回与变化心境）挂载到 `systemPrompt.context`；
+3. **多 Agent 数据隔离**：通过插件 `config.dataDir` 与 MCP 参数 `--data-dir` / `ANIMA_DATA_DIR` 指定独立数据目录（如与 Antigravity 隔离），MCP 工具直接复用本地 `anima-core mcp`；并在 DSH profile 中通过 `disabled: true` 停用冲突人设注入。
