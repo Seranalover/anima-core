@@ -107,7 +107,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 "evidence": {
                     "type": "array",
                     "items": {"type": "object"},
-                    "description": "证据引用列表，如 [{type:'turn', quote:'原文摘录'}]",
+                    "description": "证据引用列表：若记忆源自本轮对话原话，请传入 [{type:'turn', quote:'原话'}]；必须逐字照抄、不转述，找不到原话就不填、不编造",
                 },
                 "derived_from": {
                     "type": "array",

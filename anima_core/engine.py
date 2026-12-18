@@ -2131,7 +2131,7 @@ class AnimaEngine:
         ):
             parts.append(
                 "[记忆蒸馏模式=host] 本轮若出现新的稳定事实、偏好、约定或需覆旧的变更，"
-                "请直接调用 anima_save(kind=\"memory\", ...) 蒸馏入库；无高价值新信息则跳过。"
+                "请直接调用 anima_save(kind=\"memory\", ...) 蒸馏入库（源自本轮原话时在 evidence 传入逐字照抄的 {type:'turn', quote:'原话'}，找不到就不填、不编造）；无高价值新信息则跳过。"
             )
 
         return {
@@ -2270,7 +2270,7 @@ class AnimaEngine:
         ):
             parts.append(
                 "[记忆蒸馏模式=host] 本轮若出现新的稳定事实、偏好、约定或需覆旧的变更，"
-                "请直接调用 anima_save(kind=\"memory\", ...) 蒸馏入库；无高价值新信息则跳过。"
+                "请直接调用 anima_save(kind=\"memory\", ...) 蒸馏入库（源自本轮原话时在 evidence 传入逐字照抄的 {type:'turn', quote:'原话'}，找不到就不填、不编造）；无高价值新信息则跳过。"
             )
 
         return "\n\n".join(parts)
