@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## v0.4.0 (2026-12-18)
 
 ### Added
 - **DeepSeek Harness (`dsh`) Cordis Adapter & Persistent Stdio Bridge (`anima_core/bridge.py`, `anima_core/engine.py`, `dsh-plugin/`)**:
