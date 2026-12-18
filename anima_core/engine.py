@@ -2172,6 +2172,8 @@ class AnimaEngine:
         min_gap_sec = max(0.0, float(self.config.gap_hint_hours)) * 3600.0
         return _format_gap_label(now_ts - prev_ts, min_gap_sec)
 
+    CORE_REFRESH_INTERVAL_TURNS = 12
+
     def build_turn_context(
         self,
         user_input: str,
@@ -2181,11 +2183,13 @@ class AnimaEngine:
         conversation_id: str | None = None,
         now: float | None = None,
         include_session_start: bool = False,
+        core_refresh_interval: int = CORE_REFRESH_INTERVAL_TURNS,
     ) -> str:
-        """PreInvocation 钩子用：精简注入本轮相关记忆 + 多维情绪快照 + 风格示例；首轮可附带 SessionStart 上下文兜底。"""
+        """PreInvocation 钩子用：精简注入本轮相关记忆 + 多维情绪快照 + 风格示例；首轮附带 SessionStart，长对话按间隔刷新核心档案防遗忘。"""
         now_ts = float(now) if now is not None else time.time()
         cid = (conversation_id or "").strip() or None
         prev_session = self.storage.get_session_state(cid) if cid else None
+        effective_turn = turn_index if turn_index > 0 else (prev_session.turn_count if prev_session is not None else 0)
         sc, pid = self.personas.resolve_session_context(
             self.config.default_scenario,
             self.config.default_persona,
@@ -2203,15 +2207,24 @@ class AnimaEngine:
             now_ts=now_ts,
         )
 
+        refresh_interval = max(0, int(core_refresh_interval))
+        should_refresh_core = (
+            (not include_session_start)
+            and refresh_interval > 0
+            and effective_turn > 0
+            and (effective_turn % refresh_interval == 0)
+        )
+
         res = self.recall(
             user_input,
             scenario=sc,
             persona_id=eff_pid,
             conversation_id=cid,
             limit=self.config.recall_limit,
-            include_core=False,
+            include_core=should_refresh_core,
             mark_recalled=True,
         )
+        core_records: list[MemoryRecord] = res["core"]
         hits: list[ScoredMemory] = res["hits"]
 
         base_header = f"[Anima场景={sc} | 人设={eff_pid} | 会话={cid}]" if cid else f"[Anima场景={sc} | 人设={eff_pid}]"
@@ -2225,6 +2238,12 @@ class AnimaEngine:
             ss_ctx = self.build_session_start_context(conversation_id=cid, now=now_ts)
             if ss_ctx.strip():
                 parts.append(ss_ctx)
+        elif should_refresh_core and core_records:
+            core_lines = "\n".join(
+                f"- ({c.scope}) {_format_memory_for_prompt(c, now_ts=now_ts)}"
+                for c in core_records
+            )
+            parts.append(f"【核心长期档案（长对话定期防遗忘刷新）】\n{core_lines}")
 
         if hits:
             mem_lines = "\n".join(
@@ -2240,11 +2259,13 @@ class AnimaEngine:
                 if mood_line:
                     parts.append(mood_line)
 
+            # 前几轮与核心刷新轮带足风格规则定调，中段常规轮次收敛到 2 条降低历史累积开销
+            turn_style_cap = 4 if (effective_turn < 4 or should_refresh_core) else 2
             rules, samples = self.personas.select_style_and_samples(
                 persona=persona,
                 query=user_input,
-                turn_index=turn_index,
-                style_limit=min(4, self.config.style_limit),
+                turn_index=effective_turn,
+                style_limit=min(turn_style_cap, self.config.style_limit),
                 sample_base=3,
                 sample_min=1,
                 session_seed=cid or session_id,

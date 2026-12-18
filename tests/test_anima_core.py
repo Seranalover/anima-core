@@ -3736,6 +3736,89 @@ class AnimaCoreTests(unittest.TestCase):
         self.assertNotIn("window.confirm", html)
         self.assertNotIn("window.prompt", html)
 
+    def test_turn_context_periodic_core_refresh_and_style_decay(self) -> None:
+        self.engine.upsert_persona(
+            persona_id="neko-refresh",
+            display_name="小猫",
+            prompt_text="直率不客套",
+            user_callname="大木头",
+        )
+        for rule in (
+            "句尾只在开心得意时偶尔点缀喵字",
+            "称呼对方在木头与笨蛋之间切换",
+            "吐槽时多用游戏和极客类比喻",
+            "拒绝客服套话直接进入角色口吻",
+            "对方情绪低落时立刻收起尖刺软化语气",
+        ):
+            self.engine.personas.add_style_rule(
+                "neko-refresh",
+                rule,
+                channel="default",
+            )
+        self.engine.remember(
+            "版本发布和大节点收工时自检写日记，平时留白",
+            scope="persona",
+            persona_id="neko-refresh",
+            tier="core",
+            epistemic_type="agreement",
+        )
+        self.engine.remember(
+            "工作代码修改前先讨论拍板再动手",
+            scope="shared_work",
+            tier="core",
+            channel="work_protocol",
+            epistemic_type="agreement",
+        )
+        self.engine.switch_scenario("daily", "neko-refresh", conversation_id="conv-refresh")
+
+        # 1. 首轮（include_session_start=True）已通过 SessionStart 注入 core，不重复加刷新段；风格规则带 4 条
+        ctx0 = self.engine.build_turn_context(
+            "今天开干",
+            turn_index=0,
+            conversation_id="conv-refresh",
+            include_session_start=True,
+        )
+        self.assertIn("版本发布和大节点收工时自检写日记", ctx0)
+        self.assertNotIn("长对话定期防遗忘刷新", ctx0)
+        style_block_0 = ctx0.split("【习得风格约定】\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(len(style_block_0.splitlines()), 4)
+
+        # 2. 中段常规轮（turn_index=5）：不注入 core，风格规则收敛为 2 条以降低历史累积
+        ctx5 = self.engine.build_turn_context(
+            "随便聊聊",
+            turn_index=5,
+            conversation_id="conv-refresh",
+            include_session_start=False,
+        )
+        self.assertNotIn("长对话定期防遗忘刷新", ctx5)
+        self.assertNotIn("版本发布和大节点收工时自检写日记", ctx5)
+        style_block_5 = ctx5.split("【习得风格约定】\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(len(style_block_5.splitlines()), 2)
+
+        # 3. 到达间隔轮（turn_index=12）：自动刷新 core 核心档案，并恢复 4 条风格规则重新定调
+        ctx12 = self.engine.build_turn_context(
+            "收工啦",
+            turn_index=12,
+            conversation_id="conv-refresh",
+            include_session_start=False,
+        )
+        self.assertIn("【核心长期档案（长对话定期防遗忘刷新）】", ctx12)
+        self.assertIn("版本发布和大节点收工时自检写日记", ctx12)
+        style_block_12 = ctx12.split("【习得风格约定】\n", 1)[1].split("\n\n", 1)[0]
+        self.assertEqual(len(style_block_12.splitlines()), 4)
+
+        # 4. work 模式下核心刷新同样严格遵守通道隔离：只放行 work_protocol，绝不泄露 persona 私密 core
+        self.engine.switch_scenario("work", "neko-refresh", conversation_id="conv-refresh-work")
+        ctx_work_12 = self.engine.build_turn_context(
+            "继续排错",
+            turn_index=12,
+            conversation_id="conv-refresh-work",
+            include_session_start=False,
+        )
+        self.assertIn("【核心长期档案（长对话定期防遗忘刷新）】", ctx_work_12)
+        self.assertIn("工作代码修改前先讨论拍板再动手", ctx_work_12)
+        self.assertNotIn("版本发布和大节点收工时自检写日记", ctx_work_12)
+
 
 if __name__ == "__main__":
     unittest.main()

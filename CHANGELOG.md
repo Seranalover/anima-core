@@ -13,6 +13,7 @@
   - Polished Workbench UX across all 5 tabs (`workbench.html`, zh/en): upgraded the Experience Tier selector into 3 token/quota-annotated tier cards with a default-collapsed Advanced Parameters `<details>` drawer, translated raw Sleep Cycle readiness enum codes (`below_threshold`, `cooldown`, `locked`, `backlog`, `overnight`) into readable labels, softened primary labels while retaining technical identifiers in subtitles, and added conditional client-side pagination (`> 6` items) for `style_rules` and `corpus_pins`.
   - Hardened `distiller` prompt rules against promoting one-off turn commands into long-term requirements, tightened `dream_thought` TTL (default 2d, max 3d), and surfaced `dream_thought` memory IDs in session start prompts for easy `supersede_id` closure.
   - Added verbatim turn-quote guidance in `anima_save` `evidence` schema, host distillation cue, and `rules/AGENTS.md` to prevent fabricated quotes.
+  - Added periodic `core` memory refresh (every 12 turns) and mid-conversation `style_rules` cap decay (`4 -> 2` on routine turns, restoring `4` on refresh turns) in `build_turn_context` so hook-based hosts (e.g. Antigravity) avoid losing core memories after long-chat compression while reducing per-turn token accumulation.
 
 ## v0.4.0 (2026-12-18)
 
