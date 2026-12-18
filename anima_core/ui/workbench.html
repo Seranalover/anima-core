@@ -2185,6 +2185,10 @@
     window.addEventListener("message", (event) => {
       const msg = event.data;
       if (!msg || typeof msg !== "object") return;
+      if (msg.type === "anima-theme") {
+        applyHostContext({ theme: msg.theme });
+        return;
+      }
       if (msg.id !== undefined && state.pendingRpc.has(msg.id)) {
         const entry = state.pendingRpc.get(msg.id);
         state.pendingRpc.delete(msg.id);
@@ -2208,8 +2212,10 @@
     });
 
     async function initTransport() {
+      const params = new URLSearchParams(window.location.search);
+      const forceHttp = Boolean(params.get("embed")) || params.get("transport") === "http";
       const inFrame = window.parent && window.parent !== window;
-      if (inFrame) {
+      if (inFrame && !forceHttp) {
         try {
           const initRes = await Promise.race([
             sendPostMessageRpc("ui/initialize", {
@@ -4448,6 +4454,12 @@
     });
 
     (async function boot() {
+      try {
+        const qTheme = new URLSearchParams(window.location.search).get("theme");
+        if (qTheme === "dark" || qTheme === "light") {
+          applyHostContext({ theme: qTheme });
+        }
+      } catch (_err) {}
       applyStaticI18n();
       await initTransport();
       if (!state.dashboard) {

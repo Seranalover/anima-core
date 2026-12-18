@@ -1,14 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import vm from "node:vm";
 import { apply } from "../lib/index.js";
 
 function createMockCtx() {
   const sections = new Map();
   const contexts = new Map();
   const listeners = new Map();
+  const rpcHandlers = new Map();
   const logs = { info: [], warn: [], error: [] };
 
   const ctx = {
@@ -16,6 +19,14 @@ function createMockCtx() {
       info: (m) => logs.info.push(m),
       warn: (m) => logs.warn.push(m),
       error: (m) => logs.error.push(m),
+    },
+    connection: {
+      rpc: {
+        handle(channel, handler) {
+          rpcHandlers.set(channel, handler);
+          return () => rpcHandlers.delete(channel);
+        },
+      },
     },
     systemPrompt: {
       section(spec) {
@@ -29,6 +40,9 @@ function createMockCtx() {
     },
     effect(fn) {
       return fn();
+    },
+    inject(_deps, cb) {
+      return cb(ctx);
     },
     on(event, handler) {
       if (!listeners.has(event)) listeners.set(event, []);
@@ -45,23 +59,26 @@ function createMockCtx() {
     },
     sections,
     contexts,
+    rpcHandlers,
     logs,
   };
   return ctx;
 }
 
-test("anima-dsh-plugin provides defaultContract immediately, injects layered runtime, and handles session/disposed", async () => {
+test("anima-dsh-plugin provides defaultContract immediately, injects layered runtime, serves embedded workbench URL, and handles session/disposed", async () => {
   const tempDir = mkdtempSync(join(tmpdir(), "anima-dsh-test-"));
   const ctx = createMockCtx();
 
   apply(ctx, {
     dataDir: tempDir,
     readonlyLumeSync: false,
+    workbenchPort: 0,
   });
 
   try {
     assert.ok(ctx.sections.has("anima:persona"));
     assert.ok(ctx.contexts.has("anima:runtime"));
+    assert.ok(ctx.rpcHandlers.has("/anima-workbench"));
     assert.equal(ctx.sections.get("anima:persona").interpolate, false);
     assert.equal(ctx.contexts.get("anima:runtime").interpolate, false);
 
@@ -70,6 +87,59 @@ test("anima-dsh-plugin provides defaultContract immediately, injects layered run
       if (ctx.logs.info.some((m) => m.includes("stdio 桥接已就绪"))) break;
       await new Promise((r) => setTimeout(r, 100));
     }
+
+    // Verify dynamic workbench URL RPC and loopback iframe headers
+    const urlRes = await ctx.rpcHandlers.get("/anima-workbench")("getUrl");
+    assert.equal(urlRes.ok, true);
+    const wbUrl = urlRes.value?.url;
+    assert.match(wbUrl, /^http:\/\/127\.0\.0\.1:\d+$/);
+    const httpResp = await fetch(`${wbUrl}/?embed=dsh&theme=dark`);
+    assert.equal(httpResp.status, 200);
+    const csp = httpResp.headers.get("content-security-policy") || "";
+    assert.ok(csp.includes("frame-ancestors 'self' http://127.0.0.1:* http://localhost:* dsh-app:"));
+
+    // Verify client.js loads cleanly under DSH __ModuleLoader__ and registers main + sidebar.panellist slots
+    const clientCode = readFileSync(
+      resolve(dirname(fileURLToPath(import.meta.url)), "..", "lib", "client.js"),
+      "utf8"
+    );
+    let loadedMod = null;
+    const fakeWin = {
+      __ModuleLoader__: {
+        load({ id, factory }) {
+          assert.equal(id, "anima-dsh-plugin");
+          loadedMod = factory((dep) => {
+            assert.equal(dep, "react");
+            return { createElement: () => ({}), useState: (v) => [v, () => {}], useEffect: () => {}, useRef: () => ({ current: null }) };
+          });
+        },
+      },
+      getComputedStyle: () => ({ backgroundColor: "rgb(20, 20, 20)" }),
+    };
+    vm.runInNewContext(clientCode, {
+      window: fakeWin,
+      document: { documentElement: { lang: "zh-CN" }, body: null, querySelector: () => null },
+      navigator: { language: "zh-CN" },
+    });
+    assert.ok(loadedMod && typeof loadedMod.apply === "function");
+    const registeredSlots = [];
+    loadedMod.apply({
+      connection: { rpc: { call: async () => urlRes } },
+      slots: {
+        inject(name, fn) { return fn(); },
+        register(meta, comp) {
+          registeredSlots.push({ meta, comp });
+          return () => {};
+        },
+      },
+      effect(fn) { return fn(); },
+    });
+    assert.ok(registeredSlots.some((s) => s.meta.name === "main" && s.meta.key === "anima-workbench"));
+    assert.ok(
+      registeredSlots.some(
+        (s) => s.meta.name === "sidebar.panellist" && s.meta.id === "anima-workbench" && s.meta.label === "Anima Core"
+      )
+    );
 
     // Even before any user/message or warmContract(sid) completes, section() must synchronously return defaultContract
     const coldSid = "dsh-sess-cold";
@@ -126,6 +196,64 @@ test("anima-dsh-plugin provides defaultContract immediately, injects layered run
     ctx.emit("session/disposed", { id: coldSid });
     const afterDispose = ctx.sections.get("anima:persona").text(coldContext);
     assert.equal(afterDispose, immediateContract);
+  } finally {
+    ctx.emit("dispose");
+    await new Promise((r) => setTimeout(r, 100));
+    try {
+      rmSync(tempDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+    } catch {}
+  }
+});
+
+test("anima-dsh-plugin falls back to webServer.register when connection.rpc.handle throws", async () => {
+  const tempDir = mkdtempSync(join(tmpdir(), "anima-dsh-fallback-"));
+  const ctx = createMockCtx();
+  const routes = [];
+  ctx.connection.rpc.handle = () => {
+    throw new Error('cannot get property "webServer" without inject');
+  };
+  ctx.webServer = {
+    register(route) {
+      routes.push(route);
+      return () => {};
+    },
+  };
+
+  apply(ctx, {
+    dataDir: tempDir,
+    readonlyLumeSync: false,
+    workbenchPort: 0,
+  });
+
+  try {
+    for (let i = 0; i < 40; i++) {
+      if (ctx.logs.info.some((m) => m.includes("stdio 桥接已就绪"))) break;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.equal(routes.length, 1);
+    assert.equal(routes[0].path, "/anima-workbench");
+
+    const req = {
+      method: "POST",
+      url: "/anima-workbench/getUrl",
+      headers: { "content-type": "application/json" },
+      async *[Symbol.asyncIterator]() {
+        yield JSON.stringify({ type: "client-request", rpcId: "rpc-1", method: "getUrl", payload: {} });
+      },
+    };
+    let statusCode = 0;
+    let bodyText = "";
+    const res = {
+      writeHead(code) { statusCode = code; },
+      end(chunk) { bodyText = String(chunk || ""); },
+    };
+    await routes[0].handler(req, res);
+    assert.equal(statusCode, 200);
+    const parsed = JSON.parse(bodyText);
+    assert.equal(parsed.type, "server-response");
+    assert.equal(parsed.rpcId, "rpc-1");
+    assert.equal(parsed.result.ok, true);
+    assert.match(parsed.result.value.url, /^http:\/\/127\.0\.0\.1:\d+$/);
   } finally {
     ctx.emit("dispose");
     await new Promise((r) => setTimeout(r, 100));

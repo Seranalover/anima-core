@@ -30,6 +30,7 @@ export class BridgeClient {
     this.python = resolvePythonExecutable(this.root, options.pythonPath);
     this.dataDir = options.dataDir ? String(options.dataDir) : null;
     this.readonlyLumeSync = options.readonlyLumeSync ?? true;
+    this.workbenchPort = options.workbenchPort === undefined ? 8766 : options.workbenchPort;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.logger = options.logger ?? console;
 
@@ -51,6 +52,9 @@ export class BridgeClient {
     const args = ["-m", "anima_core.cli", "bridge"];
     if (this.readonlyLumeSync) args.push("--readonly-lume-sync");
     if (this.dataDir) args.push("--data-dir", this.dataDir);
+    if (this.workbenchPort !== null && this.workbenchPort !== false) {
+      args.push("--web-port", String(this.workbenchPort));
+    }
 
     const env = { ...process.env };
     const existingPyPath = env.PYTHONPATH ? `${this.root}${process.platform === "win32" ? ";" : ":"}${env.PYTHONPATH}` : this.root;

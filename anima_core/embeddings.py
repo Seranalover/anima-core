@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import Path
 from typing import Iterable
 
@@ -36,6 +37,7 @@ class LocalOnnxEmbedder:
 
     def __init__(self, config: AnimaConfig) -> None:
         self.config = config
+        self._lock = threading.RLock()
         self._session = None
         self._tokenizer = None
         self._input_names: set[str] = set()
@@ -84,42 +86,43 @@ class LocalOnnxEmbedder:
             return False
 
     def _lazy_load(self) -> bool:
-        if self._load_attempted:
+        with self._lock:
+            if self._load_attempted:
+                return self._available
+            self._load_attempted = True
+
+            if not self.config.embedding_enabled:
+                return False
+            if not self.ensure_model_files():
+                return False
+
+            try:
+                import onnxruntime as ort
+                from tokenizers import Tokenizer
+
+                opts = ort.SessionOptions()
+                opts.intra_op_num_threads = 2
+                opts.inter_op_num_threads = 1
+                opts.log_severity_level = 3
+
+                self._session = ort.InferenceSession(
+                    str(self.model_path),
+                    sess_options=opts,
+                    providers=["CPUExecutionProvider"],
+                )
+                self._input_names = {inp.name for inp in self._session.get_inputs()}
+
+                tok = Tokenizer.from_file(str(self.tokenizer_path))
+                tok.enable_truncation(max_length=512)
+                tok.enable_padding(pad_id=0, pad_token="[PAD]")
+                self._tokenizer = tok
+                self._available = True
+            except Exception as exc:
+                logger.warning("Failed to load ONNX embedding model, falling back to BM25: %s", exc)
+                self._session = None
+                self._tokenizer = None
+                self._available = False
             return self._available
-        self._load_attempted = True
-
-        if not self.config.embedding_enabled:
-            return False
-        if not self.ensure_model_files():
-            return False
-
-        try:
-            import onnxruntime as ort
-            from tokenizers import Tokenizer
-
-            opts = ort.SessionOptions()
-            opts.intra_op_num_threads = 2
-            opts.inter_op_num_threads = 1
-            opts.log_severity_level = 3
-
-            self._session = ort.InferenceSession(
-                str(self.model_path),
-                sess_options=opts,
-                providers=["CPUExecutionProvider"],
-            )
-            self._input_names = {inp.name for inp in self._session.get_inputs()}
-
-            tok = Tokenizer.from_file(str(self.tokenizer_path))
-            tok.enable_truncation(max_length=512)
-            tok.enable_padding(pad_id=0, pad_token="[PAD]")
-            self._tokenizer = tok
-            self._available = True
-        except Exception as exc:
-            logger.warning("Failed to load ONNX embedding model, falling back to BM25: %s", exc)
-            self._session = None
-            self._tokenizer = None
-            self._available = False
-        return self._available
 
     @property
     def available(self) -> bool:
@@ -136,21 +139,22 @@ class LocalOnnxEmbedder:
         assert self._tokenizer is not None and self._session is not None
         prefix = _resolve_query_prefix(self.config.embedding_repo)
         prepared = [(prefix + t) if (is_query and prefix) else t for t in text_list]
-        encodings = self._tokenizer.encode_batch(prepared)
+        with self._lock:
+            encodings = self._tokenizer.encode_batch(prepared)
 
-        input_ids = np.array([enc.ids for enc in encodings], dtype=np.int64)
-        attention_mask = np.array([enc.attention_mask for enc in encodings], dtype=np.int64)
+            input_ids = np.array([enc.ids for enc in encodings], dtype=np.int64)
+            attention_mask = np.array([enc.attention_mask for enc in encodings], dtype=np.int64)
 
-        feeds: dict[str, np.ndarray] = {}
-        if "input_ids" in self._input_names:
-            feeds["input_ids"] = input_ids
-        if "attention_mask" in self._input_names:
-            feeds["attention_mask"] = attention_mask
-        if "token_type_ids" in self._input_names:
-            feeds["token_type_ids"] = np.zeros_like(input_ids, dtype=np.int64)
+            feeds: dict[str, np.ndarray] = {}
+            if "input_ids" in self._input_names:
+                feeds["input_ids"] = input_ids
+            if "attention_mask" in self._input_names:
+                feeds["attention_mask"] = attention_mask
+            if "token_type_ids" in self._input_names:
+                feeds["token_type_ids"] = np.zeros_like(input_ids, dtype=np.int64)
 
-        outputs = self._session.run(None, feeds)
-        output_names = [out.name for out in self._session.get_outputs()]
+            outputs = self._session.run(None, feeds)
+            output_names = [out.name for out in self._session.get_outputs()]
 
         # 优先使用 sentence_embedding；否则取 last_hidden_state 的 CLS 向量（BGE 标准）
         if "sentence_embedding" in output_names:

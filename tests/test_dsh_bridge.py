@@ -23,27 +23,27 @@ class TestDshBridge(unittest.TestCase):
         self.lume_payload = {
             "tables": {
                 "custom_personas": {
-                    "draconia-malfoy": {
-                        "displayName": "德拉科妮娅",
-                        "description": "霍格沃茨纯血大小姐",
-                        "promptText": "我是德拉科妮娅·马尔福。",
+                    "demo-persona": {
+                        "displayName": "示例角色",
+                        "description": "测试用傲娇角色",
+                        "promptText": "我是示例角色。",
                         "corpus": [
-                            {"user": "你好", "assistant": "马尔福家从不欠人人情。"}
+                            {"user": "你好", "assistant": "哼，找我有什么事？"}
                         ],
                     }
                 },
                 "style_rules": {
-                    "draconia-malfoy": [{"rule": "说话带点傲娇架子，不用助手套话。"}]
+                    "demo-persona": [{"rule": "说话带点傲娇架子，不用助手套话。"}]
                 },
                 "memory_facts": {
-                    "draconia-malfoy": [{"text": "用户和她约定第一轮只读测试，不写回。"}]
+                    "demo-persona": [{"text": "用户和她约定第一轮只读测试，不写回。"}]
                 },
             }
         }
         self.lume_json.write_text(json.dumps(self.lume_payload, ensure_ascii=False), encoding="utf-8")
 
         self.engine = AnimaEngine(AnimaConfig(data_dir=self.data_dir))
-        self.engine.switch_scenario("daily", "draconia-malfoy", conversation_id="sess-1")
+        self.engine.switch_scenario("daily", "demo-persona", conversation_id="sess-1")
 
     def tearDown(self) -> None:
         self.engine.close()
@@ -67,7 +67,7 @@ class TestDshBridge(unittest.TestCase):
         self.assertTrue(c1["ok"])
         self.assertEqual(c1["result"]["contract"], c2["result"]["contract"])
         self.assertIn("〔说话人切换〕", c1["result"]["contract"])
-        self.assertIn("德拉科妮娅", c1["result"]["contract"])
+        self.assertIn("示例角色", c1["result"]["contract"])
 
         pf = server.handle_request(
             {
@@ -98,14 +98,14 @@ class TestDshBridge(unittest.TestCase):
         iso_dir = Path(self._tmp.name) / "deepseek_data"
         iso_dir.mkdir(parents=True, exist_ok=True)
         (iso_dir / "config.json").write_text(
-            json.dumps({"default_scenario": "daily", "default_persona": "draconia-malfoy"}),
+            json.dumps({"default_scenario": "daily", "default_persona": "demo-persona"}),
             encoding="utf-8",
         )
         cfg = AnimaConfig.load(iso_dir)
         self.assertEqual(cfg.data_dir, iso_dir)
         self.assertEqual(cfg.model_dir, iso_dir / "models" / "Xenova--bge-small-zh-v1.5")
         self.assertEqual(cfg.default_scenario, "daily")
-        self.assertEqual(cfg.default_persona, "draconia-malfoy")
+        self.assertEqual(cfg.default_persona, "demo-persona")
 
     def test_review_fixes_affect_dedup_timestamp_and_dsh_token_reduction(self) -> None:
         # 1. 第 1 条：平静无变化不注入【此刻心境】；quick_sense_turn 带具体触发事件
@@ -189,6 +189,55 @@ class TestDshBridge(unittest.TestCase):
         self.assertRegex(rt_t0, r"\d{4}-\d{2}-\d{2}（.*）")
         # 召回折掉同义近重复之一，且保留极性对比的拿铁两条
         self.assertFalse("他平时喜欢喝冰美式咖啡" in rt_t0 and "平时喜欢喝冰美式咖啡呀" in rt_t0)
+
+    def test_embedded_workbench_frame_headers_and_ephemeral_port_fallback(self) -> None:
+        import threading
+        import urllib.request
+        from anima_core.bridge import _start_embedded_workbench
+        from anima_core.web_ui import create_http_server
+
+        # 默认独立 Web UI 必须严格保持 SAMEORIGIN
+        srv_default = create_http_server(host="127.0.0.1", port=0, engine=self.engine)
+        threading.Thread(target=srv_default.serve_forever, daemon=True).start()
+        try:
+            p_def = srv_default.server_address[1]
+            with urllib.request.urlopen(f"http://127.0.0.1:{p_def}/", timeout=3) as resp:
+                self.assertEqual(resp.headers.get("X-Frame-Options"), "SAMEORIGIN")
+                self.assertIsNone(resp.headers.get("Content-Security-Policy"))
+        finally:
+            srv_default.shutdown()
+            srv_default.server_close()
+
+        # 用独占 socket 占用首选端口，验证 _start_embedded_workbench 自动回退到空闲端口并放行 loopback iframe
+        import socket
+
+        blocker = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            blocker.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        blocker.bind(("127.0.0.1", 0))
+        blocker.listen(1)
+        srv_emb = None
+        try:
+            busy_port = blocker.getsockname()[1]
+            srv_emb, web_url = _start_embedded_workbench(self.engine, busy_port)
+            self.assertIsNotNone(srv_emb)
+            self.assertIsNotNone(web_url)
+            assert web_url is not None
+            self.assertNotIn(f":{busy_port}", web_url)
+
+            with urllib.request.urlopen(f"{web_url}/?embed=dsh&theme=dark", timeout=3) as resp:
+                self.assertIsNone(resp.headers.get("X-Frame-Options"))
+                csp = resp.headers.get("Content-Security-Policy") or ""
+                self.assertIn("frame-ancestors 'self' http://127.0.0.1:* http://localhost:* dsh-app:", csp)
+                self.assertEqual(resp.headers.get("Cross-Origin-Resource-Policy"), "cross-origin")
+                body = resp.read().decode("utf-8")
+                self.assertIn('params.get("embed")', body)
+                self.assertIn("anima-theme", body)
+        finally:
+            if srv_emb is not None:
+                srv_emb.shutdown()
+                srv_emb.server_close()
+            blocker.close()
 
 
 if __name__ == "__main__":

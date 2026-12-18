@@ -1,4 +1,5 @@
 import { BridgeClient } from "./bridge-client.js";
+import { makeRpcRoute } from "./rpc-bridge.js";
 import { currentUserText, isUserAuthored, messageText, visibleText } from "./text.js";
 
 const DEFAULT_PERSONA_ORDER = 10000;
@@ -70,6 +71,7 @@ export function apply(ctx, config = {}) {
     animaCoreRoot: config.animaCoreRoot,
     dataDir: config.dataDir,
     readonlyLumeSync: config.readonlyLumeSync ?? true,
+    workbenchPort: config.workbenchPort === undefined ? 8766 : config.workbenchPort,
     logger: ctx.logger,
   });
 
@@ -81,6 +83,7 @@ export function apply(ctx, config = {}) {
 
   const sessions = new Map();
   let defaultContract = "";
+  let workbenchUrl = null;
 
   // Warm up bridge and fetch default contract fallback on startup (non-blocking)
   bridge
@@ -89,13 +92,74 @@ export function apply(ctx, config = {}) {
       if (typeof info?.default_contract === "string" && info.default_contract) {
         defaultContract = info.default_contract;
       }
+      if (typeof info?.web_url === "string" && info.web_url) {
+        workbenchUrl = info.web_url;
+      }
       ctx.logger?.info?.(
-        `anima-core: stdio 桥接已就绪 (v${info.version}, default=${info.default_scenario}/${info.default_persona})`
+        `anima-core: stdio 桥接已就绪 (v${info.version}, default=${info.default_scenario}/${info.default_persona}${workbenchUrl ? `, ui=${workbenchUrl}` : ""})`
       );
     })
     .catch((err) => {
       ctx.logger?.warn?.(`anima-core: stdio 桥接预热失败，将在首轮对话时重试: ${err?.message || err}`);
     });
+
+  // Expose optional RPC channel for the DSH browser client to fetch the actual workbench URL
+  ctx.inject?.(["connection", "webServer"], (webCtx) => {
+    const channel = "/anima-workbench";
+    const dispatch = async (endpoint) => {
+      if (endpoint === "getUrl") {
+        if (!workbenchUrl) {
+          const res = await bridge.request("get_workbench_url", {});
+          if (typeof res?.web_url === "string" && res.web_url) {
+            workbenchUrl = res.web_url;
+          }
+        }
+        if (workbenchUrl) {
+          return { ok: true, value: { url: workbenchUrl } };
+        }
+        return {
+          ok: false,
+          error: { code: "unavailable", message: "Workbench HTTP server is not running", details: {} },
+        };
+      }
+      return {
+        ok: false,
+        error: { code: "not-found", message: `Unknown endpoint: ${endpoint}`, details: {} },
+      };
+    };
+
+    try {
+      const rpc = webCtx.connection?.rpc;
+      if (rpc && typeof rpc.handle === "function") {
+        webCtx.effect(
+          () => rpc.handle(channel, dispatch, { authority: "trusted-host" }),
+          "anima.workbench-rpc"
+        );
+        webCtx.logger?.info?.(`anima-core: RPC 通道 ${channel} 已通过 connection.rpc.handle 注册`);
+        return;
+      }
+    } catch (err) {
+      webCtx.logger?.warn?.(
+        `anima-core: connection.rpc.handle(${channel}) 失败，尝试回退 webServer.register: ${err?.message || err}`
+      );
+    }
+
+    try {
+      const guard =
+        typeof webCtx.connection?.requestRejection === "function"
+          ? (req) => webCtx.connection.requestRejection(req)
+          : undefined;
+      webCtx.effect(
+        () => webCtx.webServer.register(makeRpcRoute(channel, dispatch, guard)),
+        "anima.workbench-rpc-fallback"
+      );
+      webCtx.logger?.info?.(`anima-core: RPC 通道 ${channel} 已通过 webServer.register 回退注册`);
+    } catch (fallbackErr) {
+      webCtx.logger?.error?.(
+        `anima-core: 注册 ${channel} RPC 失败（rpc.handle 与 webServer.register 均失败）: ${fallbackErr?.message || fallbackErr}`
+      );
+    }
+  });
 
   function getSession(sid) {
     let st = sessions.get(sid);

@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **Embedded Host Workbench & DSH Sidebar Panel (`anima_core/web_ui.py`, `anima_core/bridge.py`, `anima_core/cli.py`, `anima_core/ui/workbench.html`, `dsh-plugin/`)**:
+  - Added `--web-port` to `anima-core bridge` to co-host the Workbench HTTP server inside the persistent bridge process (with automatic ephemeral-port fallback if the preferred port is busy) and return `web_url` via `ping` / `get_workbench_url` for future host adapters (DSH, Codex, Claude Code).
+  - Added `allow_loopback_frame` flag to `create_http_server` (keeping `X-Frame-Options: SAMEORIGIN` by default for standalone `cli ui`, while allowing loopback `frame-ancestors` only when co-hosted for embedded panels) and added thread-safety `RLock` in `LocalOnnxEmbedder`.
+  - Updated `workbench.html` to support generic `?embed=<host>` / `?transport=http` (bypassing MCP App handshake), initial `?theme=dark|light`, and live `anima-theme` `postMessage` synchronization.
+  - Added `dsh-plugin/lib/client.js` (`main` + `sidebar.panellist` `Anima Core` entry) fetching the bridge's live `web_url` over `/anima-workbench` RPC (with `webServer.register` fallback for DSH Desktop 0.9.1 and default port `8766` to avoid colliding with Antigravity's `8765`) and syncing host theme changes via `MutationObserver`.
+
 ## v0.4.0 (2026-12-18)
 
 ### Added

@@ -54,6 +54,7 @@ def create_http_server(
     *,
     max_body_bytes: int = MAX_BODY_BYTES,
     allow_remote: bool = False,
+    allow_loopback_frame: bool = False,
 ) -> ThreadingHTTPServer:
     bind_host_norm = host.strip().lower()
     if not allow_remote and bind_host_norm not in _LOOPBACK_HOSTS:
@@ -117,8 +118,15 @@ def create_http_server(
                 self.send_header("Content-Length", str(len(html)))
                 self.send_header("Cache-Control", "no-store")
                 self.send_header("X-Content-Type-Options", "nosniff")
-                self.send_header("X-Frame-Options", "SAMEORIGIN")
-                self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+                if allow_loopback_frame:
+                    self.send_header(
+                        "Content-Security-Policy",
+                        "frame-ancestors 'self' http://127.0.0.1:* http://localhost:* dsh-app:",
+                    )
+                    self.send_header("Cross-Origin-Resource-Policy", "cross-origin")
+                else:
+                    self.send_header("X-Frame-Options", "SAMEORIGIN")
+                    self.send_header("Cross-Origin-Resource-Policy", "same-origin")
                 self.end_headers()
                 self.wfile.write(html)
                 return

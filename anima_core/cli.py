@@ -36,6 +36,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Read-only import missing personas/memories from ~/.dsh/storages/lume_persona_identity.json",
     )
+    bridge_parser.add_argument(
+        "--web-port",
+        type=int,
+        default=None,
+        help="Also serve the embedded Workbench web UI on this loopback port (0 = ephemeral)",
+    )
 
     args = parser.parse_args(argv)
     resolved_data_dir: Path | None = None
@@ -85,6 +91,7 @@ def main(argv: list[str] | None = None) -> int:
         return run_stdio_bridge(
             data_dir=resolved_data_dir,
             readonly_lume_sync=bool(args.readonly_lume_sync),
+            web_port=args.web_port,
         )
 
     return 1
