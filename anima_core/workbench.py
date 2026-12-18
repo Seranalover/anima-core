@@ -368,6 +368,48 @@ def handle_workbench_action(engine: AnimaEngine, action: str, payload: dict[str,
         save_config_fields(engine.config.data_dir, updates)
         return {"ok": True, "status": engine.status_summary()}
 
+    if action == "save_experience_config":
+        from .config import EXPERIENCE_PRESETS, save_config_fields
+
+        preset = str(args.get("preset") or "").strip().lower()
+        if preset:
+            if preset not in EXPERIENCE_PRESETS:
+                raise ValueError(f"Unsupported experience preset: {preset}")
+            src = EXPERIENCE_PRESETS[preset]
+            recall_limit = int(src["recall_limit"])
+            core_limit = int(src["core_limit"])
+            style_limit = int(src["style_limit"])
+            continuity_max_turns = int(src["continuity_max_turns"])
+            continuity_window_hours = float(src["continuity_window_hours"])
+            example_max_turns = int(src["example_max_turns"])
+        else:
+            recall_limit = max(1, min(20, int(args.get("recall_limit", engine.config.recall_limit))))
+            core_limit = max(1, min(15, int(args.get("core_limit", engine.config.core_limit))))
+            style_limit = max(1, min(15, int(args.get("style_limit", engine.config.style_limit))))
+            continuity_max_turns = max(0, min(10, int(args.get("continuity_max_turns", engine.config.continuity_max_turns))))
+            continuity_window_hours = max(
+                0.0, min(72.0, float(args.get("continuity_window_hours", engine.config.continuity_window_hours)))
+            )
+            example_max_turns = max(0, min(20, int(args.get("example_max_turns", engine.config.example_max_turns))))
+
+        updates = {
+            "recall_limit": recall_limit,
+            "core_limit": core_limit,
+            "style_limit": style_limit,
+            "continuity_max_turns": continuity_max_turns,
+            "continuity_window_hours": continuity_window_hours,
+            "example_max_turns": example_max_turns,
+        }
+        engine.config.recall_limit = recall_limit
+        engine.config.core_limit = core_limit
+        engine.config.style_limit = style_limit
+        engine.config.continuity_max_turns = continuity_max_turns
+        engine.config.continuity_window_hours = continuity_window_hours
+        engine.config.example_max_turns = example_max_turns
+
+        save_config_fields(engine.config.data_dir, updates)
+        return {"ok": True, "status": engine.status_summary()}
+
     if action == "recall_test":
         query = str(args.get("query") or "").strip()
         scenario = args.get("scenario") or None

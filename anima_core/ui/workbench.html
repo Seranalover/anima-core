@@ -134,6 +134,20 @@
       margin-bottom: 14px;
     }
 
+    .stats-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .stats-grid .card { margin-bottom: 0; }
+    @media (max-width: 920px) {
+      .stats-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 520px) {
+      .stats-grid { grid-template-columns: 1fr; }
+    }
+
     .grid-2 {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
@@ -737,6 +751,48 @@
         <div id="ov-sessions" class="muted" style="margin-top: 8px; font-size: 12px;"></div>
       </div>
 
+      <div class="stats-grid" id="ov-stats"></div>
+
+      <div class="card">
+        <div class="row" style="justify-content: space-between; align-items: center;">
+          <h3 style="margin: 0;" data-i18n="ov.expTitle">上下文厚度与体验档位</h3>
+          <span id="ov-exp-badge" class="pill" style="font-size: 12px;">balanced</span>
+        </div>
+        <div class="row" style="margin-top: 10px; gap: 8px; flex-wrap: wrap;">
+          <button type="button" class="exp-preset-btn" data-preset="eco" data-i18n="ov.expEco">省流轻装 (Eco)</button>
+          <button type="button" class="exp-preset-btn" data-preset="balanced" data-i18n="ov.expBalanced">均衡日常 (Balanced)</button>
+          <button type="button" class="exp-preset-btn" data-preset="immersive" data-i18n="ov.expImmersive">沉浸豪华 (Immersive)</button>
+          <button type="button" id="btn-save-exp" class="primary" style="margin-left: auto;" data-i18n="ov.expSave">保存体验设置</button>
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-top: 10px;">
+          <div style="display: flex; flex-direction: column; gap: 4px;">
+            <label for="ov-exp-recall" class="muted" style="font-size: 12px;" data-i18n="ov.expRecall">召回条数 (1-20)</label>
+            <input id="ov-exp-recall" type="number" min="1" max="20" step="1" style="width: 100%;" />
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 4px;">
+            <label for="ov-exp-core" class="muted" style="font-size: 12px;" data-i18n="ov.expCore">核心档案上限 (1-15)</label>
+            <input id="ov-exp-core" type="number" min="1" max="15" step="1" style="width: 100%;" />
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 4px;">
+            <label for="ov-exp-style" class="muted" style="font-size: 12px;" data-i18n="ov.expStyle">风格规则上限 (1-15)</label>
+            <input id="ov-exp-style" type="number" min="1" max="15" step="1" style="width: 100%;" />
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 4px;">
+            <label for="ov-exp-cont-turns" class="muted" style="font-size: 12px;" data-i18n="ov.expContTurns">跨窗口尾声轮数 (0-10)</label>
+            <input id="ov-exp-cont-turns" type="number" min="0" max="10" step="1" style="width: 100%;" />
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 4px;">
+            <label for="ov-exp-cont-hours" class="muted" style="font-size: 12px;" data-i18n="ov.expContHours">跨窗口衔接时效 (h)</label>
+            <input id="ov-exp-cont-hours" type="number" min="0" max="72" step="1" style="width: 100%;" />
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 4px;">
+            <label for="ov-exp-examples" class="muted" style="font-size: 12px;" data-i18n="ov.expExamples">口吻示例轮数 (0-20)</label>
+            <input id="ov-exp-examples" type="number" min="0" max="20" step="1" style="width: 100%;" />
+          </div>
+        </div>
+        <div class="muted" style="margin-top: 8px; font-size: 12px;" data-i18n="ov.expHint">点击档位立即切换并保存上下文厚度（不影响下方已配好的蒸馏 API Key）；追求极致沉浸可同时将下方蒸馏模式设为 host。</div>
+      </div>
+
       <div class="card">
         <h3 data-i18n="ov.distillTitle">记忆提取与蒸馏策略</h3>
         <div class="row">
@@ -792,8 +848,6 @@
         <div id="ov-dream-proposals" style="margin-top: 10px; display: flex; flex-direction: column; gap: 8px;"></div>
         <div class="muted" style="margin-top: 8px; font-size: 12px;" data-i18n="ov.dreamHint">说明：也支持 host 主模型做梦——达到条件时会在开场提示，或在聊天里随时让我直接整理；此按钮仅手动触发云端 API 批处理。</div>
       </div>
-
-      <div class="grid-3" id="ov-stats"></div>
 
       <div class="card">
         <h3 data-i18n="ov.runtimeTitle">运行时信息与维护</h3>
@@ -1326,6 +1380,20 @@
         "ov.distillPresetApplied": "已填入 {name} 预设，确认后请点「保存蒸馏设置」",
         "ov.distillKeyCleared": "已清除保存的 API Key",
         "ov.distillSaved": "蒸馏设置已保存：{mode}",
+        "ov.expTitle": "上下文厚度与体验档位",
+        "ov.expEco": "省流轻装 (Eco)",
+        "ov.expBalanced": "均衡日常 (Balanced)",
+        "ov.expImmersive": "沉浸豪华 (Immersive)",
+        "ov.expCustom": "自定义 (Custom)",
+        "ov.expSave": "保存体验设置",
+        "ov.expRecall": "召回条数 (1-20)",
+        "ov.expCore": "核心档案上限 (1-15)",
+        "ov.expStyle": "风格规则上限 (1-15)",
+        "ov.expContTurns": "跨窗口尾声轮数 (0-10)",
+        "ov.expContHours": "跨窗口衔接时效 (h)",
+        "ov.expExamples": "口吻示例轮数 (0-20)",
+        "ov.expHint": "点击档位立即切换并保存上下文厚度（不影响下方已配好的蒸馏 API Key）；追求极致沉浸可同时将下方蒸馏模式设为 host。",
+        "ov.expSaved": "体验档位已保存：{preset}",
         "ov.dreamTitle": "梦境整理与待拍板 (Sleep Cycle)",
         "ov.dreamRun": "立即做梦 (API)",
         "ov.dreamSummary": "待消化碎片：{count} 条 · 待拍板提案：{pending} 条 · 就绪状态：{state}",
@@ -1360,6 +1428,8 @@
         "ov.statOnnxUncached": "未缓存",
         "ov.statOnnxEnabled": "512维混合检索启用",
         "ov.statOnnxBm25": "仅 BM25",
+        "ov.statStrategy": "当前档位 / 蒸馏",
+        "ov.statStrategySub": "蒸馏：{distill} · 召回：{recall}",
         "mem.recallTitle": "混合召回测试（BM25 + ONNX 语义向量 RRF）",
         "mem.recallPlaceholder": "输入测试句子，如：他在学什么游戏引擎 / 我们之间的约定",
         "mem.recallFollowSc": "跟随当前场景",
@@ -1666,6 +1736,20 @@
         "ov.distillPresetApplied": "Applied {name} preset. Click Save to persist.",
         "ov.distillKeyCleared": "Saved API Key cleared.",
         "ov.distillSaved": "Distill settings saved: {mode}",
+        "ov.expTitle": "Context Depth & Experience Tier",
+        "ov.expEco": "Eco (Low Token)",
+        "ov.expBalanced": "Balanced (Default)",
+        "ov.expImmersive": "Immersive (Rich Context)",
+        "ov.expCustom": "Custom",
+        "ov.expSave": "Save Experience",
+        "ov.expRecall": "Recall Limit (1-20)",
+        "ov.expCore": "Core Limit (1-15)",
+        "ov.expStyle": "Style Limit (1-15)",
+        "ov.expContTurns": "Continuity Turns (0-10)",
+        "ov.expContHours": "Continuity Window (h)",
+        "ov.expExamples": "Example Turns (0-20)",
+        "ov.expHint": "Switching a tier immediately saves context depth without touching your saved distillation API key. Pair Immersive with host distillation for maximum depth.",
+        "ov.expSaved": "Experience tier saved: {preset}",
         "ov.dreamTitle": "Sleep Cycle & Pending Proposals",
         "ov.dreamRun": "Run Sleep Cycle (API)",
         "ov.dreamSummary": "Unprocessed episodic: {count} · Pending proposals: {pending} · Readiness: {state}",
@@ -1700,6 +1784,8 @@
         "ov.statOnnxUncached": "Not cached",
         "ov.statOnnxEnabled": "512-dim hybrid recall active",
         "ov.statOnnxBm25": "BM25 only",
+        "ov.statStrategy": "Tier / Distillation",
+        "ov.statStrategySub": "Distill: {distill} · Recall: {recall}",
         "mem.recallTitle": "Hybrid Recall Test (BM25 + ONNX Semantic Vector RRF)",
         "mem.recallPlaceholder": "Enter test query, e.g. what game engine are they learning / our agreement",
         "mem.recallFollowSc": "Follow current scenario",
@@ -2372,6 +2458,7 @@
       keyInput.value = "";
       keyInput.placeholder = dst.has_api_key ? t("ov.distillKeyKeepPh") : t("ov.distillKeyPh");
       syncDistillEndpointVisibility();
+      renderExperiencePanel(st.experience || {});
       renderDreamPanel(st.dream || {});
 
       const mc = st.memory_counts || {};
@@ -2380,6 +2467,13 @@
       statsEl.innerHTML = "";
       const dc = st.diary_counts || {};
       const totalDiaries = Object.values(dc).reduce((a, b) => a + b, 0);
+      const exp = st.experience || {};
+      const expShortMap = {
+        eco: t("ov.expEco").replace(/\s*\(.*\)/, ""),
+        balanced: t("ov.expBalanced").replace(/\s*\(.*\)/, ""),
+        immersive: t("ov.expImmersive").replace(/\s*\(.*\)/, ""),
+        custom: t("ov.expCustom").replace(/\s*\(.*\)/, ""),
+      };
       const cards = [
         [t("ov.statTotalMem"), totalActive, t("ov.statTotalMemSub")],
         [t("ov.statPersonaMem"), mc.persona || 0, t("ov.statPersonaMemSub")],
@@ -2391,6 +2485,11 @@
           t("ov.statOnnx"),
           st.embedding_model_cached ? t("ov.statOnnxReady") : t("ov.statOnnxUncached"),
           st.embedding_enabled ? t("ov.statOnnxEnabled") : t("ov.statOnnxBm25"),
+        ],
+        [
+          t("ov.statStrategy"),
+          expShortMap[exp.preset || "balanced"] || exp.preset || "balanced",
+          t("ov.statStrategySub", { distill: dst.mode || "auto", recall: exp.recall_limit ?? 5 }),
         ],
       ];
       for (const [title, val, sub] of cards) {
@@ -3615,6 +3714,54 @@
           distill_api_key,
         });
         showToast(t("ov.distillSaved", { mode: distill_mode }));
+        await refreshDashboard();
+      } catch (e) { showToast(e.message, true); }
+    };
+
+    function renderExperiencePanel(exp) {
+      const preset = exp.preset || "balanced";
+      const labelMap = {
+        eco: t("ov.expEco"),
+        balanced: t("ov.expBalanced"),
+        immersive: t("ov.expImmersive"),
+        custom: t("ov.expCustom"),
+      };
+      const badge = document.getElementById("ov-exp-badge");
+      if (badge) badge.textContent = labelMap[preset] || preset;
+      document.getElementById("ov-exp-recall").value = exp.recall_limit ?? 5;
+      document.getElementById("ov-exp-core").value = exp.core_limit ?? 4;
+      document.getElementById("ov-exp-style").value = exp.style_limit ?? 6;
+      document.getElementById("ov-exp-cont-turns").value = exp.continuity_max_turns ?? 2;
+      document.getElementById("ov-exp-cont-hours").value = exp.continuity_window_hours ?? 12;
+      document.getElementById("ov-exp-examples").value = exp.example_max_turns ?? 2;
+      document.querySelectorAll(".exp-preset-btn").forEach((btn) => {
+        btn.classList.toggle("primary", btn.dataset.preset === preset);
+      });
+    }
+
+    document.querySelectorAll(".exp-preset-btn").forEach((btn) => {
+      btn.onclick = async () => {
+        const preset = btn.dataset.preset;
+        try {
+          await callAction("save_experience_config", { preset });
+          showToast(t("ov.expSaved", { preset }));
+          await refreshDashboard();
+        } catch (e) { showToast(e.message, true); }
+      };
+    });
+
+    document.getElementById("btn-save-exp").onclick = async () => {
+      try {
+        const res = await callAction("save_experience_config", {
+          recall_limit: Number(document.getElementById("ov-exp-recall").value),
+          core_limit: Number(document.getElementById("ov-exp-core").value),
+          style_limit: Number(document.getElementById("ov-exp-style").value),
+          continuity_max_turns: Number(document.getElementById("ov-exp-cont-turns").value),
+          continuity_window_hours: Number(document.getElementById("ov-exp-cont-hours").value),
+          example_max_turns: Number(document.getElementById("ov-exp-examples").value),
+        });
+        const nextPreset = res?.status?.experience?.preset || "custom";
+        showToast(t("ov.expSaved", { preset: nextPreset }));
         await refreshDashboard();
       } catch (e) { showToast(e.message, true); }
     };

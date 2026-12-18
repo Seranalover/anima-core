@@ -15,7 +15,7 @@ from typing import Any
 import numpy as np
 
 from .affect import AffectEngine, AffectSnapshot
-from .config import AnimaConfig
+from .config import AnimaConfig, detect_experience_preset
 from .diary import DiaryManager
 from .distiller import (
     DistillEndpoint,
@@ -1898,8 +1898,10 @@ class AnimaEngine:
             if len(thoughts) >= 2:
                 break
         if thoughts:
-            t_lines = "\n".join(f"- [{m.scope}] {m.text}" for m in thoughts)
-            sections.append(f"【近期留下的念头（短期挂念，过期自动失效）】\n{t_lines}")
+            t_lines = "\n".join(f"- [{m.id} | {m.scope}] {m.text}" for m in thoughts)
+            sections.append(
+                f"【近期留下的念头（短期挂念，过期自动失效；若已完成可调 anima_save(supersede_id=...) 销账）】\n{t_lines}"
+            )
 
         dream_ctx = self.get_dream_context(conversation_id=cid, now=now_ts, include_details=False)
         pending_props = dream_ctx["pending_proposals"]
@@ -2078,11 +2080,12 @@ class AnimaEngine:
             )
             if rules:
                 parts.append("【习得风格约定】\n" + "\n".join(f"- {r}" for r in rules))
-            if sc != "work" and samples and turn_index <= 1:
+            if sc != "work" and samples and turn_index < max(0, int(self.config.example_max_turns)):
                 spk_label = persona.user_callname.strip() or "用户"
+                sample_cap = 3 if int(self.config.example_max_turns) >= 5 else 2
                 sample_str = "\n".join(
                     f"{spk_label}: {s.get('user', '')}\n回复: {s.get('assistant', '')}"
-                    for s in samples[:2]
+                    for s in samples[:sample_cap]
                     if s.get("assistant")
                 )
                 if sample_str:
@@ -2249,11 +2252,12 @@ class AnimaEngine:
             )
             if rules:
                 parts.append("【习得风格约定】\n" + "\n".join(f"- {r}" for r in rules))
-            if sc != "work" and samples and turn_index <= 3:
+            if sc != "work" and samples and turn_index < max(0, int(self.config.example_max_turns)):
                 spk_label = persona.user_callname.strip() or "用户"
+                sample_cap = 3 if int(self.config.example_max_turns) >= 5 else 2
                 sample_str = "\n".join(
                     f"{spk_label}: {s.get('user', '')}\n回复: {s.get('assistant', '')}"
-                    for s in samples[:2]
+                    for s in samples[:sample_cap]
                     if s.get("assistant")
                 )
                 if sample_str:
@@ -3249,6 +3253,15 @@ class AnimaEngine:
                 "model": self.config.distill_model,
                 "has_api_key": bool((self.config.distill_api_key or "").strip()),
                 "auto_capture_memories": self.config.auto_capture_memories,
+            },
+            "experience": {
+                "preset": detect_experience_preset(self.config),
+                "recall_limit": int(self.config.recall_limit),
+                "core_limit": int(self.config.core_limit),
+                "style_limit": int(self.config.style_limit),
+                "continuity_max_turns": int(self.config.continuity_max_turns),
+                "continuity_window_hours": float(self.config.continuity_window_hours),
+                "example_max_turns": int(self.config.example_max_turns),
             },
             "dream": self.get_dream_context(conversation_id=cid, include_details=False),
             "affect": snap.to_dict() if snap else None,

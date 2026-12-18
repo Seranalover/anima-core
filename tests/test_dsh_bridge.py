@@ -239,6 +239,66 @@ class TestDshBridge(unittest.TestCase):
                 srv_emb.server_close()
             blocker.close()
 
+    def test_experience_presets_and_thought_closure_guards(self) -> None:
+        from anima_core.distiller import build_distill_prompts
+        from anima_core.dreamer import DREAM_THOUGHT_TAG, parse_dream_plan
+        from anima_core.workbench import handle_workbench_action
+
+        # 1. 预设切换与持久化（不影响 distill_api_key）
+        self.engine.config.distill_api_key = "sk-keep-me"
+        r_eco = handle_workbench_action(self.engine, "save_experience_config", {"preset": "eco"})
+        self.assertTrue(r_eco["ok"])
+        self.assertEqual(r_eco["status"]["experience"]["preset"], "eco")
+        self.assertEqual(r_eco["status"]["experience"]["recall_limit"], 3)
+        self.assertEqual(self.engine.config.distill_api_key, "sk-keep-me")
+
+        r_imm = handle_workbench_action(self.engine, "save_experience_config", {"preset": "immersive"})
+        self.assertEqual(r_imm["status"]["experience"]["preset"], "immersive")
+        self.assertEqual(r_imm["status"]["experience"]["recall_limit"], 10)
+        self.assertEqual(r_imm["status"]["experience"]["example_max_turns"], 6)
+
+        reloaded = AnimaConfig.load(self.data_dir)
+        self.assertEqual(reloaded.recall_limit, 10)
+        self.assertEqual(reloaded.example_max_turns, 6)
+
+        r_custom = handle_workbench_action(
+            self.engine,
+            "save_experience_config",
+            {"recall_limit": 7, "core_limit": 5, "style_limit": 7, "continuity_max_turns": 3, "continuity_window_hours": 18, "example_max_turns": 4},
+        )
+        self.assertEqual(r_custom["status"]["experience"]["preset"], "custom")
+
+        # 2. dream_thought TTL 上限收紧至 3 天，且注入包含 mem_id 便于销账
+        plan = parse_dream_plan('{"thoughts":[{"scope":"persona","text":"下次确认一下结果","ttl_days":14}]}')
+        self.assertIsNotNone(plan)
+        assert plan is not None
+        self.assertLessEqual(plan.thoughts[0].ttl_days, 3.0)
+
+        self.engine.upsert_persona(persona_id="thought-p", display_name="测试", prompt_text="测试")
+        self.engine.switch_scenario("daily", "thought-p", conversation_id="th-sess")
+        th_rec, _ = self.engine.remember(
+            "记得核对一下压测报告",
+            scope="persona",
+            persona_id="thought-p",
+            tier="temporary",
+            tags=[DREAM_THOUGHT_TAG],
+            epistemic_type="inference",
+            ttl_days=2.0,
+        )
+        ss = self.engine.build_session_start_context(conversation_id="th-sess")
+        self.assertIn(th_rec.id, ss)
+        self.assertIn("supersede_id", ss)
+
+        # 3. distiller prompt 明确拦截当轮一次性指令
+        sys_p, _ = build_distill_prompts(
+            user_input="先测一下 LM Studio 的效果",
+            assistant_output="好，我来测",
+            scenario="daily",
+            user_callname="用户",
+            existing_memories=[],
+        )
+        self.assertIn("当轮一次性指令", sys_p)
+
 
 if __name__ == "__main__":
     unittest.main()

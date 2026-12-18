@@ -22,6 +22,33 @@ DEFAULT_DATA_DIR = _resolve_default_data_dir()
 DEFAULT_EMBEDDING_REPO = "Xenova/bge-small-zh-v1.5"
 DEFAULT_EMBEDDING_FILE = "onnx/model_quantized.onnx"
 
+EXPERIENCE_PRESETS: dict[str, dict[str, int | float]] = {
+    "eco": {
+        "recall_limit": 3,
+        "core_limit": 3,
+        "style_limit": 4,
+        "continuity_max_turns": 1,
+        "continuity_window_hours": 6.0,
+        "example_max_turns": 1,
+    },
+    "balanced": {
+        "recall_limit": 5,
+        "core_limit": 4,
+        "style_limit": 6,
+        "continuity_max_turns": 2,
+        "continuity_window_hours": 12.0,
+        "example_max_turns": 2,
+    },
+    "immersive": {
+        "recall_limit": 10,
+        "core_limit": 6,
+        "style_limit": 10,
+        "continuity_max_turns": 4,
+        "continuity_window_hours": 24.0,
+        "example_max_turns": 6,
+    },
+}
+
 
 @dataclass
 class AnimaConfig:
@@ -70,6 +97,7 @@ class AnimaConfig:
     continuity_window_hours: float = 12.0
     continuity_max_turns: int = 2
     continuity_diary_hours: float = 24.0
+    example_max_turns: int = 2
 
     def __post_init__(self) -> None:
         self.data_dir = Path(self.data_dir)
@@ -117,12 +145,28 @@ class AnimaConfig:
                     "continuity_window_hours",
                     "continuity_max_turns",
                     "continuity_diary_hours",
+                    "example_max_turns",
                 ):
                     if key in raw:
                         kwargs[key] = raw[key]
             except Exception:
                 pass
         return cls(**kwargs)
+
+
+def detect_experience_preset(cfg: AnimaConfig) -> str:
+    """识别当前配置匹配的体验档位（eco | balanced | immersive | custom）。"""
+    for name, vals in EXPERIENCE_PRESETS.items():
+        if (
+            int(cfg.recall_limit) == int(vals["recall_limit"])
+            and int(cfg.core_limit) == int(vals["core_limit"])
+            and int(cfg.style_limit) == int(vals["style_limit"])
+            and int(cfg.continuity_max_turns) == int(vals["continuity_max_turns"])
+            and abs(float(cfg.continuity_window_hours) - float(vals["continuity_window_hours"])) < 1e-6
+            and int(cfg.example_max_turns) == int(vals["example_max_turns"])
+        ):
+            return name
+    return "custom"
 
 
 def save_config_fields(data_dir: Path, updates: dict) -> dict:

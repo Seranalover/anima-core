@@ -66,7 +66,7 @@ class DreamProposalItem:
 class DreamThoughtItem:
     scope: str
     text: str
-    ttl_days: float = 3.0
+    ttl_days: float = 2.0
 
 
 @dataclass(frozen=True)
@@ -318,7 +318,7 @@ def parse_dream_plan(raw_or_dict: str | dict[str, Any]) -> DreamPlan:
         if scope not in ("shared_user", "shared_work", "persona"):
             scope = "persona"
         try:
-            ttl = max(1.0, min(7.0, float(item.get("ttl_days", 3.0))))
+            ttl = max(1.0, min(3.0, float(item.get("ttl_days", 2.0))))
         except Exception:
             ttl = 3.0
         thoughts.append(DreamThoughtItem(scope=scope, text=text, ttl_days=ttl))

@@ -8,6 +8,10 @@
   - Added `allow_loopback_frame` flag to `create_http_server` (keeping `X-Frame-Options: SAMEORIGIN` by default for standalone `cli ui`, while allowing loopback `frame-ancestors` only when co-hosted for embedded panels) and added thread-safety `RLock` in `LocalOnnxEmbedder`.
   - Updated `workbench.html` to support generic `?embed=<host>` / `?transport=http` (bypassing MCP App handshake), initial `?theme=dark|light`, and live `anima-theme` `postMessage` synchronization.
   - Added `dsh-plugin/lib/client.js` (`main` + `sidebar.panellist` `Anima Core` entry) fetching the bridge's live `web_url` over `/anima-workbench` RPC (with `webServer.register` fallback for DSH Desktop 0.9.1 and default port `8766` to avoid colliding with Antigravity's `8765`) and syncing host theme changes via `MutationObserver`.
+- **Experience Depth Presets & Memory Hygiene (`anima_core/config.py`, `anima_core/engine.py`, `anima_core/workbench.py`, `anima_core/ui/workbench.html`, `anima_core/distiller.py`, `anima_core/dreamer.py`)**:
+  - Added one-click Context Depth & Experience Tier presets (`eco` / `balanced` / `immersive` / `custom`) and configurable `example_max_turns` in the Workbench Overview tab (`save_experience_config`) without disturbing saved distillation credentials, and moved the Overview stats into a symmetrical 4×2 dashboard grid directly beneath the Scenario & Persona card.
+  - Hardened `distiller` prompt rules against promoting one-off turn commands into long-term requirements, tightened `dream_thought` TTL (default 2d, max 3d), and surfaced `dream_thought` memory IDs in session start prompts for easy `supersede_id` closure.
+  - Added verbatim turn-quote guidance in `anima_save` `evidence` schema, host distillation cue, and `rules/AGENTS.md` to prevent fabricated quotes.
 
 ## v0.4.0 (2026-12-18)
 
