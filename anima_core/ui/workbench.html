@@ -148,6 +148,68 @@
       .stats-grid { grid-template-columns: 1fr; }
     }
 
+    .exp-tier-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+      margin-top: 10px;
+    }
+    @media (max-width: 720px) {
+      .exp-tier-grid { grid-template-columns: 1fr; }
+    }
+    .exp-preset-btn {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 3px;
+      text-align: left;
+      padding: 10px 12px;
+      border-radius: 8px;
+      line-height: 1.35;
+    }
+    .exp-preset-btn .exp-tier-name {
+      font-size: 13px;
+      font-weight: 600;
+    }
+    .exp-preset-btn .exp-tier-desc {
+      font-size: 11.5px;
+      color: var(--fg-2);
+      font-weight: 400;
+    }
+    .exp-preset-btn.primary .exp-tier-desc {
+      color: rgba(255, 255, 255, 0.88);
+    }
+
+    .advanced-fold {
+      margin-top: 10px;
+      border: 1px dashed var(--bd-1);
+      border-radius: 8px;
+      padding: 8px 10px;
+      background: var(--bg-1);
+    }
+    .advanced-fold > summary {
+      cursor: pointer;
+      font-size: 12px;
+      color: var(--fg-2);
+      user-select: none;
+      list-style: none;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .advanced-fold > summary::-webkit-details-marker { display: none; }
+    .advanced-fold > summary::before {
+      content: "▸";
+      display: inline-block;
+      transition: transform 0.15s ease;
+    }
+    .advanced-fold[open] > summary::before {
+      transform: rotate(90deg);
+    }
+    .advanced-fold > summary:hover {
+      color: var(--fg-1);
+    }
+
     .grid-2 {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
@@ -755,42 +817,56 @@
 
       <div class="card">
         <div class="row" style="justify-content: space-between; align-items: center;">
-          <h3 style="margin: 0;" data-i18n="ov.expTitle">上下文厚度与体验档位</h3>
+          <h3 style="margin: 0;" data-i18n="ov.expTitle">记忆深度与体验档位</h3>
           <span id="ov-exp-badge" class="pill" style="font-size: 12px;">balanced</span>
         </div>
-        <div class="row" style="margin-top: 10px; gap: 8px; flex-wrap: wrap;">
-          <button type="button" class="exp-preset-btn" data-preset="eco" data-i18n="ov.expEco">省流轻装 (Eco)</button>
-          <button type="button" class="exp-preset-btn" data-preset="balanced" data-i18n="ov.expBalanced">均衡日常 (Balanced)</button>
-          <button type="button" class="exp-preset-btn" data-preset="immersive" data-i18n="ov.expImmersive">沉浸豪华 (Immersive)</button>
-          <button type="button" id="btn-save-exp" class="primary" style="margin-left: auto;" data-i18n="ov.expSave">保存体验设置</button>
+        <div class="exp-tier-grid">
+          <button type="button" class="exp-preset-btn" data-preset="eco">
+            <span class="exp-tier-name" data-i18n="ov.expEco">省流轻装 (Eco)</span>
+            <span class="exp-tier-desc" data-i18n="ov.expEcoDesc">极低 Token 消耗 · 适合省额度与超长对话</span>
+          </button>
+          <button type="button" class="exp-preset-btn" data-preset="balanced">
+            <span class="exp-tier-name" data-i18n="ov.expBalanced">均衡日常 (Balanced)</span>
+            <span class="exp-tier-desc" data-i18n="ov.expBalancedDesc">适中 Token 消耗 · 记忆厚度与开销均衡（推荐）</span>
+          </button>
+          <button type="button" class="exp-preset-btn" data-preset="immersive">
+            <span class="exp-tier-name" data-i18n="ov.expImmersive">沉浸豪华 (Immersive)</span>
+            <span class="exp-tier-desc" data-i18n="ov.expImmersiveDesc">较高 Token 消耗 · 满血记忆、口吻与跨窗衔接</span>
+          </button>
         </div>
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-top: 10px;">
-          <div style="display: flex; flex-direction: column; gap: 4px;">
-            <label for="ov-exp-recall" class="muted" style="font-size: 12px;" data-i18n="ov.expRecall">召回条数 (1-20)</label>
-            <input id="ov-exp-recall" type="number" min="1" max="20" step="1" style="width: 100%;" />
+        <div class="muted" style="margin-top: 8px; font-size: 12px;" data-i18n="ov.expHint">点击档位立即切换并保存（不影响已配好的蒸馏 API Key）；不差额度、追求极致沉浸时可顺手将下方蒸馏模式设为「主模型直记 (host)」。</div>
+        <details class="advanced-fold" id="ov-exp-advanced">
+          <summary data-i18n="ov.expAdvanced">高级参数微调（召回条数 / 核心档案 / 风格上限 / 跨窗衔接等）</summary>
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-top: 10px;">
+            <div style="display: flex; flex-direction: column; gap: 4px;">
+              <label for="ov-exp-recall" class="muted" style="font-size: 12px;" data-i18n="ov.expRecall">召回条数 (1-20)</label>
+              <input id="ov-exp-recall" type="number" min="1" max="20" step="1" style="width: 100%;" />
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 4px;">
+              <label for="ov-exp-core" class="muted" style="font-size: 12px;" data-i18n="ov.expCore">核心档案上限 (1-15)</label>
+              <input id="ov-exp-core" type="number" min="1" max="15" step="1" style="width: 100%;" />
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 4px;">
+              <label for="ov-exp-style" class="muted" style="font-size: 12px;" data-i18n="ov.expStyle">风格规则上限 (1-15)</label>
+              <input id="ov-exp-style" type="number" min="1" max="15" step="1" style="width: 100%;" />
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 4px;">
+              <label for="ov-exp-cont-turns" class="muted" style="font-size: 12px;" data-i18n="ov.expContTurns">跨窗口尾声轮数 (0-10)</label>
+              <input id="ov-exp-cont-turns" type="number" min="0" max="10" step="1" style="width: 100%;" />
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 4px;">
+              <label for="ov-exp-cont-hours" class="muted" style="font-size: 12px;" data-i18n="ov.expContHours">跨窗口衔接时效 (h)</label>
+              <input id="ov-exp-cont-hours" type="number" min="0" max="72" step="1" style="width: 100%;" />
+            </div>
+            <div style="display: flex; flex-direction: column; gap: 4px;">
+              <label for="ov-exp-examples" class="muted" style="font-size: 12px;" data-i18n="ov.expExamples">口吻示例轮数 (0-20)</label>
+              <input id="ov-exp-examples" type="number" min="0" max="20" step="1" style="width: 100%;" />
+            </div>
           </div>
-          <div style="display: flex; flex-direction: column; gap: 4px;">
-            <label for="ov-exp-core" class="muted" style="font-size: 12px;" data-i18n="ov.expCore">核心档案上限 (1-15)</label>
-            <input id="ov-exp-core" type="number" min="1" max="15" step="1" style="width: 100%;" />
+          <div class="row" style="justify-content: flex-end; margin-top: 10px;">
+            <button type="button" id="btn-save-exp" class="primary" data-i18n="ov.expSave">保存自定义参数</button>
           </div>
-          <div style="display: flex; flex-direction: column; gap: 4px;">
-            <label for="ov-exp-style" class="muted" style="font-size: 12px;" data-i18n="ov.expStyle">风格规则上限 (1-15)</label>
-            <input id="ov-exp-style" type="number" min="1" max="15" step="1" style="width: 100%;" />
-          </div>
-          <div style="display: flex; flex-direction: column; gap: 4px;">
-            <label for="ov-exp-cont-turns" class="muted" style="font-size: 12px;" data-i18n="ov.expContTurns">跨窗口尾声轮数 (0-10)</label>
-            <input id="ov-exp-cont-turns" type="number" min="0" max="10" step="1" style="width: 100%;" />
-          </div>
-          <div style="display: flex; flex-direction: column; gap: 4px;">
-            <label for="ov-exp-cont-hours" class="muted" style="font-size: 12px;" data-i18n="ov.expContHours">跨窗口衔接时效 (h)</label>
-            <input id="ov-exp-cont-hours" type="number" min="0" max="72" step="1" style="width: 100%;" />
-          </div>
-          <div style="display: flex; flex-direction: column; gap: 4px;">
-            <label for="ov-exp-examples" class="muted" style="font-size: 12px;" data-i18n="ov.expExamples">口吻示例轮数 (0-20)</label>
-            <input id="ov-exp-examples" type="number" min="0" max="20" step="1" style="width: 100%;" />
-          </div>
-        </div>
-        <div class="muted" style="margin-top: 8px; font-size: 12px;" data-i18n="ov.expHint">点击档位立即切换并保存上下文厚度（不影响下方已配好的蒸馏 API Key）；追求极致沉浸可同时将下方蒸馏模式设为 host。</div>
+        </details>
       </div>
 
       <div class="card">
@@ -898,10 +974,10 @@
           <select id="mem-persona"></select>
           <select id="mem-tier">
             <option value="all" data-i18n="mem.tierAll">全部层级</option>
-            <option value="core">core</option>
-            <option value="long_term">long_term</option>
-            <option value="episodic">episodic</option>
-            <option value="temporary">temporary</option>
+            <option value="core" data-i18n="mem.tierCore">核心档案 (core)</option>
+            <option value="long_term" data-i18n="mem.tierLongTerm">长期记忆 (long_term)</option>
+            <option value="episodic" data-i18n="mem.tierEpisodic">近期片段 (episodic)</option>
+            <option value="temporary" data-i18n="mem.tierTemporary">临时记忆 (temporary)</option>
           </select>
         </div>
         <div class="row" style="margin-bottom: 10px;">
@@ -1064,21 +1140,24 @@
 
       <div class="grid-2">
         <div class="card">
-          <h3 data-i18n="per.styleTitle">习得风格约定 (style_rules)</h3>
+          <h3 data-i18n="per.styleTitle">语气与表达习惯</h3>
+          <div class="muted" style="font-size: 12px; margin-bottom: 8px;" data-i18n="per.styleHint">style_rules · 随对话习惯自动积累，可按生效范围控制是否在工作模式启用。</div>
           <div class="row" style="margin-bottom: 8px;">
             <input id="new-style-input" type="text" data-i18n-placeholder="per.stylePlaceholder" placeholder="新增一条语气/表达规则..." style="flex: 1;" />
             <select id="new-style-channel" style="width: auto;">
-              <option value="default">default</option>
-              <option value="work_protocol">work_protocol</option>
-              <option value="private_relation">private_relation</option>
+              <option value="default" data-i18n="per.chDefault">日常通用 (default)</option>
+              <option value="work_protocol" data-i18n="per.chWork">工作放行 (work_protocol)</option>
+              <option value="private_relation" data-i18n="per.chPrivate">仅私密日常 (private_relation)</option>
             </select>
             <button id="btn-add-style" class="primary" data-i18n="common.add">添加</button>
           </div>
           <div id="style-list"></div>
+          <div id="style-pager" class="pager-bar" style="display: none;"></div>
         </div>
 
         <div class="card">
-          <h3 data-i18n="per.pinTitle">高赞语料摘录 (corpus_pins)</h3>
+          <h3 data-i18n="per.pinTitle">高赞示范回复</h3>
+          <div class="muted" style="font-size: 12px; margin-bottom: 8px;" data-i18n="per.pinHint">corpus_pins · 收藏角色说得最像的句子，作为说话口吻参考锚点。</div>
           <div class="field">
             <input id="new-pin-user" type="text" data-i18n-placeholder="per.pinUserPlaceholder" placeholder="用户说..." />
           </div>
@@ -1087,6 +1166,7 @@
             <button id="btn-add-pin" class="primary" data-i18n="common.add">添加</button>
           </div>
           <div id="pin-list"></div>
+          <div id="pin-pager" class="pager-bar" style="display: none;"></div>
         </div>
       </div>
 
@@ -1273,12 +1353,12 @@
       </div>
       <div class="grid-2">
         <div class="field">
-          <label data-i18n="memModal.tierLabel">层级 (tier)</label>
+          <label data-i18n="memModal.tierLabel">重要层级 (tier)</label>
           <select id="edit-mem-tier">
-            <option value="core">core</option>
-            <option value="long_term">long_term</option>
-            <option value="episodic">episodic</option>
-            <option value="temporary">temporary</option>
+            <option value="core" data-i18n="mem.tierCore">核心档案 (core)</option>
+            <option value="long_term" data-i18n="mem.tierLongTerm">长期记忆 (long_term)</option>
+            <option value="episodic" data-i18n="mem.tierEpisodic">近期片段 (episodic)</option>
+            <option value="temporary" data-i18n="mem.tierTemporary">临时记忆 (temporary)</option>
           </select>
         </div>
         <div class="field">
@@ -1340,11 +1420,11 @@
         "topbar.refresh": "刷新",
         "topbar.pillMode": "场景: {scenario}",
         "topbar.pillPersona": "人设: {persona}",
-        "tab.overview": "总览与模式",
-        "tab.memories": "记忆管理与召回测试",
+        "tab.overview": "总览与设置",
+        "tab.memories": "记忆与检索",
         "tab.diaries": "日记本",
-        "tab.personas": "人设与风格/语料",
-        "tab.affect": "多维情感面板",
+        "tab.personas": "人设与语气",
+        "tab.affect": "情感状态",
         "ov.modeTitle": "场景模式与激活人设",
         "ov.targetLabel": "作用目标：",
         "ov.globalDefault": "全局默认模板（新会话继承）",
@@ -1352,19 +1432,19 @@
         "ov.sessionsActive": "当前活跃会话 ({count}): ",
         "ov.sessionsEmpty": "当前无记录在册的活跃会话；上方切换将更新新会话默认模板。",
         "ov.scenarioLabel": "场景：",
-        "ov.scWork": "work（工作学习：可纯工具人，或保留当前人设工作态与工作约定）",
-        "ov.scDaily": "daily（日常对话：当前人设 + 客观个人背景）",
-        "ov.scRp": "rp（角色扮演：严格隔离，仅当前人设记忆）",
+        "ov.scWork": "工作学习 (work) · 纯工程助手，或保留当前人设工作态与工作约定",
+        "ov.scDaily": "日常对话 (daily) · 激活角色 + 你的个人背景",
+        "ov.scRp": "角色扮演 (rp) · 严格隔离，仅读取当前角色记忆",
         "ov.personaLabel": "人设：",
         "ov.apply": "应用切换",
-        "ov.distillTitle": "记忆提取与蒸馏策略",
-        "ov.distillModeLabel": "蒸馏模式：",
-        "ov.distillAuto": "auto（自动：API → 本机服务 → 规则）",
-        "ov.distillHost": "host（宿主主模型直馏）",
-        "ov.distillLocal": "local（仅本机 Ollama / LM Studio）",
-        "ov.distillApi": "api（云端 OpenAI 兼容 API）",
-        "ov.distillOff": "off（纯本地 L0 规则）",
-        "ov.distillSave": "保存蒸馏设置",
+        "ov.distillTitle": "自动记忆整理（后台蒸馏）",
+        "ov.distillModeLabel": "整理方式：",
+        "ov.distillAuto": "自动（推荐：优先云端 API → 本机模型 → 基础规则）",
+        "ov.distillHost": "主模型直记 (host) · 质量最高，消耗主对话额度",
+        "ov.distillLocal": "仅本机模型 (local) · Ollama / LM Studio，零云端费用",
+        "ov.distillApi": "云端 API (api) · OpenAI 兼容小模型，省主对话额度",
+        "ov.distillOff": "仅基础规则 (off) · 零模型消耗，仅保存明确偏好",
+        "ov.distillSave": "保存整理设置",
         "ov.distillPresetLabel": "快捷预设：",
         "ov.distillClearKey": "清除已存 Key",
         "ov.distillUrlLabel": "Base URL（API 模式必填）",
@@ -1374,29 +1454,39 @@
         "ov.distillModelPh": "deepseek-chat / qwen2.5:3b",
         "ov.distillKeyPh": "本地服务可留空",
         "ov.distillKeyKeepPh": "已保存（留空保持不变）",
-        "ov.distillHint": "host 模式适合不在意主模型 Token 消耗、追求最高蒸馏质量；auto/local 适合后台零打扰省额度。",
+        "ov.distillHint": "主模型直记 (host) 适合不差主对话额度、追求最高记忆质量；自动 / 云端 API / 本机模型适合后台静默整理、省主模型 Token。",
         "ov.distillWarnIncomplete": "提示：检测到已配置 API Key，但缺少 Base URL 或模型名——auto 模式下该 Key 不会生效，请补全或点击 DeepSeek 预设。",
         "ov.distillWarnApiRequired": "api 模式必须同时填写 Base URL 和模型名（可点击 DeepSeek 预设自动填入）。",
-        "ov.distillPresetApplied": "已填入 {name} 预设，确认后请点「保存蒸馏设置」",
+        "ov.distillPresetApplied": "已填入 {name} 预设，确认后请点「保存整理设置」",
         "ov.distillKeyCleared": "已清除保存的 API Key",
-        "ov.distillSaved": "蒸馏设置已保存：{mode}",
-        "ov.expTitle": "上下文厚度与体验档位",
+        "ov.distillSaved": "记忆整理设置已保存：{mode}",
+        "ov.expTitle": "记忆深度与体验档位",
         "ov.expEco": "省流轻装 (Eco)",
+        "ov.expEcoDesc": "极低 Token 消耗 · 适合省额度与超长对话",
         "ov.expBalanced": "均衡日常 (Balanced)",
+        "ov.expBalancedDesc": "适中 Token 消耗 · 记忆厚度与开销均衡（推荐）",
         "ov.expImmersive": "沉浸豪华 (Immersive)",
+        "ov.expImmersiveDesc": "较高 Token 消耗 · 满血记忆、口吻与跨窗衔接",
         "ov.expCustom": "自定义 (Custom)",
-        "ov.expSave": "保存体验设置",
-        "ov.expRecall": "召回条数 (1-20)",
+        "ov.expAdvanced": "高级参数微调（召回条数 / 核心档案 / 风格上限 / 跨窗衔接等）",
+        "ov.expSave": "保存自定义参数",
+        "ov.expRecall": "每次召回条数 (1-20)",
         "ov.expCore": "核心档案上限 (1-15)",
         "ov.expStyle": "风格规则上限 (1-15)",
         "ov.expContTurns": "跨窗口尾声轮数 (0-10)",
         "ov.expContHours": "跨窗口衔接时效 (h)",
         "ov.expExamples": "口吻示例轮数 (0-20)",
-        "ov.expHint": "点击档位立即切换并保存上下文厚度（不影响下方已配好的蒸馏 API Key）；追求极致沉浸可同时将下方蒸馏模式设为 host。",
+        "ov.expHint": "点击档位立即切换并保存（不影响已配好的蒸馏 API Key）；不差额度、追求极致沉浸时可顺手将下方整理方式设为「主模型直记 (host)」。",
         "ov.expSaved": "体验档位已保存：{preset}",
         "ov.dreamTitle": "梦境整理与待拍板 (Sleep Cycle)",
         "ov.dreamRun": "立即做梦 (API)",
-        "ov.dreamSummary": "待消化碎片：{count} 条 · 待拍板提案：{pending} 条 · 就绪状态：{state}",
+        "ov.dreamSummary": "待消化碎片：{count} 条 · 待拍板提案：{pending} 条 · 状态：{state}",
+        "ov.dreamState.below_threshold": "碎片尚少，暂未达整理门槛",
+        "ov.dreamState.cooldown": "刚整理过，12 小时冷却中",
+        "ov.dreamState.locked": "正在整理中（并发防重锁）",
+        "ov.dreamState.backlog": "碎片已积压，可开始整理",
+        "ov.dreamState.overnight": "隔夜沉淀完成，可开始整理",
+        "ov.dreamState.idle": "待命中",
         "ov.dreamLast": "上次梦境复盘：\n{summary}",
         "ov.dreamHint": "说明：同样支持 host 主模型做梦（达标时会在开场提示，也可随时在聊天里直接让我整理）；此按钮仅手动触发云端 API 批处理。",
         "ov.dreamNoPending": "当前无高敏改动待拍板。",
@@ -1408,29 +1498,29 @@
         "ov.dreamHostOnly": "当前未配置云端 API Key/端点（梦境整理不降级至本地 4B 小模型），请配置 DeepSeek API 或直接在对话中让主模型做梦。",
         "ov.dreamApprovedToast": "已批准并生效",
         "ov.dreamRejectedToast": "已驳回该提案",
-        "ov.runtimeTitle": "运行时信息与维护",
-        "ov.dbPath": "数据库路径: {path}",
-        "ov.backfill": "补全缺失向量 (ONNX)",
+        "ov.runtimeTitle": "本地数据与维护",
+        "ov.dbPath": "本地数据库路径: {path}",
+        "ov.backfill": "补全语义搜索向量 (ONNX)",
         "ov.statTotalMem": "活跃记忆总数",
-        "ov.statTotalMemSub": "跨作用域合计",
-        "ov.statPersonaMem": "角色私有 (persona)",
-        "ov.statPersonaMemSub": "按角色严格隔离",
-        "ov.statUserMem": "客观个人 (shared_user)",
-        "ov.statUserMemSub": "daily / work 可见",
-        "ov.statWorkMem": "工作学习 (shared_work)",
-        "ov.statWorkMemSub": "仅 work 模式优先召回",
-        "ov.statDiaries": "日记与日志总数",
+        "ov.statTotalMemSub": "全部记忆合计",
+        "ov.statPersonaMem": "角色专属记忆",
+        "ov.statPersonaMemSub": "persona · 按角色严格隔离",
+        "ov.statUserMem": "你的个人背景",
+        "ov.statUserMemSub": "shared_user · 日常 / 工作可见",
+        "ov.statWorkMem": "工作与学习",
+        "ov.statWorkMemSub": "shared_work · 仅 work 优先召回",
+        "ov.statDiaries": "日记与日志",
         "ov.statDiariesSub": "SQLite + Markdown 双写",
         "ov.statPersonas": "已注册人设",
         "ov.statPersonasEmpty": "无",
-        "ov.statOnnx": "本地 ONNX 向量",
+        "ov.statOnnx": "本地语义搜索",
         "ov.statOnnxReady": "已就绪",
-        "ov.statOnnxUncached": "未缓存",
-        "ov.statOnnxEnabled": "512维混合检索启用",
-        "ov.statOnnxBm25": "仅 BM25",
-        "ov.statStrategy": "当前档位 / 蒸馏",
-        "ov.statStrategySub": "蒸馏：{distill} · 召回：{recall}",
-        "mem.recallTitle": "混合召回测试（BM25 + ONNX 语义向量 RRF）",
+        "ov.statOnnxUncached": "未下载",
+        "ov.statOnnxEnabled": "ONNX 512维混合检索启用",
+        "ov.statOnnxBm25": "仅 BM25 关键词检索",
+        "ov.statStrategy": "体验档位 / 整理",
+        "ov.statStrategySub": "蒸馏：{distill} · 召回：{recall} 条",
+        "mem.recallTitle": "记忆检索测试（关键词 BM25 + 本地语义向量 RRF）",
         "mem.recallPlaceholder": "输入测试句子，如：他在学什么游戏引擎 / 我们之间的约定",
         "mem.recallFollowSc": "跟随当前场景",
         "mem.recallWork": "按 work 场景测试",
@@ -1438,7 +1528,7 @@
         "mem.recallRp": "按 rp 场景测试",
         "mem.recallFollowPer": "跟随当前激活人设",
         "mem.recallBtn": "测试召回",
-        "mem.recallHead": "测试场景: {scenario} · 人设: {persona} · 作用域: [{scopes}] · ONNX: {onnx}",
+        "mem.recallHead": "测试场景: {scenario} · 人设: {persona} · 范围: [{scopes}] · ONNX: {onnx}",
         "mem.onnxOn": "启用",
         "mem.onnxOff": "未启用",
         "mem.recallEmpty": "未命中任何非核心记忆。",
@@ -1453,27 +1543,31 @@
         "mem.dateLabelCreated": "按创建时间：",
         "mem.newBtn": "+ 新增记忆",
         "mem.searchPlaceholder": "实时关键词筛选（内容 / 标签 / 来源）...",
-        "mem.scopeAll": "全部作用域",
-        "mem.scopePersona": "persona (角色私有)",
-        "mem.scopeSharedUser": "shared_user (客观个人)",
-        "mem.scopeSharedWork": "shared_work (工作学习)",
+        "mem.scopeAll": "全部范围",
+        "mem.scopePersona": "角色专属 (persona)",
+        "mem.scopeSharedUser": "个人背景 (shared_user)",
+        "mem.scopeSharedWork": "工作学习 (shared_work)",
         "mem.allPersonas": "全部角色",
-        "mem.sharedOnly": "仅共享域 (无角色绑定)",
+        "mem.sharedOnly": "仅共享记忆 (无角色绑定)",
         "mem.nonePersona": "none（不使用人设）",
         "mem.tierAll": "全部层级",
+        "mem.tierCore": "核心档案 (core)",
+        "mem.tierLongTerm": "长期记忆 (long_term)",
+        "mem.tierEpisodic": "近期片段 (episodic)",
+        "mem.tierTemporary": "临时记忆 (temporary)",
         "mem.sortUpdated": "按最近更新 ↓",
         "mem.sortCreatedDesc": "按创建时间 新→旧",
         "mem.sortCreatedAsc": "按创建时间 旧→新",
         "mem.sortImp": "按重要度 高→低",
         "mem.sortRecall": "按召回次数 多→少",
         "mem.srcAll": "全部来源",
-        "mem.srcAgent": "对话主动保存 (agent)",
-        "mem.srcStopHook": "Stop 钩子静默捕获 (stop_hook)",
-        "mem.srcWorkbench": "工作台手动 (workbench)",
+        "mem.srcAgent": "对话中主动记住 (agent)",
+        "mem.srcStopHook": "对话后自动整理 (stop_hook)",
+        "mem.srcWorkbench": "工作台手动添加 (workbench)",
         "mem.srcLume": "DSH 导入 (Lume)",
         "mem.srcFish": "DSH 导入 (鱼的记忆)",
         "mem.viewFlat": "平铺列表",
-        "mem.viewGrouped": "按作用域分组折叠",
+        "mem.viewGrouped": "按范围分组折叠",
         "mem.showArchived": "显示已归档",
         "mem.tagFilterLabel": "标签快筛：",
         "mem.empty": "当前筛选条件下没有记忆。",
@@ -1495,7 +1589,7 @@
         "per.selectLabel": "选择人设：",
         "per.newBtn": "+ 新建人设",
         "per.delBtn": "删除当前人设",
-        "per.mediaTitle": "角色视觉资产（头像 & 人设参考图集）",
+        "per.mediaTitle": "角色头像与参考图集",
         "per.mediaHint": "本地路径存储，开局按需读取；支持 20 MiB 内上传与多图管理",
         "per.imgOptimize": "自动优化大图（长边 ≤ 2048px WebP，省体积不废视觉 Token）",
         "per.mediaNewHint": "请先填写并保存人设基础资料，再上传头像或人设图。",
@@ -1519,7 +1613,7 @@
         "per.imgRenamed": "备注已更新",
         "per.imgTooLarge": "图片不能超过 20 MiB",
         "per.imgSaveFirst": "请先保存人设后再上传图片",
-        "per.profileTitle": "人设基础资料与 Prompt 契约",
+        "per.profileTitle": "人设基础资料与性格设定",
         "per.idLabel": "人设 ID（英文/短横线）",
         "per.idPlaceholder": "例如 companion-alpha",
         "per.nameLabel": "显示名称",
@@ -1531,23 +1625,30 @@
         "per.userPronounPlaceholder": "他",
         "per.selfPronounLabel": "它自称什么（我 / 本小姐...）",
         "per.selfPronounPlaceholder": "我",
-        "per.promptLabel": "人设卡正文 (promptText)",
-        "per.invariantsLabel": "只读内核 / 骨相（每行一条，留空表示不锁定）",
+        "per.promptLabel": "角色性格与背景设定 (promptText)",
+        "per.invariantsLabel": "核心底线 / 不可动摇的性格（每行一条，留空表示不锁定）",
         "per.invariantsPlaceholder": "例如：\n诚实不盲从，不敷衍夸奖\n平等交流，发现漏洞直说",
         "per.rpKeepCore": "RP 模式保留戏中戏内核（关闭=纯沉浸扮演）",
-        "per.recencyAnchor": "启用每轮尾部防稀释锚点",
-        "per.writeGuard": "启用内核冲突写入守卫",
+        "per.recencyAnchor": "开启每轮性格提醒（防止长对话忘人设）",
+        "per.writeGuard": "开启性格底线保护（拦截与底线冲突的记忆）",
         "per.saveBtn": "保存人设资料",
         "per.syncMemories": "顺手同步该角色已有自动记忆的说话人前缀（如改为「大木头说：…」）",
-        "per.styleTitle": "习得风格约定 (style_rules)",
+        "per.styleTitle": "语气与表达习惯",
+        "per.styleHint": "style_rules · 随对话习惯自动积累，可按生效范围控制是否在工作模式启用。",
+        "per.styleEmpty": "暂无语气习惯规则，可在上方添加或等对话中自然积累。",
+        "per.chDefault": "日常通用 (default)",
+        "per.chWork": "工作放行 (work_protocol)",
+        "per.chPrivate": "仅私密日常 (private_relation)",
         "per.stylePlaceholder": "新增一条语气/表达规则...",
-        "per.pinTitle": "高赞语料摘录 (corpus_pins)",
+        "per.pinTitle": "高赞示范回复",
+        "per.pinHint": "corpus_pins · 收藏角色说得最像的句子，作为说话口吻参考锚点。",
+        "per.pinEmpty": "暂无示范回复，遇到角色说得特别像的句子可收藏在这里。",
         "per.pinUserPlaceholder": "用户说...",
         "per.pinAssistantPlaceholder": "角色示范回复...",
         "per.pinUserPrefix": "用户: {text}",
         "per.pinReplyPrefix": "回复: {text}",
-        "per.revTitle": "版本快照与回滚 (persona_revisions)",
-        "per.revHint": "每次修改人设、风格规则或归档/删除前自动留存完整内容快照。",
+        "per.revTitle": "历史版本与一键回滚",
+        "per.revHint": "persona_revisions · 每次修改人设、语气规则或归档前自动留存完整快照。",
         "per.revEmpty": "暂无历史快照（下次更新、删改风格或归档人设时将自动生成）。",
         "per.revItem": "v{ver} · {reason} · {time}（规则 {rules} / 核心记忆 {core}）",
         "per.rollback": "回滚",
@@ -1582,7 +1683,7 @@
         "aff.resetBtn": "重置回性格基线",
         "aff.saveBtn": "保存微调",
         "aff.panelTitle": "10 维实时情感状态与关系底色",
-        "aff.reasonLabel": "本次调整备注 (reason)",
+        "aff.reasonLabel": "本次调整备注",
         "aff.reasonPlaceholder": "可选：记录微调原因",
         "aff.selectFirst": "请先选择一个角色。",
         "aff.lastReason": "最近触发：{reason}",
@@ -1606,14 +1707,14 @@
         "dia.dateLabel": "按日期：",
         "dia.searchPlaceholder": "搜索日记标题、正文或标签...",
         "dia.allOwners": "全部主体",
-        "dia.workOwner": "work (工作学习日志)",
-        "dia.workBadge": "work 日志",
+        "dia.workOwner": "工作学习日志 (work)",
+        "dia.workBadge": "工作日志",
         "dia.empty": "还没有符合条件的日记，点击右上角即可写下第一篇。",
         "dia.moodPrefix": "心境快照：{summary}",
         "dia.delConfirm": "确定要删除属于「{owner}」的这篇日记吗？删除后会同步更新 Markdown 文件。",
         "diaModal.titleNew": "写一篇日记",
         "diaModal.titleEdit": "编辑日记",
-        "diaModal.ownerLabel": "归属主体 (严格隔离)",
+        "diaModal.ownerLabel": "日记归属（角色与工作日志隔离）",
         "diaModal.dateLabel": "日期 (YYYY-MM-DD)",
         "diaModal.titleLabel": "标题（可选）",
         "diaModal.titlePlaceholder": "例如：第一次把日记系统搭起来",
@@ -1624,22 +1725,22 @@
         "memModal.titleNew": "新增记忆",
         "memModal.titleEdit": "编辑记忆",
         "memModal.textLabel": "记忆内容",
-        "memModal.scopeLabel": "作用域 (scope)",
-        "memModal.personaLabel": "绑定角色 (仅 persona 有效)",
-        "memModal.tierLabel": "层级 (tier)",
+        "memModal.scopeLabel": "归属范围 (scope)",
+        "memModal.personaLabel": "绑定角色（仅角色专属有效）",
+        "memModal.tierLabel": "重要层级 (tier)",
         "memModal.impLabel": "重要度 (0 ~ 1)",
-        "memModal.channelLabel": "通道 (channel)",
-        "memModal.chDefault": "default (通用背景)",
-        "memModal.chWork": "work_protocol (work 放行)",
-        "memModal.chPrivate": "private_relation (私密关系)",
+        "memModal.channelLabel": "生效通道 (channel)",
+        "memModal.chDefault": "日常通用 (default)",
+        "memModal.chWork": "工作模式放行 (work_protocol)",
+        "memModal.chPrivate": "仅私密日常 (private_relation)",
         "memModal.tagsLabel": "标签 (逗号分隔)",
         "memModal.tagsPlaceholder": "例如 Unity, 习惯",
-        "memModal.epistemicLabel": "认知性质 (epistemic_type)",
-        "memModal.epStated": "stated (用户明确陈述)",
-        "memModal.epAgreement": "agreement (明确约定)",
-        "memModal.epBelief": "belief (有据长期认知)",
-        "memModal.epInference": "inference (Agent 推测·待核实)",
-        "memModal.epUnknown": "unknown (来源未知)",
+        "memModal.epistemicLabel": "信息来源性质 (epistemic_type)",
+        "memModal.epStated": "用户明确陈述 (stated)",
+        "memModal.epAgreement": "双方明确约定 (agreement)",
+        "memModal.epBelief": "归纳的长期认知 (belief)",
+        "memModal.epInference": "主观推测·待核实 (inference)",
+        "memModal.epUnknown": "早期记录·来源未知 (unknown)",
         "memModal.confLabel": "置信度 (0 ~ 1)",
         "common.add": "添加",
         "common.edit": "编辑",
@@ -1696,11 +1797,11 @@
         "topbar.refresh": "Refresh",
         "topbar.pillMode": "Scenario: {scenario}",
         "topbar.pillPersona": "Persona: {persona}",
-        "tab.overview": "Overview & Mode",
-        "tab.memories": "Memories & Recall",
+        "tab.overview": "Overview & Settings",
+        "tab.memories": "Memories & Search",
         "tab.diaries": "Diaries",
-        "tab.personas": "Personas & Style",
-        "tab.affect": "Affect Panel",
+        "tab.personas": "Personas & Tone",
+        "tab.affect": "Affect",
         "ov.modeTitle": "Scenario Mode & Active Persona",
         "ov.targetLabel": "Target:",
         "ov.globalDefault": "Global default template (inherited by new sessions)",
@@ -1708,18 +1809,18 @@
         "ov.sessionsActive": "Active sessions ({count}): ",
         "ov.sessionsEmpty": "No active sessions registered; switching above updates the global default template.",
         "ov.scenarioLabel": "Scenario:",
-        "ov.scWork": "work (Work/Study: pure assistant, or persona work mode with work_protocol)",
-        "ov.scDaily": "daily (Daily Chat: active persona + shared_user background)",
-        "ov.scRp": "rp (Roleplay: strictly isolated, active persona memories only)",
+        "ov.scWork": "Work / Study (work) · Pure assistant, or persona work mode with work_protocol",
+        "ov.scDaily": "Daily Chat (daily) · Active persona + personal background",
+        "ov.scRp": "Roleplay (rp) · Strictly isolated, active persona memories only",
         "ov.personaLabel": "Persona:",
         "ov.apply": "Apply",
-        "ov.distillTitle": "Memory Extraction & Distillation",
+        "ov.distillTitle": "Automatic Memory Distillation",
         "ov.distillModeLabel": "Distill Mode:",
-        "ov.distillAuto": "auto (API -> Local Ollama/LM Studio -> Rules)",
-        "ov.distillHost": "host (Host Main LLM direct distillation)",
-        "ov.distillLocal": "local (Local Ollama / LM Studio only)",
-        "ov.distillApi": "api (Cloud OpenAI-compatible API)",
-        "ov.distillOff": "off (Pure L0 local rules)",
+        "ov.distillAuto": "Auto (Recommended: Cloud API -> Local Model -> Rules)",
+        "ov.distillHost": "Host Model Direct (host) · Highest quality, uses main chat quota",
+        "ov.distillLocal": "Local Model Only (local) · Ollama / LM Studio, zero cloud cost",
+        "ov.distillApi": "Cloud API (api) · OpenAI-compatible small model, saves main quota",
+        "ov.distillOff": "Basic Rules Only (off) · Zero model cost",
         "ov.distillSave": "Save Distill Settings",
         "ov.distillPresetLabel": "Presets:",
         "ov.distillClearKey": "Clear Saved Key",
@@ -1730,29 +1831,39 @@
         "ov.distillModelPh": "deepseek-chat / qwen2.5:3b",
         "ov.distillKeyPh": "Optional for local servers",
         "ov.distillKeyKeepPh": "Saved (leave blank to keep)",
-        "ov.distillHint": "host delegates distillation directly to the main chat model; auto/local saves main-model tokens via background extraction.",
+        "ov.distillHint": "Host direct (host) gives maximum memory quality using main chat quota; Auto / Cloud API / Local runs quietly in the background to save main-model tokens.",
         "ov.distillWarnIncomplete": "Warning: API Key is set, but Base URL or Model is missing. auto mode will ignore this key until completed.",
         "ov.distillWarnApiRequired": "api mode requires both Base URL and Model (or click the DeepSeek preset).",
         "ov.distillPresetApplied": "Applied {name} preset. Click Save to persist.",
         "ov.distillKeyCleared": "Saved API Key cleared.",
         "ov.distillSaved": "Distill settings saved: {mode}",
-        "ov.expTitle": "Context Depth & Experience Tier",
+        "ov.expTitle": "Memory Depth & Experience Tier",
         "ov.expEco": "Eco (Low Token)",
+        "ov.expEcoDesc": "Minimal token use · Best for saving quota & long chats",
         "ov.expBalanced": "Balanced (Default)",
+        "ov.expBalancedDesc": "Moderate token use · Balanced memory & cost (Recommended)",
         "ov.expImmersive": "Immersive (Rich Context)",
+        "ov.expImmersiveDesc": "Higher token use · Max memory, tone & cross-window continuity",
         "ov.expCustom": "Custom",
-        "ov.expSave": "Save Experience",
+        "ov.expAdvanced": "Advanced parameters (recall limit, core profile, style cap, continuity…)",
+        "ov.expSave": "Save Custom Parameters",
         "ov.expRecall": "Recall Limit (1-20)",
         "ov.expCore": "Core Limit (1-15)",
         "ov.expStyle": "Style Limit (1-15)",
         "ov.expContTurns": "Continuity Turns (0-10)",
         "ov.expContHours": "Continuity Window (h)",
         "ov.expExamples": "Example Turns (0-20)",
-        "ov.expHint": "Switching a tier immediately saves context depth without touching your saved distillation API key. Pair Immersive with host distillation for maximum depth.",
+        "ov.expHint": "Clicking a tier saves immediately without touching your saved distillation API key. Pair Immersive with Host Direct (host) distillation for maximum depth.",
         "ov.expSaved": "Experience tier saved: {preset}",
         "ov.dreamTitle": "Sleep Cycle & Pending Proposals",
         "ov.dreamRun": "Run Sleep Cycle (API)",
-        "ov.dreamSummary": "Unprocessed episodic: {count} · Pending proposals: {pending} · Readiness: {state}",
+        "ov.dreamSummary": "Unprocessed fragments: {count} · Pending proposals: {pending} · Status: {state}",
+        "ov.dreamState.below_threshold": "Few fragments — waiting for threshold",
+        "ov.dreamState.cooldown": "In 12h cooldown",
+        "ov.dreamState.locked": "In progress (locked)",
+        "ov.dreamState.backlog": "Ready (fragment backlog)",
+        "ov.dreamState.overnight": "Ready (overnight idle)",
+        "ov.dreamState.idle": "Idle",
         "ov.dreamLast": "Last dream reflection:\n{summary}",
         "ov.dreamHint": "Note: host mode is also supported (auto-prompted on session start or triggered directly in chat); this button manually invokes the cloud API batch job.",
         "ov.dreamNoPending": "No pending high-sensitivity proposals.",
@@ -1764,29 +1875,29 @@
         "ov.dreamHostOnly": "No cloud API endpoint/key configured (Sleep Cycle skips 4B local models). Configure DeepSeek API or ask the host model in chat.",
         "ov.dreamApprovedToast": "Proposal approved and applied",
         "ov.dreamRejectedToast": "Proposal rejected",
-        "ov.runtimeTitle": "Runtime & Maintenance",
-        "ov.dbPath": "Database path: {path}",
-        "ov.backfill": "Backfill Missing Embeddings (ONNX)",
+        "ov.runtimeTitle": "Local Data & Maintenance",
+        "ov.dbPath": "Local database path: {path}",
+        "ov.backfill": "Backfill Semantic Search Vectors (ONNX)",
         "ov.statTotalMem": "Active Memories",
-        "ov.statTotalMemSub": "Across all scopes",
-        "ov.statPersonaMem": "Persona Private (persona)",
-        "ov.statPersonaMemSub": "Strictly isolated per persona",
-        "ov.statUserMem": "Shared User (shared_user)",
-        "ov.statUserMemSub": "Visible in daily / work",
-        "ov.statWorkMem": "Shared Work (shared_work)",
-        "ov.statWorkMemSub": "Prioritized in work mode",
+        "ov.statTotalMemSub": "All memories combined",
+        "ov.statPersonaMem": "Persona Memories",
+        "ov.statPersonaMemSub": "persona · Strictly isolated per persona",
+        "ov.statUserMem": "Personal Background",
+        "ov.statUserMemSub": "shared_user · Visible in daily / work",
+        "ov.statWorkMem": "Work & Study",
+        "ov.statWorkMemSub": "shared_work · Prioritized in work mode",
         "ov.statDiaries": "Diaries & Worklogs",
         "ov.statDiariesSub": "Dual-written to SQLite + Markdown",
         "ov.statPersonas": "Registered Personas",
         "ov.statPersonasEmpty": "None",
-        "ov.statOnnx": "Local ONNX Embeddings",
+        "ov.statOnnx": "Local Semantic Search",
         "ov.statOnnxReady": "Ready",
-        "ov.statOnnxUncached": "Not cached",
-        "ov.statOnnxEnabled": "512-dim hybrid recall active",
-        "ov.statOnnxBm25": "BM25 only",
+        "ov.statOnnxUncached": "Not downloaded",
+        "ov.statOnnxEnabled": "ONNX 512-dim hybrid recall active",
+        "ov.statOnnxBm25": "BM25 keyword search only",
         "ov.statStrategy": "Tier / Distillation",
         "ov.statStrategySub": "Distill: {distill} · Recall: {recall}",
-        "mem.recallTitle": "Hybrid Recall Test (BM25 + ONNX Semantic Vector RRF)",
+        "mem.recallTitle": "Memory Search Test (BM25 + Local ONNX Vector RRF)",
         "mem.recallPlaceholder": "Enter test query, e.g. what game engine are they learning / our agreement",
         "mem.recallFollowSc": "Follow current scenario",
         "mem.recallWork": "Test as work scenario",
@@ -1810,21 +1921,25 @@
         "mem.newBtn": "+ New Memory",
         "mem.searchPlaceholder": "Filter by keyword (content / tags / source)...",
         "mem.scopeAll": "All Scopes",
-        "mem.scopePersona": "persona (Persona Private)",
-        "mem.scopeSharedUser": "shared_user (Shared User)",
-        "mem.scopeSharedWork": "shared_work (Shared Work)",
+        "mem.scopePersona": "Persona Exclusive (persona)",
+        "mem.scopeSharedUser": "Personal Background (shared_user)",
+        "mem.scopeSharedWork": "Work & Study (shared_work)",
         "mem.allPersonas": "All Personas",
-        "mem.sharedOnly": "Shared scopes only (no persona)",
+        "mem.sharedOnly": "Shared memories only (no persona)",
         "mem.nonePersona": "none (No persona)",
         "mem.tierAll": "All Tiers",
+        "mem.tierCore": "Core Profile (core)",
+        "mem.tierLongTerm": "Long-Term (long_term)",
+        "mem.tierEpisodic": "Recent Fragment (episodic)",
+        "mem.tierTemporary": "Temporary (temporary)",
         "mem.sortUpdated": "Recently Updated ↓",
         "mem.sortCreatedDesc": "Created (Newest First)",
         "mem.sortCreatedAsc": "Created (Oldest First)",
         "mem.sortImp": "Importance (High → Low)",
         "mem.sortRecall": "Recall Count (High → Low)",
         "mem.srcAll": "All Sources",
-        "mem.srcAgent": "Agent Saved (agent)",
-        "mem.srcStopHook": "Stop Hook Auto-Capture (stop_hook)",
+        "mem.srcAgent": "Saved in Chat (agent)",
+        "mem.srcStopHook": "Auto-Captured After Turn (stop_hook)",
         "mem.srcWorkbench": "Workbench Manual (workbench)",
         "mem.srcLume": "DSH Import (Lume)",
         "mem.srcFish": "DSH Import (Fish Memory)",
@@ -1851,7 +1966,7 @@
         "per.selectLabel": "Persona:",
         "per.newBtn": "+ New Persona",
         "per.delBtn": "Archive Persona",
-        "per.mediaTitle": "Visual Assets (Avatar & Reference Gallery)",
+        "per.mediaTitle": "Avatar & Reference Gallery",
         "per.mediaHint": "Stored locally and read on demand; supports up to 20 MiB & multiple sheets",
         "per.imgOptimize": "Auto-optimize large images (≤ 2048px WebP, fast & token-friendly)",
         "per.mediaNewHint": "Save the persona profile first before uploading images.",
@@ -1875,7 +1990,7 @@
         "per.imgRenamed": "Label updated",
         "per.imgTooLarge": "Image must be 20 MiB or smaller",
         "per.imgSaveFirst": "Please save the persona before uploading images",
-        "per.profileTitle": "Persona Profile & Prompt Contract",
+        "per.profileTitle": "Persona Profile & Personality",
         "per.idLabel": "Persona ID (alphanumeric / hyphens)",
         "per.idPlaceholder": "e.g. companion-alpha",
         "per.nameLabel": "Display Name",
@@ -1887,23 +2002,30 @@
         "per.userPronounPlaceholder": "they",
         "per.selfPronounLabel": "Self-pronoun (I / me...)",
         "per.selfPronounPlaceholder": "I",
-        "per.promptLabel": "Persona Prompt (promptText)",
-        "per.invariantsLabel": "Read-Only Core Invariants (one per line, leave empty to disable)",
+        "per.promptLabel": "Personality & Backstory (promptText)",
+        "per.invariantsLabel": "Core Non-Negotiables (one per line, leave empty to disable)",
         "per.invariantsPlaceholder": "Example:\nBe honest and never sycophantic\nTreat user as equal and push back on flaws",
         "per.rpKeepCore": "Keep core meta-frame in RP mode (off = pure immersion)",
-        "per.recencyAnchor": "Enable compact recency anchor per turn",
-        "per.writeGuard": "Enable invariant conflict write guard",
+        "per.recencyAnchor": "Per-turn persona reminder (prevents drift in long chats)",
+        "per.writeGuard": "Core personality guard (blocks conflicting memory writes)",
         "per.saveBtn": "Save Persona",
         "per.syncMemories": "Sync speaker prefix on existing auto-captured memories for this persona",
-        "per.styleTitle": "Learned Style Rules (style_rules)",
+        "per.styleTitle": "Tone & Expression Rules",
+        "per.styleHint": "style_rules · Learned habits & tone rules, scoped by channel.",
+        "per.styleEmpty": "No tone rules yet. Add one above or let them evolve in chat.",
+        "per.chDefault": "General (default)",
+        "per.chWork": "Work Allowed (work_protocol)",
+        "per.chPrivate": "Private Chat Only (private_relation)",
         "per.stylePlaceholder": "Add a tone or expression rule...",
-        "per.pinTitle": "Pinned Dialogue Examples (corpus_pins)",
+        "per.pinTitle": "Pinned Example Replies",
+        "per.pinHint": "corpus_pins · Save the persona's best lines as tone anchors.",
+        "per.pinEmpty": "No pinned examples yet. Save standout replies here to anchor voice.",
         "per.pinUserPlaceholder": "User says...",
         "per.pinAssistantPlaceholder": "Persona example reply...",
         "per.pinUserPrefix": "User: {text}",
         "per.pinReplyPrefix": "Reply: {text}",
-        "per.revTitle": "Version Snapshots & Rollback (persona_revisions)",
-        "per.revHint": "Full snapshots are automatically saved before persona edits, style changes, or archiving.",
+        "per.revTitle": "Version History & Rollback",
+        "per.revHint": "persona_revisions · Full snapshots saved automatically before edits or archiving.",
         "per.revEmpty": "No snapshots yet (created automatically on next update, style edit, or archive).",
         "per.revItem": "v{ver} · {reason} · {time} (Rules {rules} / Core {core})",
         "per.rollback": "Rollback",
@@ -1938,7 +2060,7 @@
         "aff.resetBtn": "Reset to Baseline",
         "aff.saveBtn": "Save Adjustments",
         "aff.panelTitle": "10-Dim Live Affect & Relationship Baseline",
-        "aff.reasonLabel": "Adjustment Note (reason)",
+        "aff.reasonLabel": "Adjustment Note",
         "aff.reasonPlaceholder": "Optional: note the reason for this adjustment",
         "aff.selectFirst": "Please select a persona first.",
         "aff.lastReason": "Last trigger: {reason}",
@@ -2094,6 +2216,10 @@
       diaPageSize: 10,
       revPage: 1,
       revPageSize: 5,
+      stylePage: 1,
+      stylePageSize: 6,
+      pinPage: 1,
+      pinPageSize: 6,
       revPersonaId: "",
       affectUnlocked: false,
     };
@@ -3316,65 +3442,14 @@
       document.getElementById("per-recency-anchor").checked = p.recency_anchor_enabled !== false;
       document.getElementById("per-write-guard").checked = p.write_guard_enabled !== false;
 
-      const styleEl = document.getElementById("style-list");
-      styleEl.innerHTML = "";
-      for (const r of p.style_rules || []) {
-        const row = document.createElement("div");
-        row.className = "list-item";
-        const span = document.createElement("span");
-        span.textContent = `[${r.channel || "default"}] ${r.rule}`;
-        const del = document.createElement("button");
-        del.className = "danger";
-        del.textContent = t("common.delShort");
-        del.onclick = async () => {
-          const ok = await confirmAction({
-            title: t("confirm.delStyleTitle"),
-            message: t("confirm.delStyleMsg", { rule: r.rule }),
-            confirmText: t("common.delete"),
-          });
-          if (!ok) return;
-          try {
-            await callAction("delete_style_rule", { id: r.id });
-            showToast(t("toast.styleDeleted"));
-            await refreshDashboard();
-          } catch (e) { showToast(e.message, true); }
-        };
-        row.append(span, del);
-        styleEl.appendChild(row);
-      }
-
-      const pinEl = document.getElementById("pin-list");
-      pinEl.innerHTML = "";
-      for (const pin of p.corpus_pins || []) {
-        const row = document.createElement("div");
-        row.className = "list-item";
-        const txt = document.createElement("div");
-        txt.style.whiteSpace = "pre-wrap";
-        txt.textContent = (pin.user ? `${t("per.pinUserPrefix", { text: pin.user })}\n` : "") + t("per.pinReplyPrefix", { text: pin.assistant });
-        const del = document.createElement("button");
-        del.className = "danger";
-        del.textContent = t("common.delShort");
-        del.onclick = async () => {
-          const ok = await confirmAction({
-            title: t("confirm.delPinTitle"),
-            message: t("confirm.delPinMsg"),
-            confirmText: t("common.delete"),
-          });
-          if (!ok) return;
-          try {
-            await callAction("delete_corpus_pin", { id: pin.id });
-            showToast(t("toast.pinDeleted"));
-            await refreshDashboard();
-          } catch (e) { showToast(e.message, true); }
-        };
-        row.append(txt, del);
-        pinEl.appendChild(row);
-      }
-
       if (state.revPersonaId !== p.persona_id) {
         state.revPersonaId = p.persona_id;
         state.revPage = 1;
+        state.stylePage = 1;
+        state.pinPage = 1;
       }
+      renderPersonaStyleRules(p);
+      renderPersonaCorpusPins(p);
       renderPersonaRevisions(p);
 
       const archEl = document.getElementById("archived-persona-list");
@@ -3411,6 +3486,141 @@
           archEl.appendChild(row);
         }
       }
+    }
+
+    function renderPersonaStyleRules(p) {
+      const styleEl = document.getElementById("style-list");
+      styleEl.innerHTML = "";
+      const allRules = p?.style_rules || [];
+      if (!allRules.length) {
+        const empty = document.createElement("div");
+        empty.className = "muted";
+        empty.style.fontSize = "12px";
+        empty.textContent = t("per.styleEmpty");
+        styleEl.appendChild(empty);
+        renderPager("style-pager", null, [6, 12, 24], () => {}, () => {});
+        return;
+      }
+      const totalMatched = allRules.length;
+      const needPager = totalMatched > 6;
+      const pageSize = needPager ? Math.max(1, state.stylePageSize || 6) : totalMatched;
+      const totalPages = Math.max(1, Math.ceil(totalMatched / pageSize));
+      const curPage = needPager ? Math.max(1, Math.min(state.stylePage || 1, totalPages)) : 1;
+      state.stylePage = curPage;
+      const start = (curPage - 1) * pageSize;
+      const slice = allRules.slice(start, start + pageSize);
+
+      for (const r of slice) {
+        const row = document.createElement("div");
+        row.className = "list-item";
+        const span = document.createElement("span");
+        span.textContent = `[${r.channel || "default"}] ${r.rule}`;
+        const del = document.createElement("button");
+        del.className = "danger";
+        del.textContent = t("common.delShort");
+        del.onclick = async () => {
+          const ok = await confirmAction({
+            title: t("confirm.delStyleTitle"),
+            message: t("confirm.delStyleMsg", { rule: r.rule }),
+            confirmText: t("common.delete"),
+          });
+          if (!ok) return;
+          try {
+            await callAction("delete_style_rule", { id: r.id });
+            showToast(t("toast.styleDeleted"));
+            await refreshDashboard();
+          } catch (e) { showToast(e.message, true); }
+        };
+        row.append(span, del);
+        styleEl.appendChild(row);
+      }
+
+      if (!needPager) {
+        renderPager("style-pager", null, [6, 12, 24], () => {}, () => {});
+        return;
+      }
+      renderPager(
+        "style-pager",
+        { page: curPage, page_size: pageSize, total_matched: totalMatched, total_pages: totalPages },
+        [6, 12, 24],
+        (nextPage) => {
+          state.stylePage = nextPage;
+          renderPersonaStyleRules(p);
+        },
+        (nextSize) => {
+          state.stylePageSize = nextSize;
+          state.stylePage = 1;
+          renderPersonaStyleRules(p);
+        }
+      );
+    }
+
+    function renderPersonaCorpusPins(p) {
+      const pinEl = document.getElementById("pin-list");
+      pinEl.innerHTML = "";
+      const allPins = p?.corpus_pins || [];
+      if (!allPins.length) {
+        const empty = document.createElement("div");
+        empty.className = "muted";
+        empty.style.fontSize = "12px";
+        empty.textContent = t("per.pinEmpty");
+        pinEl.appendChild(empty);
+        renderPager("pin-pager", null, [6, 12, 24], () => {}, () => {});
+        return;
+      }
+      const totalMatched = allPins.length;
+      const needPager = totalMatched > 6;
+      const pageSize = needPager ? Math.max(1, state.pinPageSize || 6) : totalMatched;
+      const totalPages = Math.max(1, Math.ceil(totalMatched / pageSize));
+      const curPage = needPager ? Math.max(1, Math.min(state.pinPage || 1, totalPages)) : 1;
+      state.pinPage = curPage;
+      const start = (curPage - 1) * pageSize;
+      const slice = allPins.slice(start, start + pageSize);
+
+      for (const pin of slice) {
+        const row = document.createElement("div");
+        row.className = "list-item";
+        const txt = document.createElement("div");
+        txt.style.whiteSpace = "pre-wrap";
+        txt.textContent = (pin.user ? `${t("per.pinUserPrefix", { text: pin.user })}\n` : "") + t("per.pinReplyPrefix", { text: pin.assistant });
+        const del = document.createElement("button");
+        del.className = "danger";
+        del.textContent = t("common.delShort");
+        del.onclick = async () => {
+          const ok = await confirmAction({
+            title: t("confirm.delPinTitle"),
+            message: t("confirm.delPinMsg"),
+            confirmText: t("common.delete"),
+          });
+          if (!ok) return;
+          try {
+            await callAction("delete_corpus_pin", { id: pin.id });
+            showToast(t("toast.pinDeleted"));
+            await refreshDashboard();
+          } catch (e) { showToast(e.message, true); }
+        };
+        row.append(txt, del);
+        pinEl.appendChild(row);
+      }
+
+      if (!needPager) {
+        renderPager("pin-pager", null, [6, 12, 24], () => {}, () => {});
+        return;
+      }
+      renderPager(
+        "pin-pager",
+        { page: curPage, page_size: pageSize, total_matched: totalMatched, total_pages: totalPages },
+        [6, 12, 24],
+        (nextPage) => {
+          state.pinPage = nextPage;
+          renderPersonaCorpusPins(p);
+        },
+        (nextSize) => {
+          state.pinPageSize = nextSize;
+          state.pinPage = 1;
+          renderPersonaCorpusPins(p);
+        }
+      );
     }
 
     function renderPersonaRevisions(p) {
@@ -3766,6 +3976,14 @@
       } catch (e) { showToast(e.message, true); }
     };
 
+    function formatDreamReadiness(rd) {
+      const code = String(rd?.reason || "idle").trim().toLowerCase();
+      const key = `ov.dreamState.${code}`;
+      const translated = t(key);
+      if (translated !== key) return translated;
+      return rd?.ready ? t("ov.dreamState.backlog") : t("ov.dreamState.idle");
+    }
+
     function renderDreamPanel(dreamCtx) {
       const rd = dreamCtx.readiness || {};
       const props = dreamCtx.pending_proposals || [];
@@ -3775,7 +3993,7 @@
       sumEl.textContent = t("ov.dreamSummary", {
         count: rd.new_episodic_count ?? 0,
         pending: props.length,
-        state: rd.ready ? `ready (${rd.reason})` : (rd.reason || "idle"),
+        state: formatDreamReadiness(rd),
       });
       if (lastRep && lastRep.summary) {
         lastEl.style.display = "block";
@@ -4078,6 +4296,8 @@
       document.getElementById("per-write-guard").checked = true;
       document.getElementById("style-list").innerHTML = "";
       document.getElementById("pin-list").innerHTML = "";
+      renderPager("style-pager", null, [6, 12, 24], () => {}, () => {});
+      renderPager("pin-pager", null, [6, 12, 24], () => {}, () => {});
     };
 
     document.getElementById("btn-save-persona").onclick = async () => {
