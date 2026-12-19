@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { dirname, join, resolve, sep } from "node:path";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const DEFAULT_TIMEOUT_MS = 8000;
@@ -61,7 +61,7 @@ export class BridgeClient {
 
     const env = { ...process.env };
     if (this.sourceRoot) {
-      const existingPyPath = env.PYTHONPATH ? `${this.sourceRoot}${sep}${env.PYTHONPATH}` : this.sourceRoot;
+      const existingPyPath = env.PYTHONPATH ? `${this.sourceRoot}${delimiter}${env.PYTHONPATH}` : this.sourceRoot;
       env.PYTHONPATH = existingPyPath;
     }
     env.PYTHONIOENCODING = "utf-8";
