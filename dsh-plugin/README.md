@@ -1,47 +1,89 @@
-# Anima Core DSH Adapter (`anima-dsh-plugin`)
+# Anima Core for DeepSeek Harness
 
-将 `anima-core` 接入 DeepSeek Harness (DSH) 的本地 Cordis 插件（通过常驻 NDJSON stdio 桥接连接 `python -m anima_core.cli bridge`）。
+`anima-dsh-plugin` connects DeepSeek Harness (DSH) to a local [Anima Core](https://github.com/Seranalover/anima-core) engine. It injects the active persona and runtime context into each session, recalls relevant memories per turn, records turn outcomes for distillation, and adds an **Anima Core** sidebar entry that opens the embedded workbench.
 
-## 1. 在 DSH Desktop 中安装与数据库隔离
+## Requirements
 
-本目录自带 `dsh.bundle.patch`（`cordis.patch.yml`），按本地 bundle 安装：
+- DeepSeek Harness (Desktop app, or a profile that supports bundles)
+- Python 3.11 or newer
+- The Anima Core engine installed in a Python environment:
 
-1. 在 DSH 插件页点击 **Add plugin**，选择本目录 `<ANIMA_CORE_ROOT>/dsh-plugin`（或通过 `plugin_manager` 的 `install_bundle` 传入该绝对路径）。
-2. 打开 `~/.dsh/profiles/desktop/cordis.patch.yml`：
-   - **停用 `lume`**（防止双份人设契约冲突）；
-   - **显式配置 `anima-core` 的 `config.dataDir`** 指向 DSH 专属数据目录（各 Agent 的 `anima.db`、`config.json`、`diaries/`、`assets/`、`models/` 完全物理隔离，互不干扰）：
-   ```yaml
-   - id: lume
-     disabled: true
-   - id: anima-core
-     name: anima-dsh-plugin
-     config:
-       dataDir: '<YOUR_DSH_WORKSPACE>/.anima-core'
-       readonlyLumeSync: true
-       workbenchPort: 8766
-   ```
-   > 提示：`BridgeClient` 会把 `dataDir` 同时通过 `--data-dir` 和环境变量 `ANIMA_DATA_DIR` 传递给 bridge 及其派生的后台蒸馏/梦境子进程；同时通过 `--web-port`（默认 `8766`，被占用时自动切换空闲回环端口）随 bridge 自动拉起内嵌工作台，在 DSH 左侧栏打开「Anima Core」即可直接使用（绝不与 Antigravity 默认的 `8765` 端口串库）。如果不配置 `dataDir`，源码模式下默认会落回 `anima-core` 所在父目录的 `.anima-core`，务必显式指定！
-
-## 2. DSH 本地 MCP Server 配置（必须与插件指向同一个 `dataDir`）
-
-不要复用 `mcp_config.json` 里的 `uvx --from anima-core-engine`（那会拉取 PyPI 发行版，与本地源码开发分支不同步）。本地直接指向工作区 `.venv` 并通过 `ANIMA_DATA_DIR`（或 `--data-dir`）对齐到同一个隔离目录：
-
-- **Command**: `<ANIMA_CORE_ROOT>/.venv/Scripts/python.exe`（Linux/macOS 为 `<ANIMA_CORE_ROOT>/.venv/bin/python`）
-- **Args**: `["-m", "anima_core.cli", "mcp", "--data-dir", "<YOUR_DSH_WORKSPACE>/.anima-core"]`
-- **Cwd**: `<ANIMA_CORE_ROOT>`
-- **Env**:
-  ```json
-  {
-    "PYTHONPATH": "<ANIMA_CORE_ROOT>",
-    "PYTHONUTF8": "1",
-    "ANIMA_DATA_DIR": "<YOUR_DSH_WORKSPACE>/.anima-core"
-  }
+  ```bash
+  pip install "anima-core-engine>=0.4.1"
   ```
 
-> 以后接入 Codex / Claude Code 时同理，只需在各自的 MCP 与 Hook 配置里分别指定不同的 `ANIMA_DATA_DIR`（或 `--data-dir`）即可实现彻底隔离。
+  The first start downloads the small ONNX embedding model, so network access is needed once.
 
-## 3. 运行插件集成测试
+## Install
+
+In DSH Plugin Manager, find **Anima Core** in the marketplace, or install the package directly:
 
 ```bash
-node --test dsh-plugin/test/plugin.test.mjs
+dsh plugin add anima-dsh-plugin
 ```
+
+If the release was published within the last 24 hours, pin the exact version:
+
+```bash
+dsh plugin add anima-dsh-plugin@0.1.0
+```
+
+The bundle's patch inserts the `anima-core` plugin automatically. On first run the plugin uses `python` / `python3` from `PATH`, so make sure that interpreter can `import anima_core`; otherwise set `pythonPath` below.
+
+## Configuration
+
+All settings are optional and live in the `anima-core` entry of your DSH profile's `cordis.patch.yml` (`~/.dsh/profiles/desktop/cordis.patch.yml` by default):
+
+```yaml
+- id: anima-core
+  name: anima-dsh-plugin
+  config:
+    dataDir: 'C:\Users\<you>\.dsh\anima-core'    # database, personas, diaries, models
+    pythonPath: 'C:\Path\to\python.exe'           # interpreter that has anima-core-engine installed
+    readonlyLumeSync: true
+    workbenchPort: 8766
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `dataDir` | `~/.anima-core` (source checkout: `<repo parent>/.anima-core`) | Local data directory. Give each agent its own directory when several agents share a machine. |
+| `pythonPath` | source `.venv`, then `python` / `python3` on `PATH` | Python interpreter used to run `python -m anima_core.cli bridge`. |
+| `animaCoreRoot` | package root / source checkout | Only needed when running from an Anima Core source checkout. |
+| `readonlyLumeSync` | `true` | Passes `--readonly-lume-sync` to the bridge. |
+| `workbenchPort` | `8766` | Loopback port for the embedded workbench; `false` disables it. |
+
+Setting `dataDir` explicitly avoids surprises when the same machine hosts several agents.
+
+## MCP server (optional)
+
+The same engine exposes an MCP server. Point it at the same `dataDir` as the plugin:
+
+```json
+{
+  "mcpServers": {
+    "anima-core": {
+      "command": "python",
+      "args": ["-m", "anima_core.cli", "mcp", "--data-dir", "C:\\Users\\<you>\\.anima-core"],
+      "env": { "PYTHONUTF8": "1", "ANIMA_DATA_DIR": "C:\\Users\\<you>\\.anima-core" }
+    }
+  }
+}
+```
+
+If the engine is not installed in your default Python, use the same interpreter path as `pythonPath` above.
+
+## Data and privacy
+
+- Everything (database, personas, diaries, assets, models) is stored under `dataDir`. The plugin ships no user data.
+- The plugin talks to the local bridge over stdio; memory text goes from DSH to that local process. No remote Anima Core server is involved.
+- Disabling the bundle stops injection and turn recording; existing files stay on disk.
+
+## Development
+
+Run the plugin integration tests:
+
+```bash
+node --test test/plugin.test.mjs
+```
+
+When working from a source checkout, point `animaCoreRoot` at the repository root or install the engine in the repository's `.venv`.

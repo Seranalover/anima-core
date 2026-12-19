@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const DEFAULT_TIMEOUT_MS = 8000;
@@ -27,6 +27,9 @@ function resolvePythonExecutable(root, configuredPython) {
 export class BridgeClient {
   constructor(options = {}) {
     this.root = options.animaCoreRoot ? resolve(options.animaCoreRoot) : resolveDefaultRoot();
+    // `root` is a source checkout only when it actually contains the anima_core package;
+    // in an npm installation it resolves to node_modules and must not be added to PYTHONPATH.
+    this.sourceRoot = existsSync(join(this.root, "anima_core")) ? this.root : null;
     this.python = resolvePythonExecutable(this.root, options.pythonPath);
     this.dataDir = options.dataDir ? String(options.dataDir) : null;
     this.readonlyLumeSync = options.readonlyLumeSync ?? true;
@@ -57,15 +60,17 @@ export class BridgeClient {
     }
 
     const env = { ...process.env };
-    const existingPyPath = env.PYTHONPATH ? `${this.root}${process.platform === "win32" ? ";" : ":"}${env.PYTHONPATH}` : this.root;
-    env.PYTHONPATH = existingPyPath;
+    if (this.sourceRoot) {
+      const existingPyPath = env.PYTHONPATH ? `${this.sourceRoot}${sep}${env.PYTHONPATH}` : this.sourceRoot;
+      env.PYTHONPATH = existingPyPath;
+    }
     env.PYTHONIOENCODING = "utf-8";
     if (this.dataDir) {
       env.ANIMA_DATA_DIR = this.dataDir;
     }
 
     const child = spawn(this.python, args, {
-      cwd: this.root,
+      cwd: this.sourceRoot ?? process.cwd(),
       env,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
