@@ -1,8 +1,11 @@
 # Changelog
 
-## [Unreleased]
+## v0.4.1 (2026-12-19)
 
 ### Added
+- **PyPI Packaging & Trusted Publishing (`pyproject.toml`, `.github/workflows/publish-pypi.yml`, `anima_core/__init__.py`, `plugin.json`)**:
+  - Prepared PyPI distribution under the host-agnostic package name `anima-core-engine` (preserving the `anima-core` CLI entry point, PEP 639 MIT license metadata, and bundled `ui/workbench.html`).
+  - Added GitHub Actions workflow (`publish-pypi.yml`) to validate tag/version parity, build `sdist` + `wheel`, smoke-test the installed wheel with the full unit test suite, and publish via PyPI OIDC Trusted Publishing on `v*` tags or manual dispatch.
 - **Embedded Host Workbench & DSH Sidebar Panel (`anima_core/web_ui.py`, `anima_core/bridge.py`, `anima_core/cli.py`, `anima_core/ui/workbench.html`, `dsh-plugin/`)**:
   - Added `--web-port` to `anima-core bridge` to co-host the Workbench HTTP server inside the persistent bridge process (with automatic ephemeral-port fallback if the preferred port is busy) and return `web_url` via `ping` / `get_workbench_url` for future host adapters (DSH, Codex, Claude Code).
   - Added `allow_loopback_frame` flag to `create_http_server` (keeping `X-Frame-Options: SAMEORIGIN` by default for standalone `cli ui`, while allowing loopback `frame-ancestors` only when co-hosted for embedded panels) and added thread-safety `RLock` in `LocalOnnxEmbedder`.
