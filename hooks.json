@@ -3,21 +3,21 @@
     "SessionStart": [
       {
         "type": "command",
-        "command": "uvx --from git+https://github.com/Seranalover/anima-core anima-core hook session-start",
+        "command": "uvx --from anima-core-engine anima-core hook session-start",
         "timeout": 60
       }
     ],
     "PreInvocation": [
       {
         "type": "command",
-        "command": "uvx --from git+https://github.com/Seranalover/anima-core anima-core hook pre-invocation",
+        "command": "uvx --from anima-core-engine anima-core hook pre-invocation",
         "timeout": 15
       }
     ],
     "Stop": [
       {
         "type": "command",
-        "command": "uvx --from git+https://github.com/Seranalover/anima-core anima-core hook stop",
+        "command": "uvx --from anima-core-engine anima-core hook stop",
         "timeout": 15
       }
     ]

@@ -45,18 +45,30 @@ Requires [`uv`](https://docs.astral.sh/uv/) (`uvx` in your `PATH`) and Python 3.
 agy plugin install https://github.com/Seranalover/anima-core
 ```
 
-> **First-run tip**: The very first `uvx` launch downloads `anima-core` and its Python dependencies (~20–30s depending on network). You can pre-warm the `uv` cache once right after installing so hooks start instantaneously from turn 1:
+> **First-run tip**: The very first `uvx` launch downloads `anima-core-engine` from PyPI and its Python dependencies (~20–30s depending on network). You can pre-warm the `uv` cache once right after installing so hooks start instantaneously from turn 1:
 > ```bash
-> uvx --from git+https://github.com/Seranalover/anima-core anima-core --help
+> uvx --from anima-core-engine anima-core --help
 > ```
 
 Data is stored under `~/.anima-core` by default (override via `ANIMA_DATA_DIR`). To open the standalone Workbench UI anytime:
 
 ```bash
-uvx --from git+https://github.com/Seranalover/anima-core anima-core ui
+uvx --from anima-core-engine anima-core ui
 ```
 
-### Option B: Local Source Setup (Python 3.11+)
+### Option B: Standalone PyPI Package (MCP / Bridge / CLI for Any Host)
+
+For other MCP-compatible hosts (DSH, Codex, Claude Code, custom agents) or standalone CLI usage:
+
+```bash
+pip install anima-core-engine
+# or install as a global CLI tool via uv:
+uv tool install anima-core-engine
+```
+
+Then run `anima-core mcp`, `anima-core ui`, or `anima-core bridge` (add `--data-dir <path>` to isolate per-host data).
+
+### Option C: Local Source Setup (Python 3.11+)
 
 ```bash
 git clone https://github.com/Seranalover/anima-core.git

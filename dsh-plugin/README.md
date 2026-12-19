@@ -24,7 +24,7 @@
 
 ## 2. DSH 本地 MCP Server 配置（必须与插件指向同一个 `dataDir`）
 
-不要复用 `mcp_config.json` 里的 `uvx --from git+...`（那会拉取 GitHub 远端副本）。本地直接指向工作区 `.venv` 并通过 `ANIMA_DATA_DIR`（或 `--data-dir`）对齐到同一个隔离目录：
+不要复用 `mcp_config.json` 里的 `uvx --from anima-core-engine`（那会拉取 PyPI 发行版，与本地源码开发分支不同步）。本地直接指向工作区 `.venv` 并通过 `ANIMA_DATA_DIR`（或 `--data-dir`）对齐到同一个隔离目录：
 
 - **Command**: `<ANIMA_CORE_ROOT>/.venv/Scripts/python.exe`（Linux/macOS 为 `<ANIMA_CORE_ROOT>/.venv/bin/python`）
 - **Args**: `["-m", "anima_core.cli", "mcp", "--data-dir", "<YOUR_DSH_WORKSPACE>/.anima-core"]`

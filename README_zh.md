@@ -45,18 +45,30 @@ Anima Core 试图解决传统插件“工程记忆没灵魂、陪伴角色不能
 agy plugin install https://github.com/Seranalover/anima-core
 ```
 
-> **首次预热提示**：第一次通过 `uvx` 拉取 `anima-core` 及依赖（`onnxruntime`、`numpy` 等）约需 20–30 秒。安装后建议在终端先执行一次预热命令，之后所有 Hook 与 MCP 服务都会秒开：
+> **首次预热提示**：第一次通过 `uvx` 从 PyPI 拉取 `anima-core-engine` 及依赖（`onnxruntime`、`numpy` 等）约需 20–30 秒。安装后建议在终端先执行一次预热命令，之后所有 Hook 与 MCP 服务都会秒开：
 > ```bash
-> uvx --from git+https://github.com/Seranalover/anima-core anima-core --help
+> uvx --from anima-core-engine anima-core --help
 > ```
 
 默认数据目录为 `~/.anima-core`（可通过环境变量 `ANIMA_DATA_DIR` 覆盖）。随时在终端拉起独立浏览器工作台：
 
 ```bash
-uvx --from git+https://github.com/Seranalover/anima-core anima-core ui
+uvx --from anima-core-engine anima-core ui
 ```
 
-### 方式 B：本地源码安装（Python 3.11+）
+### 方式 B：通过 PyPI 独立安装（通用 MCP / Bridge / CLI）
+
+适合接入其他 MCP 宿主（DSH、Codex、Claude Code 等）或独立使用 CLI / 本地工作台：
+
+```bash
+pip install anima-core-engine
+# 或通过 uv 安装为独立 CLI 工具：
+uv tool install anima-core-engine
+```
+
+安装后可直接运行 `anima-core mcp`、`anima-core ui` 或 `anima-core bridge`（可通过 `--data-dir <路径>` 为不同宿主隔离数据目录）。
+
+### 方式 C：本地源码安装（Python 3.11+）
 
 ```bash
 git clone https://github.com/Seranalover/anima-core.git
