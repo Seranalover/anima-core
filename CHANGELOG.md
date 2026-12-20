@@ -1,5 +1,11 @@
 # Changelog
 
+## dsh-plugin v0.1.2 (2026-12-20)
+
+### Fixed
+- Default runtime now always uses the managed venv (never implicitly a source `.venv` or system Python), so the plugin bridge and the bundled `anima-core-mcp` row share the same interpreter. Explicit `pythonPath` remains an override (mirror it on the MCP row).
+- The bridge now always passes an explicit data directory (`dataDir` → `ANIMA_DATA_DIR` → `~/.anima-core`), matching the MCP row's default. README documents overriding `anima-core-mcp` when `dataDir` or `pythonPath` are customised.
+
 ## dsh-plugin v0.1.1 (2026-12-20)
 
 ### Added

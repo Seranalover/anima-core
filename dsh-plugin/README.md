@@ -22,7 +22,7 @@ dsh plugin add anima-dsh-plugin
 If the release was published within the last 24 hours, pin the exact version:
 
 ```bash
-dsh plugin add anima-dsh-plugin@0.1.1
+dsh plugin add anima-dsh-plugin@0.1.2
 ```
 
 The bundle's patch inserts both the `anima-core` plugin and its `anima-core-mcp` MCP server row. The first launch may take a few minutes while the engine is installed; the MCP client keeps retrying during that window. If the MCP tools still are not listed after the plugin log reports `stdio 桥接已就绪`, reload the profile or restart DSH once.
