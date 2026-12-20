@@ -8,6 +8,7 @@ Anima Core bridges the gap between **engineering assistants** (who need strict t
 
 > **Current Host Support**:
 > - **Antigravity**: Production-ready native plugin (MCP Server + Lifecycle Hooks + Native MCP App Workbench + Local HTTP Web UI).
+> - **OpenAI Codex (CLI / Desktop)**: Supported (portable public plugin bundle `codex-plugin/` with MCP + Skill for marketplace distribution, plus local enhanced hooks installer `anima-core install codex` supporting `SessionStart` / `UserPromptSubmit` / `Stop` / `SessionEnd` with isolated data directories).
 > - **DeepSeek Harness (`dsh`)**: Supported (`dsh-plugin` Cordis adapter + persistent `anima-core bridge` NDJSON stdio worker + `--data-dir` / `ANIMA_DATA_DIR` multi-agent isolation; see [dsh-plugin/README.md](dsh-plugin/README.md)).
 
 ---
@@ -66,9 +67,25 @@ pip install anima-core-engine
 uv tool install anima-core-engine
 ```
 
-Then run `anima-core mcp`, `anima-core ui`, or `anima-core bridge` (add `--data-dir <path>` to isolate per-host data).
+Then run `anima-core mcp`, `anima-core ui`, `anima-core bridge`, or `anima-core install codex` (add `--data-dir <path>` to isolate per-host data).
 
-### Option C: Local Source Setup (Python 3.11+)
+### Option C: Install for OpenAI Codex (CLI / Desktop)
+
+Two complementary distributions share the same `anima-core-engine` core with isolated per-host data directories:
+
+1. **Local Enhanced Setup (MCP + 4-stage Lifecycle Hooks + `AGENTS.md`)**:
+   ```bash
+   # Idempotently merge MCP, hooks.json, and AGENTS.md via PyPI / uvx:
+   uvx --from anima-core-engine anima-core install codex --data-dir ~/.anima-core-codex
+
+   # Or install from a local source checkout (supports --uninstall):
+   .venv/Scripts/python scripts/install_codex.py --scope user --mode python --data-dir ~/.anima-core-codex
+   ```
+   > On first launch in Codex, approve the hooks via `/hooks`. Prefer `#animacore work|daily|rp` for mode shortcuts (to avoid colliding with Codex's built-in `/` slash commands), and run `anima-core ui --data-dir ~/.anima-core-codex` to open the browser Workbench.
+2. **Public Marketplace Bundle (Hook-Free & Portable)**:
+   - See [codex-plugin/](codex-plugin/) (`.codex-plugin/plugin.json` + `.mcp.json` + `skills/anima-core/SKILL.md`) and [.agents/plugins/marketplace.json](.agents/plugins/marketplace.json). Executable local hooks are intentionally omitted from the public bundle for compatibility across CLI, Desktop, and Cloud surfaces.
+
+### Option D: Local Source Setup (Python 3.11+)
 
 ```bash
 git clone https://github.com/Seranalover/anima-core.git
@@ -96,7 +113,7 @@ Anima Core minimizes confirmation popups out of the box:
 1. **6 Cohesive Tools**: All everyday reads and non-destructive writes are consolidated into **`anima_query`** (supporting `detail="index"` compact summaries and `mode="detail"` on-demand expansion) and **`anima_save`**. Click **Always Allow** once on each (or add them under *Settings → Permission Grants*), while keeping **`anima_forget`** and **`anima_upsert_persona`** protected.
 2. **5-Mode Adaptive Extraction & Async `Stop` Hook Distillation**: Configurable via `distill_mode` (`auto` | `host` | `local` | `api` | `off`, with one-click presets in the Workbench Overview tab for DeepSeek, Gemini API, OpenAI, Qwen, Kimi, SiliconFlow, OpenRouter, Ollama, and LM Studio). After a free L0 gate (which also passes context-backed short confirmations), `auto` dispatches non-blocking background distillation to local or cloud OpenAI-compatible APIs (`ADD`/`UPDATE`/`NOOP` with verbatim quote verification, strict attribution/agreement downgrades, optional `ttl_days`, and read-only `core` dedup) and gracefully falls back to hardened L0 capture when offline; `host` delegates directly to the main chat model.
 3. **Sleep Cycle Consolidation & Dual-Channel Approval**: Low-frequency batch reflection gated by backlog (`>=18h` + `>=6` episodic memories) or overnight idle (`>=8h` + `>=2` episodic memories) with a `12h` global cooldown and `600s` lock-owner guard. Runs solely on cloud APIs or the `host` model (never 4B local models), consolidating `belief` records, short-TTL `dream_thought` cues (surfaced on `SessionStart` inside isolation bounds), and reflection diaries while queuing high-sensitivity updates for approval in chat (`anima_save(kind="dream_decision")`) or the Workbench.
-4. **Hook Mode Shortcuts**: Type `/animacore work`, `/animacore work none`, `/animacore daily <persona_id>`, or `/animacore rp <persona_id>` to switch only the current session with zero permission prompts.
+4. **Hook Mode Shortcuts**: Type `/animacore work`, `/animacore work none`, `/animacore daily <persona_id>`, or `/animacore rp <persona_id>` (or `#animacore ...` in Codex) to switch only the current session with zero permission prompts.
 
 ---
 
@@ -110,6 +127,7 @@ Anima Core minimizes confirmation popups out of the box:
   - [x] 5-mode adaptive async distillation (Ollama/LM Studio/API/`host`/L0 fallback) & `anima_query` progressive disclosure
   - [x] Backlog/overnight Sleep Cycle memory consolidation, short-TTL thoughts & dual-channel proposal approval
   - [x] DeepSeek Harness (`dsh`) Cordis plugin adapter ([dsh-plugin/README.md](dsh-plugin/README.md)) & `--data-dir` multi-agent isolation
+  - [x] OpenAI Codex (CLI / Desktop) adapter: unified lifecycle orchestrator, SQLite `hook_turns` & `distill_jobs` persistence, portable `codex-plugin/` bundle, and idempotent `anima-core install codex` installer
 
 ---
 

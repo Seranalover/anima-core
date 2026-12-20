@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.5.0 (2026-12-20)
+
+### Added
+- **Unified Host Lifecycle Architecture & OpenAI Codex Adapter (`anima_core/hooks/lifecycle.py`, `anima_core/hooks/session_end.py`, `anima_core/cli.py`, `anima_core/engine.py`)**:
+  - Extracted a host-agnostic `LifecycleOrchestrator` paired with strictly typed event/result models (`SessionStart`, `TurnStart`, `TurnEnd`, `SessionEnd`) and separate wire-protocol adapters (`AntigravityAdapter` and `CodexAdapter`), keeping Antigravity's `injectSteps` output byte-compatible while cleanly implementing Codex's `hookSpecificOutput.additionalContext` (`SessionStart` / `UserPromptSubmit`) and side-effect-only `{}` (`Stop` / `SessionEnd`) protocols.
+  - Added `source`-aware `SessionStart` handling (`startup`, `resume`, `clear`, `compact`) in `AnimaEngine.build_session_start_context`, ensuring `compact` injects only a lightweight recovery anchor + core memories without replaying cross-session handoffs or triggering Dreamer.
+  - Extended `anima-core hook` CLI with `--host auto|antigravity|codex`, `user-prompt-submit`, and `session-end` stages, plus cwd-independent `scripts/codex_hook.py` wrapper for local source checkouts.
+- **SQLite `hook_turns` & Persistent `distill_jobs` Queue (`anima_core/storage.py`, `anima_core/distiller.py`)**:
+  - Added `hook_turns` keyed by `(session_id, turn_id)` to correlate `UserPromptSubmit` prompts with `Stop` `last_assistant_message` atomically and idempotently (falling back to `transcript_path` only when primary fields are absent), preserving captured records across `SessionEnd` with TTL-based pruning of expired entries.
+  - Added `distill_jobs` to decouple turn capture from async memory distillation, supporting idempotent enqueueing, exponential-backoff retries (`failed` -> `dead_letter`), stale `running` lease recovery, and `anima_core.distiller --drain` worker consumption (retaining legacy `--payload-file` compatibility).
+- **Codex Public Plugin Bundle & Idempotent Local Installer (`codex-plugin/`, `.agents/plugins/marketplace.json`, `anima_core/codex_installer.py`, `scripts/install_codex.py`)**:
+  - Added portable public Codex plugin bundle (`codex-plugin/.codex-plugin/plugin.json`, `.mcp.json`, `skills/anima-core/SKILL.md`, `assets/logo.svg`) and local marketplace manifest (`.agents/plugins/marketplace.json`), omitting executable hooks from the public bundle for cross-surface portability.
+  - Added `anima-core install codex` (and `scripts/install_codex.py`) to idempotently merge and cleanly uninstall `[mcp_servers.anima-core]` in `config.toml`, 4-stage `hooks.json`, and marked `AGENTS.md` blocks with isolated per-host `--data-dir` support.
+  - Added unit and regression tests in `tests/test_codex_adapter.py` covering all Codex lifecycle stages, `compact` isolation, idempotency, `distill_jobs` recovery, Antigravity compatibility, installer round-trips, and public bundle structure.
+
 ## v0.4.1 (2026-12-19)
 
 ### Added

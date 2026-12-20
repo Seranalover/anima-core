@@ -8,6 +8,7 @@ Anima Core 试图解决传统插件“工程记忆没灵魂、陪伴角色不能
 
 > **当前宿主支持进度**：
 > - **Antigravity**：已完成并可日常使用（MCP Server + 生命周期 Hooks + 原生 MCP App 工作台 + 独立本地 HTTP Web UI）。
+> - **OpenAI Codex（CLI / Desktop）**：已支持（公共插件包 `codex-plugin/` 含 MCP + Skill 面向插件市场分发；本地增强版通过 `anima-core install codex` 挂载 `SessionStart` / `UserPromptSubmit` / `Stop` / `SessionEnd` 四阶段 Hooks 与独立数据目录）。
 > - **DeepSeek Harness (`dsh`)**：已支持（原生 `dsh-plugin` Cordis 适配器 + 常驻 `anima-core bridge` NDJSON stdio 桥接 + `--data-dir` / `ANIMA_DATA_DIR` 多 Agent 物理隔离，见 [dsh-plugin/README.md](dsh-plugin/README.md)）。
 
 ---
@@ -66,9 +67,25 @@ pip install anima-core-engine
 uv tool install anima-core-engine
 ```
 
-安装后可直接运行 `anima-core mcp`、`anima-core ui` 或 `anima-core bridge`（可通过 `--data-dir <路径>` 为不同宿主隔离数据目录）。
+安装后可直接运行 `anima-core mcp`、`anima-core ui`、`anima-core bridge` 或 `anima-core install codex`（可通过 `--data-dir <路径>` 为不同宿主隔离数据目录）。
 
-### 方式 C：本地源码安装（Python 3.11+）
+### 方式 C：接入 OpenAI Codex（CLI / Desktop）
+
+提供**公共插件包**与**本地 Hooks 增强**两种形态（共享同一套 `anima-core-engine` 核心，默认与 Antigravity 物理隔离数据目录）：
+
+1. **本地完整增强版（MCP + 4 阶段自动生命周期 Hooks + `AGENTS.md`）**：
+   ```bash
+   # 通过 PyPI / uvx 一键幂等合并写入 ~/.codex/config.toml、hooks.json 与 AGENTS.md：
+   uvx --from anima-core-engine anima-core install codex --data-dir ~/.anima-core-codex
+
+   # 或在本地克隆源码后使用隔离 .venv 安装（支持 --uninstall 无损卸载）：
+   .venv/Scripts/python scripts/install_codex.py --scope user --mode python --data-dir ~/.anima-core-codex
+   ```
+   > 首次进入 Codex 会话请运行 `/hooks` 审批信任 `anima-core` 钩子；快捷切模式推荐使用 `#animacore work|daily|rp`（避免 `/` 被 Codex CLI 内置斜杠命令拦截）；可视化工作台可通过 `anima-core ui --data-dir ~/.anima-core-codex` 在浏览器打开。
+2. **公共插件包（面向 Codex 插件市场 / 全表面可移植）**：
+   - 仓库内提供标准 Codex 兼容布局 [codex-plugin/](codex-plugin/)（`.codex-plugin/plugin.json` + `.mcp.json` + `skills/anima-core/SKILL.md`）与本地市场索引 [.agents/plugins/marketplace.json](.agents/plugins/marketplace.json)，**刻意不包含可执行本地 Hooks**，以兼容 CLI / Desktop / Cloud 全运行面。
+
+### 方式 D：本地源码安装（Python 3.11+）
 
 ```bash
 git clone https://github.com/Seranalover/anima-core.git
@@ -95,7 +112,7 @@ python scripts/setup.py
 1. **高内聚 6 工具设计**：日常只读与非破坏性写入全部收拢进 **`anima_query`**（支持 `detail="index"` 轻量索引与 `mode="detail"` 按 ID 渐进式展开）和 **`anima_save`**。首次触发时对这两个工具各点一次 **Always Allow**（或在 *Settings → Permission Grants* 放行），日常几乎零打断；同时高危的 **`anima_forget`** 和 **`anima_upsert_persona`** 继续保留人工确认。
 2. **五档自适应提取与 `Stop` 钩子异步蒸馏**：支持 `auto` / `host` / `local` / `api` / `off` 五档模式（可在 Workbench「总览与模式」使用预设一键填入 DeepSeek、Gemini API、OpenAI、百炼 Qwen、Kimi、SiliconFlow、OpenRouter、Ollama 或 LM Studio）。默认 `auto` 经过免费 L0 门控（含带上下文的短确认放行）后，在后台非阻塞调用本地或云端 OpenAI-compatible API 执行 `ADD`/`UPDATE`/`NOOP` 蒸馏（带原文 `quote` 核验、严格归属与 `agreement` 降级拦截、`ttl_days` 与 `core` 只读去重），无外部服务时自动降级回收敛型 L0 规则捕获；`host` 模式则直接由对话主模型蒸馏。
 3. **Sleep Cycle 梦境整理与双通道待拍板**：通过积压（`>=18h` 且 `>=6` 条新碎片）或跨夜（`>=8h` 闲置且 `>=2` 条新碎片）门控触发低频批量整理（带 `12h` 全局冷却与 `600s` 并发互斥锁，仅由云端 API 或 `host` 主模型执行），自动归纳带证据链的 `belief`、写入带短期 TTL 的“近期念头”（新会话开场按隔离域注入）与复盘日记，所有高敏变更统一进入待拍板队列并在聊天（`anima_save(kind="dream_decision")`）或工作台审批后生效。
-4. **免弹窗快捷切模式**：直接输入 `/animacore work`、`/animacore work none`、`/animacore daily <人设id>` 或 `/animacore rp <人设id>`，仅切换当前会话状态。
+4. **免弹窗快捷切模式**：直接输入 `/animacore work`、`/animacore work none`、`/animacore daily <人设id>` 或 `/animacore rp <人设id>`（在 Codex 中推荐用 `#animacore ...`），仅切换当前会话状态。
 
 ---
 
@@ -109,6 +126,7 @@ python scripts/setup.py
   - [x] 5 档自适应异步蒸馏（Ollama/LM Studio/API/`host`/L0 降级）与 `anima_query` 渐进式披露
   - [x] 跨夜/积压低频 Sleep Cycle 梦境整理、近期念头注入与双通道待拍板审批
   - [x] DeepSeek Harness (`dsh`) 原生 Cordis 插件适配器（见 [dsh-plugin/README.md](dsh-plugin/README.md)）与 `--data-dir` 多 Agent 物理隔离
+  - [x] OpenAI Codex（CLI / Desktop）宿主适配：统一生命周期编排、SQLite `hook_turns` / `distill_jobs` 持久化队列、公共插件包 `codex-plugin/` 与幂等安装器 `anima-core install codex`
 
 ---
 

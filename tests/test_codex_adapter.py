@@ -1,0 +1,396 @@
+"""Codex Adapter、统一生命周期编排、SQLite Turn/Distill 持久化与安装器测试。"""
+
+from __future__ import annotations
+
+import io
+import json
+import sys
+import time
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from anima_core.codex_installer import install_codex, uninstall_codex
+from anima_core.config import AnimaConfig
+from anima_core.distiller import drain_distill_jobs
+from anima_core.engine import AnimaEngine
+from anima_core.hooks.lifecycle import detect_host, run_hook_stage
+
+
+def _make_engine(tmp_dir: Path, **cfg_overrides) -> AnimaEngine:
+    cfg = AnimaConfig(
+        data_dir=tmp_dir,
+        embedding_enabled=False,
+        auto_download_model=False,
+        **cfg_overrides,
+    )
+    return AnimaEngine(cfg)
+
+
+class CodexAdapterTests(unittest.TestCase):
+    def test_detect_host_auto_preserves_antigravity_default(self) -> None:
+        self.assertEqual(detect_host({}), "antigravity")
+        self.assertEqual(detect_host({"conversationId": "c1", "invocationNum": 0}), "antigravity")
+        self.assertEqual(detect_host({"session_id": "s1", "hook_event_name": "SessionStart"}), "codex")
+        self.assertEqual(detect_host({"prompt": "hi"}), "codex")
+        self.assertEqual(detect_host({"conversationId": "c1"}, host="codex"), "codex")
+
+    def test_session_start_sources_and_compact_isolation(self) -> None:
+        with TemporaryDirectory() as td:
+            eng = _make_engine(Path(td))
+            try:
+                eng.remember("用户偏好精简直接的技术回答", scope="shared_user", tier="core", channel="work_protocol")
+                eng.save_handoff(
+                    "交接测试：正在推进 Codex 适配",
+                    reason="context full",
+                    conversation_id="codex:other-sess",
+                )
+
+                # startup: 应含交接单 + hookSpecificOutput(SessionStart)
+                out_startup = io.StringIO()
+                res_startup = run_hook_stage(
+                    "session-start",
+                    host="codex",
+                    stdin_stream=io.StringIO(
+                        json.dumps({"hook_event_name": "SessionStart", "session_id": "s1", "source": "startup"})
+                    ),
+                    stdout_stream=out_startup,
+                    engine=eng,
+                    spawn_background=False,
+                )
+                self.assertEqual(res_startup["hookSpecificOutput"]["hookEventName"], "SessionStart")
+                ctx_startup = res_startup["hookSpecificOutput"]["additionalContext"]
+                self.assertIn("交接测试", ctx_startup)
+
+                # compact: 绝不当作新会话，含压缩恢复锚点，不含跨窗口交接单
+                out_compact = io.StringIO()
+                res_compact = run_hook_stage(
+                    "session-start",
+                    host="codex",
+                    stdin_stream=io.StringIO(
+                        json.dumps({"hook_event_name": "SessionStart", "session_id": "s1", "source": "compact"})
+                    ),
+                    stdout_stream=out_compact,
+                    engine=eng,
+                    spawn_background=False,
+                )
+                self.assertEqual(res_compact["hookSpecificOutput"]["hookEventName"], "SessionStart")
+                ctx_compact = res_compact["hookSpecificOutput"]["additionalContext"]
+                self.assertIn("上下文压缩恢复", ctx_compact)
+                self.assertNotIn("交接测试", ctx_compact)
+            finally:
+                eng.close()
+
+    def test_user_prompt_submit_mode_switch_and_turn_capture_idempotency(self) -> None:
+        with TemporaryDirectory() as td:
+            eng = _make_engine(Path(td), distill_mode="auto", auto_capture_memories=True)
+            try:
+                # 1. UserPromptSubmit 写入 hook_turns + #animacore 切模式
+                res_submit = run_hook_stage(
+                    "user-prompt-submit",
+                    host="codex",
+                    stdin_stream=io.StringIO(
+                        json.dumps(
+                            {
+                                "hook_event_name": "UserPromptSubmit",
+                                "session_id": "sess-1",
+                                "turn_id": "turn-1",
+                                "prompt": "#animacore work none 我决定以后统一用 pytest 跑回归测试",
+                            }
+                        )
+                    ),
+                    stdout_stream=io.StringIO(),
+                    engine=eng,
+                    spawn_background=False,
+                )
+                self.assertEqual(res_submit["hookSpecificOutput"]["hookEventName"], "UserPromptSubmit")
+                self.assertIn("钩子自动切换", res_submit["hookSpecificOutput"]["additionalContext"])
+
+                turn_row = eng.storage.get_hook_turn("sess-1", "turn-1")
+                self.assertIsNotNone(turn_row)
+                assert turn_row is not None
+                self.assertEqual(turn_row["turn_status"], "pending")
+
+                # 2. Stop 优先读缓存 prompt + 原生 last_assistant_message，且严格返回 {}
+                res_stop = run_hook_stage(
+                    "stop",
+                    host="codex",
+                    stdin_stream=io.StringIO(
+                        json.dumps(
+                            {
+                                "hook_event_name": "Stop",
+                                "session_id": "sess-1",
+                                "turn_id": "turn-1",
+                                "last_assistant_message": "明白，后续统一走 pytest。",
+                                "stop_hook_active": False,
+                            }
+                        )
+                    ),
+                    stdout_stream=io.StringIO(),
+                    engine=eng,
+                    spawn_background=False,
+                )
+                self.assertEqual(res_stop, {})
+
+                captured = eng.storage.get_hook_turn("sess-1", "turn-1")
+                assert captured is not None
+                self.assertEqual(captured["turn_status"], "captured")
+                self.assertEqual(captured["prompt_source"], "hook_cache")
+                self.assertEqual(captured["assistant_output"], "明白，后续统一走 pytest。")
+
+                # 3. 同一 (session_id, turn_id) 二次 Stop 必须幂等跳过
+                res_stop_dup = run_hook_stage(
+                    "stop",
+                    host="codex",
+                    stdin_stream=io.StringIO(
+                        json.dumps(
+                            {
+                                "hook_event_name": "Stop",
+                                "session_id": "sess-1",
+                                "turn_id": "turn-1",
+                                "last_assistant_message": "重复触发",
+                                "stop_hook_active": False,
+                            }
+                        )
+                    ),
+                    stdout_stream=io.StringIO(),
+                    engine=eng,
+                    spawn_background=False,
+                )
+                self.assertEqual(res_stop_dup, {})
+                still_same = eng.storage.get_hook_turn("sess-1", "turn-1")
+                assert still_same is not None
+                self.assertEqual(still_same["assistant_output"], "明白，后续统一走 pytest。")
+            finally:
+                eng.close()
+
+    def test_stop_active_guard_and_transcript_fallback(self) -> None:
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            transcript = root / "transcript.jsonl"
+            transcript.write_text(
+                json.dumps({"role": "user", "content": "请记住我的项目部署在 Linux 服务器上"}) + "\n"
+                + json.dumps({"role": "assistant", "content": "已记录你的部署环境。"}) + "\n",
+                encoding="utf-8",
+            )
+            eng = _make_engine(root)
+            try:
+                # stop_hook_active=True 应跳过
+                run_hook_stage(
+                    "stop",
+                    host="codex",
+                    stdin_stream=io.StringIO(
+                        json.dumps(
+                            {
+                                "hook_event_name": "Stop",
+                                "session_id": "sess-guard",
+                                "turn_id": "t-guard",
+                                "stop_hook_active": True,
+                                "transcript_path": str(transcript),
+                            }
+                        )
+                    ),
+                    stdout_stream=io.StringIO(),
+                    engine=eng,
+                    spawn_background=False,
+                )
+                self.assertIsNone(eng.storage.get_hook_turn("sess-guard", "t-guard"))
+
+                # 无缓存且无 prompt 时，降级使用 transcript_path 恢复
+                run_hook_stage(
+                    "stop",
+                    host="codex",
+                    stdin_stream=io.StringIO(
+                        json.dumps(
+                            {
+                                "hook_event_name": "Stop",
+                                "session_id": "sess-fb",
+                                "turn_id": "t-fb",
+                                "stop_hook_active": False,
+                                "transcript_path": str(transcript),
+                            }
+                        )
+                    ),
+                    stdout_stream=io.StringIO(),
+                    engine=eng,
+                    spawn_background=False,
+                )
+                fb_row = eng.storage.get_hook_turn("sess-fb", "t-fb")
+                assert fb_row is not None
+                self.assertEqual(fb_row["prompt_source"], "transcript_fallback")
+                self.assertIn("Linux", fb_row["user_prompt"])
+                self.assertIn("部署环境", fb_row["assistant_output"])
+            finally:
+                eng.close()
+
+    def test_session_end_preserves_captured_and_prunes_expired(self) -> None:
+        with TemporaryDirectory() as td:
+            eng = _make_engine(Path(td))
+            try:
+                old_ts = time.time() - 10 * 86400
+                eng.storage.capture_hook_turn_end(
+                    "old-sess",
+                    "old-turn",
+                    user_prompt="旧轮次",
+                    assistant_output="旧回复",
+                    now=old_ts,
+                )
+                eng.storage.record_hook_turn_start("cur-sess", "t-pending", "未完成轮次")
+                eng.storage.capture_hook_turn_end(
+                    "cur-sess",
+                    "t-done",
+                    user_prompt="已完成轮次",
+                    assistant_output="已完成回复",
+                )
+
+                res_end = run_hook_stage(
+                    "session-end",
+                    host="codex",
+                    stdin_stream=io.StringIO(
+                        json.dumps({"hook_event_name": "SessionEnd", "session_id": "cur-sess", "reason": "exit"})
+                    ),
+                    stdout_stream=io.StringIO(),
+                    engine=eng,
+                    spawn_background=False,
+                )
+                self.assertEqual(res_end, {})
+                # 过期旧记录被 TTL 清理
+                self.assertIsNone(eng.storage.get_hook_turn("old-sess", "old-turn"))
+                # 当前会话已捕获记录被保留
+                kept = eng.storage.get_hook_turn("cur-sess", "t-done")
+                assert kept is not None
+                self.assertEqual(kept["turn_status"], "captured")
+                # 遗留 pending 被标记 abandoned
+                abandoned = eng.storage.get_hook_turn("cur-sess", "t-pending")
+                assert abandoned is not None
+                self.assertEqual(abandoned["turn_status"], "abandoned")
+            finally:
+                eng.close()
+
+    def test_distill_job_persistence_retry_and_stale_recovery(self) -> None:
+        with TemporaryDirectory() as td:
+            eng = _make_engine(Path(td), distill_mode="off")
+            try:
+                now_ts = time.time()
+                jid = eng.storage.enqueue_distill_job(
+                    "s-dj",
+                    "t-dj",
+                    conversation_id="codex:s-dj",
+                    user_prompt="请记住我平时喜欢喝无糖乌龙茶",
+                    assistant_output="记下了。",
+                    max_attempts=2,
+                    now=now_ts - 600,
+                )
+                self.assertIsNotNone(jid)
+                assert jid is not None
+                # 幂等去重：同 (session_id, turn_id) 再次入队应返回 None
+                dup = eng.storage.enqueue_distill_job(
+                    "s-dj",
+                    "t-dj",
+                    conversation_id="codex:s-dj",
+                    user_prompt="重复",
+                    now=now_ts,
+                )
+                self.assertIsNone(dup)
+
+                # 模拟抢占后 worker 崩溃变成僵尸 running
+                claimed = eng.storage.claim_next_distill_job(job_id=jid, now=now_ts - 600)
+                self.assertIsNotNone(claimed)
+                recovered = eng.storage.recover_stale_distill_jobs(lease_seconds=300, now=now_ts)
+                self.assertEqual(recovered, 1)
+                after_rec = eng.storage.get_distill_job(jid)
+                assert after_rec is not None
+                self.assertEqual(after_rec["status"], "failed")
+
+                # drain 消费成功
+                summary = drain_distill_jobs(eng, job_id=jid)
+                self.assertEqual(summary["succeeded"], 1)
+                done_job = eng.storage.get_distill_job(jid)
+                assert done_job is not None
+                self.assertEqual(done_job["status"], "done")
+            finally:
+                eng.close()
+
+    def test_antigravity_auto_compatibility(self) -> None:
+        with TemporaryDirectory() as td:
+            eng = _make_engine(Path(td))
+            try:
+                res = run_hook_stage(
+                    "session-start",
+                    host="auto",
+                    stdin_stream=io.StringIO(json.dumps({"conversationId": "agy-conv-1"})),
+                    stdout_stream=io.StringIO(),
+                    engine=eng,
+                    spawn_background=False,
+                )
+                self.assertIn("injectSteps", res)
+                self.assertIn("terminationBehavior", res)
+                self.assertNotIn("hookSpecificOutput", res)
+            finally:
+                eng.close()
+
+    def test_codex_installer_idempotent_and_non_destructive(self) -> None:
+        with TemporaryDirectory() as td:
+            proj = Path(td) / "demo_repo"
+            codex_dir = proj / ".codex"
+            codex_dir.mkdir(parents=True)
+            (codex_dir / "config.toml").write_text('model = "gpt-test"\n', encoding="utf-8")
+            (codex_dir / "hooks.json").write_text(
+                json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "echo user"}]}]}}),
+                encoding="utf-8",
+            )
+            (proj / "AGENTS.md").write_text("# User Repo Rules\n", encoding="utf-8")
+
+            data_dir = Path(td) / "isolated-data"
+            install_codex(scope="project", project_dir=proj, data_dir=data_dir, mode="uvx")
+            # 二次安装保持幂等
+            install_codex(scope="project", project_dir=proj, data_dir=data_dir, mode="uvx")
+
+            cfg_text = (codex_dir / "config.toml").read_text(encoding="utf-8")
+            self.assertIn('model = "gpt-test"', cfg_text)
+            self.assertEqual(cfg_text.count("[mcp_servers.anima-core]"), 1)
+
+            hooks_obj = json.loads((codex_dir / "hooks.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(hooks_obj["hooks"]["Stop"]), 2)
+            self.assertEqual(len(hooks_obj["hooks"]["SessionStart"]), 1)
+            self.assertEqual(len(hooks_obj["hooks"]["UserPromptSubmit"]), 1)
+            self.assertEqual(len(hooks_obj["hooks"]["SessionEnd"]), 1)
+
+            agents_text = (proj / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertIn("# User Repo Rules", agents_text)
+            self.assertEqual(agents_text.count("<!-- anima-core:start -->"), 1)
+
+            # 卸载应精准移除 anima-core 区块，保留用户原有内容
+            uninstall_codex(scope="project", project_dir=proj)
+            cfg_after = (codex_dir / "config.toml").read_text(encoding="utf-8")
+            self.assertIn('model = "gpt-test"', cfg_after)
+            self.assertNotIn("[mcp_servers.anima-core]", cfg_after)
+            hooks_after = json.loads((codex_dir / "hooks.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(hooks_after["hooks"]["Stop"]), 1)
+            self.assertNotIn("SessionStart", hooks_after["hooks"])
+            agents_after = (proj / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertIn("# User Repo Rules", agents_after)
+            self.assertNotIn("<!-- anima-core:start -->", agents_after)
+
+    def test_public_codex_plugin_bundle_structure(self) -> None:
+        repo_root = Path(__file__).resolve().parent.parent
+        plugin_root = repo_root / "codex-plugin"
+        manifest = json.loads((plugin_root / ".codex-plugin" / "plugin.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["name"], "anima-core")
+        self.assertEqual(manifest["mcpServers"], "./.mcp.json")
+        self.assertTrue((plugin_root / ".mcp.json").is_file())
+        self.assertTrue((plugin_root / "skills" / "anima-core" / "SKILL.md").is_file())
+        # 公共插件版严禁包含生命周期 hooks
+        self.assertFalse((plugin_root / "hooks.json").exists())
+        self.assertFalse((plugin_root / "hooks" / "hooks.json").exists())
+
+        marketplace = json.loads((repo_root / ".agents" / "plugins" / "marketplace.json").read_text(encoding="utf-8"))
+        self.assertEqual(marketplace["plugins"][0]["source"]["path"], "./codex-plugin")
+
+
+if __name__ == "__main__":
+    unittest.main()

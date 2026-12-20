@@ -461,16 +461,70 @@ def spawn_background_module(module_name: str, extra_args: list[str], *, cwd: Pat
     subprocess.Popen(cmd, **kwargs)
 
 
+def drain_distill_jobs(
+    engine: Any,
+    *,
+    job_id: str | None = None,
+    max_jobs: int = 8,
+    lease_seconds: float = 300.0,
+) -> dict[str, int]:
+    """消费 SQLite distill_jobs 持久化队列：先回收僵尸任务，再幂等执行并回写结果/重试计划。"""
+    recovered = engine.storage.recover_stale_distill_jobs(lease_seconds=lease_seconds)
+    processed = 0
+    succeeded = 0
+    failed = 0
+    for _ in range(max(1, int(max_jobs))):
+        job = engine.storage.claim_next_distill_job(job_id=job_id if processed == 0 else None)
+        if job is None:
+            break
+        processed += 1
+        jid = str(job["job_id"])
+        try:
+            engine.distill_turn_memories(
+                user_input=str(job.get("user_prompt") or ""),
+                assistant_output=job.get("assistant_output"),
+                conversation_id=job.get("conversation_id"),
+            )
+            engine.storage.finish_distill_job(jid, ok=True)
+            succeeded += 1
+        except Exception as exc:
+            logger.warning("Distill job %s failed: %s", jid, exc)
+            engine.storage.finish_distill_job(jid, ok=False, error=str(exc))
+            failed += 1
+        if job_id:
+            break
+    return {
+        "recovered": recovered,
+        "processed": processed,
+        "succeeded": succeeded,
+        "failed": failed,
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Anima Core background memory distiller worker")
-    parser.add_argument("--payload-file", required=True, help="Path to temporary turn payload JSON")
+    parser.add_argument("--payload-file", default=None, help="Legacy path to temporary turn payload JSON")
+    parser.add_argument("--drain", action="store_true", help="Drain queued SQLite distill_jobs")
+    parser.add_argument("--job-id", default=None, help="Run a specific SQLite distill_job ID")
+    parser.add_argument("--max-jobs", type=int, default=8, help="Max queued jobs per worker run")
     args = parser.parse_args()
+
+    from .engine import AnimaEngine
+
+    if args.drain or args.job_id:
+        engine = AnimaEngine()
+        try:
+            drain_distill_jobs(engine, job_id=args.job_id, max_jobs=args.max_jobs)
+        finally:
+            engine.close()
+        return
+
+    if not args.payload_file:
+        return
 
     payload_path = Path(args.payload_file)
     try:
         data = json.loads(payload_path.read_text(encoding="utf-8"))
-        from .engine import AnimaEngine
-
         engine = AnimaEngine()
         try:
             engine.distill_turn_memories(

@@ -397,6 +397,49 @@ class AnimaStorage:
 
             CREATE INDEX IF NOT EXISTS idx_diaries_owner_date
                 ON diaries(owner_key, entry_date DESC, created_at DESC);
+
+            CREATE TABLE IF NOT EXISTS hook_turns (
+                session_id TEXT NOT NULL,
+                turn_id TEXT NOT NULL,
+                host TEXT NOT NULL DEFAULT 'codex',
+                turn_index INTEGER NOT NULL DEFAULT 0,
+                user_prompt TEXT NOT NULL DEFAULT '',
+                assistant_output TEXT NOT NULL DEFAULT '',
+                prompt_source TEXT NOT NULL DEFAULT 'hook_cache',
+                turn_status TEXT NOT NULL DEFAULT 'pending',
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL,
+                captured_at REAL,
+                PRIMARY KEY (session_id, turn_id)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_hook_turns_session_status
+                ON hook_turns(session_id, turn_status, updated_at DESC);
+
+            CREATE INDEX IF NOT EXISTS idx_hook_turns_updated_at
+                ON hook_turns(updated_at);
+
+            CREATE TABLE IF NOT EXISTS distill_jobs (
+                job_id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                turn_id TEXT NOT NULL,
+                conversation_id TEXT,
+                user_prompt TEXT NOT NULL,
+                assistant_output TEXT,
+                status TEXT NOT NULL DEFAULT 'queued',
+                attempts INTEGER NOT NULL DEFAULT 0,
+                max_attempts INTEGER NOT NULL DEFAULT 3,
+                next_retry_at REAL NOT NULL,
+                locked_at REAL,
+                last_error TEXT NOT NULL DEFAULT '',
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL,
+                finished_at REAL,
+                UNIQUE(session_id, turn_id)
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_distill_jobs_status_retry
+                ON distill_jobs(status, next_retry_at);
             """
         )
         self.conn.commit()
@@ -2421,5 +2464,443 @@ class AnimaStorage:
                 "SELECT owner_key, COUNT(*) as cnt FROM diaries GROUP BY owner_key"
             ).fetchall()
             return {r["owner_key"]: int(r["cnt"]) for r in rows}
+
+        return self._exec_read(_op)
+
+    # ── Hook Turn & Distill Job 持久化（宿主无关，供统一生命周期与后台蒸馏使用） ──
+
+    def record_hook_turn_start(
+        self,
+        session_id: str,
+        turn_id: str | None,
+        user_prompt: str,
+        *,
+        host: str = "codex",
+        now: float | None = None,
+    ) -> tuple[int, str]:
+        """在 Turn 开始阶段落库 (session_id, turn_id) -> prompt，返回 (turn_index, turn_id)。"""
+        sid = (session_id or "default").strip() or "default"
+        now_ts = float(now) if now is not None else time.time()
+
+        def _op() -> tuple[int, str]:
+            row = self.conn.execute(
+                "SELECT COALESCE(MAX(turn_index), -1) AS max_idx FROM hook_turns WHERE session_id = ?",
+                (sid,),
+            ).fetchone()
+            next_idx = int(row["max_idx"]) + 1 if row is not None else 0
+            tid = (turn_id or "").strip() or f"turn_{next_idx}_{uuid.uuid4().hex[:8]}"
+
+            existing = self.conn.execute(
+                "SELECT turn_index FROM hook_turns WHERE session_id = ? AND turn_id = ?",
+                (sid, tid),
+            ).fetchone()
+            if existing is not None:
+                idx = int(existing["turn_index"])
+                self.conn.execute(
+                    """
+                    UPDATE hook_turns
+                    SET user_prompt = ?, prompt_source = 'hook_cache', updated_at = ?
+                    WHERE session_id = ? AND turn_id = ? AND turn_status = 'pending'
+                    """,
+                    (user_prompt, now_ts, sid, tid),
+                )
+                return idx, tid
+
+            self.conn.execute(
+                """
+                INSERT INTO hook_turns (
+                    session_id, turn_id, host, turn_index, user_prompt,
+                    assistant_output, prompt_source, turn_status, created_at, updated_at, captured_at
+                ) VALUES (?, ?, ?, ?, ?, '', 'hook_cache', 'pending', ?, ?, NULL)
+                """,
+                (sid, tid, host, next_idx, user_prompt, now_ts, now_ts),
+            )
+            return next_idx, tid
+
+        return self._exec_write(_op)
+
+    def get_hook_turn(self, session_id: str, turn_id: str) -> dict[str, Any] | None:
+        sid = (session_id or "default").strip() or "default"
+        tid = (turn_id or "").strip()
+        if not tid:
+            return None
+
+        def _op() -> dict[str, Any] | None:
+            row = self.conn.execute(
+                "SELECT * FROM hook_turns WHERE session_id = ? AND turn_id = ?",
+                (sid, tid),
+            ).fetchone()
+            return dict(row) if row is not None else None
+
+        return self._exec_read(_op)
+
+    def get_latest_pending_hook_turn(self, session_id: str) -> dict[str, Any] | None:
+        sid = (session_id or "default").strip() or "default"
+
+        def _op() -> dict[str, Any] | None:
+            row = self.conn.execute(
+                """
+                SELECT * FROM hook_turns
+                WHERE session_id = ? AND turn_status = 'pending'
+                ORDER BY turn_index DESC, created_at DESC
+                LIMIT 1
+                """,
+                (sid,),
+            ).fetchone()
+            return dict(row) if row is not None else None
+
+        return self._exec_read(_op)
+
+    def capture_hook_turn_end(
+        self,
+        session_id: str,
+        turn_id: str | None,
+        *,
+        user_prompt: str,
+        assistant_output: str | None = None,
+        prompt_source: str = "hook_cache",
+        host: str = "codex",
+        now: float | None = None,
+    ) -> dict[str, Any] | None:
+        """原子幂等标记 Turn 已捕获；若该 (session_id, turn_id) 已被处理过则返回 None。"""
+        sid = (session_id or "default").strip() or "default"
+        now_ts = float(now) if now is not None else time.time()
+        asst = str(assistant_output or "")
+
+        def _op() -> dict[str, Any] | None:
+            tid = (turn_id or "").strip()
+            if not tid:
+                pending = self.conn.execute(
+                    """
+                    SELECT turn_id FROM hook_turns
+                    WHERE session_id = ? AND turn_status = 'pending'
+                    ORDER BY turn_index DESC, created_at DESC
+                    LIMIT 1
+                    """,
+                    (sid,),
+                ).fetchone()
+                tid = str(pending["turn_id"]) if pending is not None else f"stop_{uuid.uuid4().hex[:12]}"
+
+            existing = self.conn.execute(
+                "SELECT * FROM hook_turns WHERE session_id = ? AND turn_id = ?",
+                (sid, tid),
+            ).fetchone()
+            if existing is not None:
+                if str(existing["turn_status"]) != "pending":
+                    return None
+                final_prompt = str(existing["user_prompt"] or "").strip() or user_prompt.strip()
+                final_source = (
+                    str(existing["prompt_source"] or "hook_cache")
+                    if str(existing["user_prompt"] or "").strip()
+                    else prompt_source
+                )
+                cur = self.conn.execute(
+                    """
+                    UPDATE hook_turns
+                    SET user_prompt = ?, assistant_output = ?, prompt_source = ?,
+                        turn_status = 'captured', updated_at = ?, captured_at = ?
+                    WHERE session_id = ? AND turn_id = ? AND turn_status = 'pending'
+                    """,
+                    (final_prompt, asst, final_source, now_ts, now_ts, sid, tid),
+                )
+                if cur.rowcount == 0:
+                    return None
+                row = self.conn.execute(
+                    "SELECT * FROM hook_turns WHERE session_id = ? AND turn_id = ?",
+                    (sid, tid),
+                ).fetchone()
+                return dict(row) if row is not None else None
+
+            row_idx = self.conn.execute(
+                "SELECT COALESCE(MAX(turn_index), -1) AS max_idx FROM hook_turns WHERE session_id = ?",
+                (sid,),
+            ).fetchone()
+            next_idx = int(row_idx["max_idx"]) + 1 if row_idx is not None else 0
+            cur = self.conn.execute(
+                """
+                INSERT OR IGNORE INTO hook_turns (
+                    session_id, turn_id, host, turn_index, user_prompt,
+                    assistant_output, prompt_source, turn_status, created_at, updated_at, captured_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, 'captured', ?, ?, ?)
+                """,
+                (sid, tid, host, next_idx, user_prompt.strip(), asst, prompt_source, now_ts, now_ts, now_ts),
+            )
+            if cur.rowcount == 0:
+                return None
+            row = self.conn.execute(
+                "SELECT * FROM hook_turns WHERE session_id = ? AND turn_id = ?",
+                (sid, tid),
+            ).fetchone()
+            return dict(row) if row is not None else None
+
+        return self._exec_write(_op)
+
+    def mark_session_ended(
+        self,
+        session_id: str,
+        *,
+        reason: str = "",
+        ttl_seconds: float = 7 * 86400.0,
+        now: float | None = None,
+    ) -> dict[str, Any]:
+        """SessionEnd：记录会话结束元数据、将遗留 pending 标为 abandoned，并按 TTL 清理过期记录（保留已处理记录）。"""
+        sid = (session_id or "").strip()
+        now_ts = float(now) if now is not None else time.time()
+        cutoff = now_ts - max(60.0, float(ttl_seconds))
+
+        def _op() -> dict[str, Any]:
+            abandoned = 0
+            if sid:
+                cur = self.conn.execute(
+                    """
+                    UPDATE hook_turns
+                    SET turn_status = 'abandoned', updated_at = ?
+                    WHERE session_id = ? AND turn_status = 'pending'
+                    """,
+                    (now_ts, sid),
+                )
+                abandoned = int(cur.rowcount)
+                self.conn.execute(
+                    """
+                    INSERT INTO runtime_state (key, value_json, updated_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at
+                    """,
+                    (
+                        f"session_end:{sid}",
+                        json.dumps(
+                            {"session_id": sid, "reason": reason, "ended_at": now_ts},
+                            ensure_ascii=False,
+                        ),
+                        now_ts,
+                    ),
+                )
+
+            pruned_turns = int(
+                self.conn.execute(
+                    "DELETE FROM hook_turns WHERE turn_status != 'pending' AND updated_at < ?",
+                    (cutoff,),
+                ).rowcount
+            )
+            pruned_jobs = int(
+                self.conn.execute(
+                    "DELETE FROM distill_jobs WHERE status IN ('done', 'dead_letter', 'skipped') AND updated_at < ?",
+                    (cutoff,),
+                ).rowcount
+            )
+            return {
+                "session_id": sid,
+                "abandoned_turns": abandoned,
+                "pruned_turns": pruned_turns,
+                "pruned_jobs": pruned_jobs,
+            }
+
+        return self._exec_write(_op)
+
+    def enqueue_distill_job(
+        self,
+        session_id: str,
+        turn_id: str,
+        *,
+        conversation_id: str | None,
+        user_prompt: str,
+        assistant_output: str | None = None,
+        max_attempts: int = 3,
+        now: float | None = None,
+    ) -> str | None:
+        """幂等持久化蒸馏任务；若该 (session_id, turn_id) 已入队则返回 None。"""
+        sid = (session_id or "default").strip() or "default"
+        tid = (turn_id or "").strip() or f"turn_{uuid.uuid4().hex[:12]}"
+        now_ts = float(now) if now is not None else time.time()
+        job_id = f"dj_{uuid.uuid4().hex[:16]}"
+
+        def _op() -> str | None:
+            cur = self.conn.execute(
+                """
+                INSERT OR IGNORE INTO distill_jobs (
+                    job_id, session_id, turn_id, conversation_id,
+                    user_prompt, assistant_output, status, attempts,
+                    max_attempts, next_retry_at, locked_at, last_error,
+                    created_at, updated_at, finished_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?, NULL, '', ?, ?, NULL)
+                """,
+                (
+                    job_id,
+                    sid,
+                    tid,
+                    conversation_id,
+                    user_prompt,
+                    assistant_output,
+                    max(1, int(max_attempts)),
+                    now_ts,
+                    now_ts,
+                    now_ts,
+                ),
+            )
+            return job_id if cur.rowcount > 0 else None
+
+        return self._exec_write(_op)
+
+    def recover_stale_distill_jobs(
+        self,
+        *,
+        lease_seconds: float = 300.0,
+        now: float | None = None,
+    ) -> int:
+        """回收因进程异常终止卡在 running 状态的僵尸蒸馏任务。"""
+        now_ts = float(now) if now is not None else time.time()
+        stale_before = now_ts - max(30.0, float(lease_seconds))
+
+        def _op() -> int:
+            dead = self.conn.execute(
+                """
+                UPDATE distill_jobs
+                SET status = 'dead_letter', locked_at = NULL,
+                    last_error = CASE WHEN last_error = '' THEN 'worker lease expired' ELSE last_error END,
+                    updated_at = ?, finished_at = ?
+                WHERE status = 'running' AND locked_at IS NOT NULL AND locked_at < ? AND attempts >= max_attempts
+                """,
+                (now_ts, now_ts, stale_before),
+            ).rowcount
+            requeued = self.conn.execute(
+                """
+                UPDATE distill_jobs
+                SET status = 'failed', locked_at = NULL, next_retry_at = ?,
+                    last_error = CASE WHEN last_error = '' THEN 'worker lease expired' ELSE last_error END,
+                    updated_at = ?
+                WHERE status = 'running' AND locked_at IS NOT NULL AND locked_at < ? AND attempts < max_attempts
+                """,
+                (now_ts, now_ts, stale_before),
+            ).rowcount
+            return int(dead) + int(requeued)
+
+        return self._exec_write(_op)
+
+    def claim_next_distill_job(
+        self,
+        *,
+        job_id: str | None = None,
+        now: float | None = None,
+    ) -> dict[str, Any] | None:
+        """原子抢占一条到期的蒸馏任务置为 running。"""
+        now_ts = float(now) if now is not None else time.time()
+
+        def _op() -> dict[str, Any] | None:
+            if job_id:
+                row = self.conn.execute(
+                    """
+                    SELECT * FROM distill_jobs
+                    WHERE job_id = ? AND status IN ('queued', 'failed') AND next_retry_at <= ?
+                    """,
+                    (job_id, now_ts),
+                ).fetchone()
+            else:
+                row = self.conn.execute(
+                    """
+                    SELECT * FROM distill_jobs
+                    WHERE status IN ('queued', 'failed') AND next_retry_at <= ?
+                    ORDER BY created_at ASC
+                    LIMIT 1
+                    """,
+                    (now_ts,),
+                ).fetchone()
+            if row is None:
+                return None
+            target_id = str(row["job_id"])
+            cur = self.conn.execute(
+                """
+                UPDATE distill_jobs
+                SET status = 'running', attempts = attempts + 1, locked_at = ?, updated_at = ?
+                WHERE job_id = ? AND status IN ('queued', 'failed')
+                """,
+                (now_ts, now_ts, target_id),
+            )
+            if cur.rowcount == 0:
+                return None
+            claimed = self.conn.execute(
+                "SELECT * FROM distill_jobs WHERE job_id = ?",
+                (target_id,),
+            ).fetchone()
+            return dict(claimed) if claimed is not None else None
+
+        return self._exec_write(_op)
+
+    def finish_distill_job(
+        self,
+        job_id: str,
+        *,
+        ok: bool,
+        error: str = "",
+        now: float | None = None,
+    ) -> str:
+        """回写蒸馏任务终态或指数退避重试计划，返回更新后的 status。"""
+        now_ts = float(now) if now is not None else time.time()
+        backoff_schedule = (60.0, 300.0, 900.0)
+
+        def _op() -> str:
+            row = self.conn.execute(
+                "SELECT attempts, max_attempts FROM distill_jobs WHERE job_id = ?",
+                (job_id,),
+            ).fetchone()
+            if row is None:
+                return "missing"
+            if ok:
+                self.conn.execute(
+                    """
+                    UPDATE distill_jobs
+                    SET status = 'done', locked_at = NULL, last_error = '',
+                        updated_at = ?, finished_at = ?
+                    WHERE job_id = ?
+                    """,
+                    (now_ts, now_ts, job_id),
+                )
+                return "done"
+            attempts = int(row["attempts"])
+            max_attempts = int(row["max_attempts"])
+            err_text = (error or "unknown error")[:500]
+            if attempts >= max_attempts:
+                self.conn.execute(
+                    """
+                    UPDATE distill_jobs
+                    SET status = 'dead_letter', locked_at = NULL, last_error = ?,
+                        updated_at = ?, finished_at = ?
+                    WHERE job_id = ?
+                    """,
+                    (err_text, now_ts, now_ts, job_id),
+                )
+                return "dead_letter"
+            delay = backoff_schedule[min(max(0, attempts - 1), len(backoff_schedule) - 1)]
+            self.conn.execute(
+                """
+                UPDATE distill_jobs
+                SET status = 'failed', locked_at = NULL, next_retry_at = ?,
+                    last_error = ?, updated_at = ?
+                WHERE job_id = ?
+                """,
+                (now_ts + delay, err_text, now_ts, job_id),
+            )
+            return "failed"
+
+        return self._exec_write(_op)
+
+    def has_due_distill_jobs(self, *, now: float | None = None) -> bool:
+        now_ts = float(now) if now is not None else time.time()
+
+        def _op() -> bool:
+            row = self.conn.execute(
+                "SELECT 1 FROM distill_jobs WHERE status IN ('queued', 'failed') AND next_retry_at <= ? LIMIT 1",
+                (now_ts,),
+            ).fetchone()
+            return row is not None
+
+        return self._exec_read(_op)
+
+    def get_distill_job(self, job_id: str) -> dict[str, Any] | None:
+        def _op() -> dict[str, Any] | None:
+            row = self.conn.execute(
+                "SELECT * FROM distill_jobs WHERE job_id = ?",
+                (job_id,),
+            ).fetchone()
+            return dict(row) if row is not None else None
 
         return self._exec_read(_op)

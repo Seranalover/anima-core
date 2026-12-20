@@ -1,14 +1,14 @@
 # Anima Core 系统架构与技术文档
 
-> 版本：`0.4.0` (V2 Core: Schema v9)  
+> 版本：`0.5.0` (V2 Core: Schema v9 + `hook_turns` / `distill_jobs`)  
 > 项目目录：`<WORKSPACE_ROOT>/anima-core`  
-> 运行数据目录：`<WORKSPACE_ROOT>/.anima-core`（可通过 `--data-dir` 或 `ANIMA_DATA_DIR` 覆盖，支持多 Agent 物理隔离）
+> 运行数据目录：`<WORKSPACE_ROOT>/.anima-core`（可通过 `--data-dir` 或 `ANIMA_DATA_DIR` 覆盖，支持多 Agent / 多宿主物理隔离）
 
 ---
 
 ## 1. 系统定位与设计原则
 
-**Anima Core** 是一套平台无关的 AI 记忆、混合检索、多维情感与场景隔离人设引擎。现已支持通过 **MCP Server + 生命周期 Hooks + Rules** 接入 **Antigravity**，并通过原生 Cordis 插件 **`dsh-plugin` + 常驻 `anima-core bridge`** 接入 **DeepSeek Harness (`dsh`)**。
+**Anima Core** 是一套平台无关的 AI 记忆、混合检索、多维情感与场景隔离人设引擎。现已支持通过 **MCP Server + 统一生命周期 Hooks + Rules** 接入 **Antigravity** 与 **OpenAI Codex（CLI / Desktop）**，并通过原生 Cordis 插件 **`dsh-plugin` + 常驻 `anima-core bridge`** 接入 **DeepSeek Harness (`dsh`)**。
 
 核心设计原则：
 1. **内核与宿主解耦**：业务逻辑全部收口在 `anima_core/`，不耦合 Antigravity 或 DSH 的具体运行时 API；`hooks/` 与 `mcp_server.py` 只是薄适配层。
@@ -90,7 +90,7 @@ sequenceDiagram
 ├── anima_core/
 │   ├── __init__.py       # 对外导出 AnimaEngine, AnimaConfig
 │   ├── config.py         # 路径解析、环境变量与 config.json 加载
-│   ├── storage.py        # SQLite WAL 持久化层（RLock/事务/热备恢复/9 张核心表与迁移）
+│   ├── storage.py        # SQLite WAL 持久化层（RLock/事务/热备恢复/核心表 + hook_turns/distill_jobs）
 │   ├── tokenizer.py      # 中英文混合分词、Jaccard 去重、标准 BM25 打分
 │   ├── embeddings.py     # 本地 ONNX 句向量推理 (Xenova/bge-small-zh-v1.5)
 │   ├── retrieval.py      # BM25 + 向量 RRF 融合、鲜活度与可信度加权
@@ -98,15 +98,19 @@ sequenceDiagram
 │   ├── persona.py        # 会话/场景隔离、channel 风格过滤、语料衰减采样
 │   ├── diary.py          # 日记管理、无数字心境描写与 SQLite/Markdown 双写同步
 │   ├── importer.py       # DSH 只读迁移器 (Lume / 鱼的记忆 / 飞鱼情绪)
-│   ├── distiller.py      # L0 门控、5 档自适应异步蒸馏、原文 quote 核验与后台 worker
+│   ├── distiller.py      # L0 门控、5 档自适应异步蒸馏、原文 quote 核验与 SQLite 持久化队列 worker
 │   ├── dreamer.py        # 条件门控低频 Sleep Cycle 梦境整理与待拍板提案生成
 │   ├── bridge.py         # DSH 等外部宿主用的常驻 NDJSON stdio 桥接服务
-│   ├── cli.py            # 统一 CLI 入口 (mcp / hook / ui / bridge，支持 --data-dir)
+│   ├── codex_installer.py# OpenAI Codex CLI 幂等安装/卸载器（config.toml / hooks.json / AGENTS.md）
+│   ├── hooks/            # 统一生命周期编排器 (lifecycle.py) 与 Antigravity/Codex 协议适配入口
+│   ├── cli.py            # 统一 CLI 入口 (mcp / hook / install / ui / bridge，支持 --data-dir)
 │   ├── engine.py         # 统一门面 AnimaEngine（可信度校验、L0/LLM 捕获、L2 聚类与演化链）
 │   ├── workbench.py      # 前端工作台共享动作分发器
 │   ├── web_ui.py         # 独立本地 HTTP Web 服务（Host/Origin/Token/限长保护）
 │   ├── ui/workbench.html # 双端复用零构建管理前端 (MCP App + HTTP)
 │   └── mcp_server.py     # 零外部依赖 JSON-RPC 2.0 Stdio MCP Server (含 ui:// 资源)
+├── codex-plugin/         # OpenAI Codex 公共可移植插件包 (.codex-plugin/plugin.json + .mcp.json + skills/)
+├── .agents/plugins/      # Codex 本地/仓库级市场索引 (marketplace.json)
 ├── dsh-plugin/           # DeepSeek Harness (DSH) 原生 Cordis 适配器包
 │   ├── lib/              # index.js, bridge-client.js, text.js
 │   ├── test/             # plugin.test.mjs 实进程联调测试

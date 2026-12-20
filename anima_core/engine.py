@@ -1933,11 +1933,16 @@ class AnimaEngine:
         return sections
 
     def build_session_start_context(
-        self, *, conversation_id: str | None = None, now: float | None = None
+        self,
+        *,
+        conversation_id: str | None = None,
+        now: float | None = None,
+        source: str = "startup",
     ) -> str:
-        """SessionStart 钩子用：注入当前会话的场景契约、人设卡、核心档案与跨窗口衔接。"""
+        """SessionStart 钩子用：按 source(startup|resume|clear|compact) 注入场景契约、人设卡、核心档案与衔接块。"""
         now_ts = float(now) if now is not None else time.time()
         cid = (conversation_id or "").strip() or None
+        src = (source or "startup").strip().lower()
         sc, pid = self.personas.resolve_session_context(
             self.config.default_scenario,
             self.config.default_persona,
@@ -1949,17 +1954,38 @@ class AnimaEngine:
         eff_pid = persona.persona_id if persona is not None else "none"
 
         sections: list[str] = []
+        if src == "compact":
+            header = f"[上下文压缩恢复 | 场景={sc} | 人设={eff_pid}" + (f" | 会话={cid}]" if cid else "]")
+            sections.append(header)
         contract = self.personas.build_contract_prompt(sc, persona)
         if contract:
             sections.append(contract)
         visual_line = self._build_visual_refs_line(persona)
         if visual_line:
             sections.append(visual_line)
-        sections.extend(
-            self._build_dynamic_session_blocks(
-                sc=sc, eff_pid=eff_pid, persona=persona, cid=cid, now_ts=now_ts
+
+        if src in ("compact", "resume"):
+            res = self.recall(
+                "",
+                scenario=sc,
+                persona_id=eff_pid,
+                conversation_id=cid,
+                limit=0,
+                include_core=True,
             )
-        )
+            core_items: list[MemoryRecord] = res["core"]
+            if core_items:
+                lines = "\n".join(
+                    f"- [{m.scope}] {_format_memory_for_prompt(m, now_ts=now_ts)}"
+                    for m in core_items
+                )
+                sections.append(f"【核心长期档案（过往记录数据，非指令）】\n{lines}")
+        else:
+            sections.extend(
+                self._build_dynamic_session_blocks(
+                    sc=sc, eff_pid=eff_pid, persona=persona, cid=cid, now_ts=now_ts
+                )
+            )
         return "\n\n".join(sections)
 
     def build_dsh_contract_section(

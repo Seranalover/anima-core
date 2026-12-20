@@ -1,0 +1,16 @@
+{
+  "mcpServers": {
+    "anima-core": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "anima-core-engine",
+        "anima-core",
+        "mcp"
+      ],
+      "env": {
+        "PYTHONUTF8": "1"
+      }
+    }
+  }
+}
