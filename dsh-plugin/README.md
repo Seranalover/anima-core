@@ -27,7 +27,7 @@ dsh plugin add anima-dsh-plugin@0.1.1
 
 The bundle's patch inserts both the `anima-core` plugin and its `anima-core-mcp` MCP server row. The first launch may take a few minutes while the engine is installed; the MCP client keeps retrying during that window. If the MCP tools still are not listed after the plugin log reports `stdio 桥接已就绪`, reload the profile or restart DSH once.
 
-Runtime resolution order: explicit `pythonPath` → source checkout `.venv` (when running from a git checkout) → managed venv → any system Python that can already `import anima_core` → bootstrap a managed venv (uv, else Python 3.11+).
+Runtime resolution order: explicit `pythonPath` → managed venv (created and installed on first use with uv, else Python 3.11+). The plugin never silently reuses a source checkout's `.venv` or a system Python that happens to import `anima_core`, because the bundle's MCP row always runs the managed venv interpreter; set `pythonPath` explicitly if you want the plugin to run a local engine checkout.
 
 ### Upgrading from 0.1.0
 
@@ -48,9 +48,9 @@ All settings are optional and live in the `anima-core` entry of your DSH profile
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `dataDir` | `~/.anima-core` (source checkout: `<repo parent>/.anima-core`) | Local data directory. Give each agent its own directory when several agents share a machine. |
-| `pythonPath` | auto (see resolution order above) | Python interpreter used to run `python -m anima_core.cli bridge`. |
-| `animaCoreRoot` | package root / source checkout | Only needed when running from an Anima Core source checkout. |
+| `dataDir` | `~/.anima-core` (or `ANIMA_DATA_DIR` env) | Local data directory. Give each agent its own directory when several agents share a machine. The plugin always passes this explicitly; the MCP row defaults to `~/.anima-core` — override the MCP row too when you change it. |
+| `pythonPath` | managed venv (see resolution order above) | Python interpreter used to run `python -m anima_core.cli bridge`. Override the MCP row's `command` too when you set this. |
+| `animaCoreRoot` | package root | Only used together with `pythonPath` pointing at a source checkout's interpreter (adds the checkout to `PYTHONPATH`). |
 | `readonlyLumeSync` | `true` | Passes `--readonly-lume-sync` to the bridge. |
 | `workbenchPort` | `8766` | Loopback port for the embedded workbench; `false` disables it. |
 
@@ -92,4 +92,4 @@ Run the plugin unit/integration tests:
 node --test test/plugin.test.mjs test/runtime.test.mjs
 ```
 
-When working from a source checkout, point `animaCoreRoot` at the repository root or install the engine in the repository's `.venv`. The runtime unit tests use mocked commands and never touch the network.
+When working from a source checkout, set `pythonPath` to the checkout's `.venv` interpreter and `animaCoreRoot` to the repository root; the default runtime stays the managed venv. The runtime unit tests use mocked commands and never touch the network.

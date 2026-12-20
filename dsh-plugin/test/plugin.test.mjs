@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,6 +6,16 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 import { apply } from "../lib/index.js";
+
+// The plugin now always resolves the managed venv under DSH_HOME; keep tests
+// hermetic instead of touching the real ~/.dsh profile.
+const sharedDshHome = mkdtempSync(join(tmpdir(), "anima-dsh-home-"));
+process.env.DSH_HOME = sharedDshHome;
+after(() => {
+  try {
+    rmSync(sharedDshHome, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  } catch {}
+});
 
 function createMockCtx() {
   const sections = new Map();

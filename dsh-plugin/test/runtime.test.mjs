@@ -114,6 +114,47 @@ test("first use bootstraps managed venv with uv and installs the engine", async 
   }
 });
 
+test("default runtime stays on the managed venv even when a source checkout or system Python can import anima_core", async () => {
+  const home = tempHome();
+  const env = { DSH_HOME: home };
+  const venvDir = managedVenvDir(env);
+  const py = venvPython(venvDir);
+  const sourceRoot = join(home, "src");
+  mkdirSync(join(sourceRoot, "anima_core"), { recursive: true });
+  const commands = [];
+  let installed = false;
+
+  const run = async (command, args) => {
+    commands.push([command, ...args].join(" "));
+    if (command === "uv" && args[0] === "--version") return { ok: true, code: 0 };
+    if (command === "uv" && args[0] === "venv") return { ok: true, code: 0 };
+    if (command === "uv" && args[0] === "pip" && args[1] === "install") {
+      installed = true;
+      return { ok: true, code: 0 };
+    }
+    if (command === py) {
+      if (args.includes("import anima_core")) return { ok: installed, code: installed ? 0 : 1 };
+    }
+    // A system Python that could import the engine must still not be chosen.
+    if (["py", "python", "python3"].includes(command)) return { ok: true, code: 0 };
+    return { ok: false, code: 1 };
+  };
+
+  try {
+    const result = await ensureEngineRuntime({
+      env,
+      animaCoreRoot: sourceRoot,
+      run,
+      exists: (p) => p === py && installed,
+    });
+    assert.equal(result.command, py);
+    assert.equal(result.sourceRoot, null);
+    assert.ok(commands.some((c) => c.startsWith("uv pip install")));
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("without uv or Python 3.11+ the error tells the user what to install", async () => {
   const home = tempHome();
   try {

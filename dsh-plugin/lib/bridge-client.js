@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { delimiter, resolve } from "node:path";
+import { homedir } from "node:os";
+import { delimiter, join, resolve } from "node:path";
 import { ensureEngineRuntime } from "./runtime.js";
 
 const DEFAULT_TIMEOUT_MS = 8000;
@@ -54,9 +55,14 @@ export class BridgeClient {
     }
     this.runtime = runtime;
 
+    // Always pass a concrete data directory so the bridge and the bundled MCP
+    // row (which defaults to ~/.anima-core) agree even when a source pythonPath
+    // is configured and the engine would otherwise pick a repo-local default.
+    const dataDir = this.dataDir || process.env.ANIMA_DATA_DIR || join(homedir(), ".anima-core");
+
     const args = [...runtime.prefixArgs, "-m", "anima_core.cli", "bridge"];
     if (this.readonlyLumeSync) args.push("--readonly-lume-sync");
-    if (this.dataDir) args.push("--data-dir", this.dataDir);
+    args.push("--data-dir", dataDir);
     if (this.workbenchPort !== null && this.workbenchPort !== false) {
       args.push("--web-port", String(this.workbenchPort));
     }
@@ -69,9 +75,7 @@ export class BridgeClient {
       env.PYTHONPATH = existingPyPath;
     }
     env.PYTHONIOENCODING = "utf-8";
-    if (this.dataDir) {
-      env.ANIMA_DATA_DIR = this.dataDir;
-    }
+    env.ANIMA_DATA_DIR = dataDir;
 
     const child = spawn(runtime.command, args, {
       cwd: runtime.sourceRoot ?? process.cwd(),

@@ -324,28 +324,13 @@ export async function ensureEngineRuntime(options = {}) {
     return { ...configured, sourceRoot };
   }
 
-  if (sourceRoot) {
-    const sourceVenv = {
-      command: venvPython(join(sourceRoot, ".venv"), platform),
-      prefixArgs: [],
-    };
-    if (
-      exists(sourceVenv.command) &&
-      (await canImportEngine(sourceVenv, sourceRoot, env, run))
-    ) {
-      return { ...sourceVenv, sourceRoot };
-    }
-  }
-
+  // The managed venv is the single default runtime. The bundle's MCP row points
+  // at its interpreter, so never route the plugin to a source .venv or a system
+  // Python that the MCP row cannot see; explicit pythonPath stays an override.
   const venvDir = managedVenvDir(env);
   const managed = { command: venvPython(venvDir, platform), prefixArgs: [] };
   if (exists(managed.command) && (await canImportEngine(managed, null, env, run))) {
     return { ...managed, sourceRoot: null };
-  }
-
-  const systemPython = await findSystemPython({ env, run });
-  if (systemPython && (await canImportEngine(systemPython, null, env, run))) {
-    return { ...systemPython, sourceRoot: null };
   }
 
   return bootstrapManagedVenv({
