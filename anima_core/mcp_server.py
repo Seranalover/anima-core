@@ -253,18 +253,19 @@ TOOLS_SPEC: list[dict[str, Any]] = [
     },
     {
         "name": "anima_open_workbench",
-        "title": "Anima Core 工作台",
-        "description": "打开 Anima Core 可视化管理工作台（支持查看与编辑记忆、日记、人设、多维情绪及混合召回测试）。",
+        "title": "Anima Core Workbench",
+        "description": "Open the Anima Core visual Workbench (打开 Anima Core 工作台) to inspect and edit memories, diaries, personas, affect, and distillation settings. Launches the local browser Workbench automatically on non-embedded hosts like Codex and Claude Code.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "tab": {
                     "type": "string",
                     "enum": ["overview", "memories", "diaries", "personas", "affect"],
+                    "description": "Optional initial Workbench tab to open.",
                 },
                 "open_browser": {
                     "type": "boolean",
-                    "description": "可选：在不支持内嵌 MCP App 面板的宿主（如 Codex）中是否自动在本地浏览器打开工作台。",
+                    "description": "Optional: whether to auto-open the local HTTP Workbench in the default browser on hosts without embedded MCP App panes (e.g., Codex, Claude Code).",
                 },
             },
         },
@@ -354,7 +355,8 @@ class AnimaMcpServer:
             return not self._client_supports_mcp_apps
         if env_flag in ("0", "false", "no", "off"):
             return False
-        return "codex" in self._client_name.lower() and not self._client_supports_mcp_apps
+        low_client = self._client_name.lower()
+        return ("codex" in low_client or "claude" in low_client) and not self._client_supports_mcp_apps
 
     def _resolve_session_target(
         self, explicit_conversation_id: str | None

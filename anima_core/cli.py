@@ -16,7 +16,7 @@ def main(argv: list[str] | None = None) -> int:
     mcp_parser = sub.add_parser("mcp", help="Run the Anima Core MCP stdio server")
     mcp_parser.add_argument("--data-dir", type=str, default=None, help="Override Anima data directory")
 
-    hook_parser = sub.add_parser("hook", help="Run a host lifecycle hook (Antigravity / Codex)")
+    hook_parser = sub.add_parser("hook", help="Run a host lifecycle hook (Antigravity / Codex / Claude Code)")
     hook_parser.add_argument(
         "hook_name",
         choices=("session-start", "pre-invocation", "user-prompt-submit", "stop", "session-end"),
@@ -24,20 +24,20 @@ def main(argv: list[str] | None = None) -> int:
     )
     hook_parser.add_argument(
         "--host",
-        choices=("auto", "antigravity", "codex"),
+        choices=("auto", "antigravity", "codex", "claude-code"),
         default="auto",
         help="Host hook wire protocol (default: auto)",
     )
     hook_parser.add_argument("--data-dir", type=str, default=None, help="Override Anima data directory")
 
     install_parser = sub.add_parser("install", help="Install or uninstall Anima Core for a host")
-    install_parser.add_argument("target", choices=("codex",), help="Target host to configure")
+    install_parser.add_argument("target", choices=("codex", "claude-code"), help="Target host to configure")
     install_parser.add_argument("--scope", choices=("user", "project"), default="user")
     install_parser.add_argument("--project-dir", type=str, default=None)
     install_parser.add_argument("--data-dir", type=str, default=None, help="Override isolated Anima data directory")
     install_parser.add_argument("--mode", choices=("uvx", "python"), default="uvx")
-    install_parser.add_argument("--no-hooks", action="store_true", help="Skip writing hooks.json")
-    install_parser.add_argument("--no-agents-md", action="store_true", help="Skip updating AGENTS.md")
+    install_parser.add_argument("--no-hooks", action="store_true", help="Skip writing hooks config")
+    install_parser.add_argument("--no-agents-md", action="store_true", help="Skip updating AGENTS.md / CLAUDE.md")
     install_parser.add_argument("--uninstall", action="store_true", help="Remove Anima Core entries from host config")
 
     ui_parser = sub.add_parser("ui", help="Launch the local Anima Core Workbench web UI")
@@ -80,20 +80,35 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "install":
         import json as _json
 
-        from anima_core.codex_installer import install_codex, uninstall_codex
-
         proj = Path(args.project_dir) if args.project_dir else None
-        if args.uninstall:
-            res = uninstall_codex(scope=args.scope, project_dir=proj)
+        if args.target == "claude-code":
+            from anima_core.claude_installer import install_claude_code, uninstall_claude_code
+
+            if args.uninstall:
+                res = uninstall_claude_code(scope=args.scope, project_dir=proj)
+            else:
+                res = install_claude_code(
+                    scope=args.scope,
+                    project_dir=proj,
+                    data_dir=resolved_data_dir,
+                    mode=args.mode,
+                    install_hooks=not args.no_hooks,
+                    install_claude_md=not args.no_agents_md,
+                )
         else:
-            res = install_codex(
-                scope=args.scope,
-                project_dir=proj,
-                data_dir=resolved_data_dir,
-                mode=args.mode,
-                install_hooks=not args.no_hooks,
-                install_agents_md=not args.no_agents_md,
-            )
+            from anima_core.codex_installer import install_codex, uninstall_codex
+
+            if args.uninstall:
+                res = uninstall_codex(scope=args.scope, project_dir=proj)
+            else:
+                res = install_codex(
+                    scope=args.scope,
+                    project_dir=proj,
+                    data_dir=resolved_data_dir,
+                    mode=args.mode,
+                    install_hooks=not args.no_hooks,
+                    install_agents_md=not args.no_agents_md,
+                )
         print(_json.dumps(res, ensure_ascii=False, indent=2))
         return 0
 

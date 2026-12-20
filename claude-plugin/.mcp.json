@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "anima-core": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "anima-core-engine",
+        "anima-core",
+        "mcp"
+      ],
+      "env": {
+        "ANIMA_WORKBENCH_BROWSER": "1",
+        "ANIMA_WORKBENCH_PORT": "8768",
+        "PYTHONUTF8": "1"
+      }
+    }
+  }
+}

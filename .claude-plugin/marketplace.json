@@ -1,0 +1,16 @@
+{
+  "name": "anima-core-marketplace",
+  "description": "Official marketplace for Anima Core — dual-scope local memory, hybrid BM25+ONNX retrieval, narrative affect, and scenario-isolated persona engine.",
+  "owner": {
+    "name": "Seranalover",
+    "url": "https://github.com/Seranalover"
+  },
+  "plugins": [
+    {
+      "name": "anima-core",
+      "source": "./claude-plugin",
+      "description": "Dual-scope memory, hybrid local BM25+ONNX retrieval, narrative affect, and scenario-isolated persona engine for Claude Code.",
+      "version": "0.6.0"
+    }
+  ]
+}

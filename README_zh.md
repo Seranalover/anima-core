@@ -9,6 +9,7 @@ Anima Core 试图解决传统插件“工程记忆没灵魂、陪伴角色不能
 > **当前宿主支持进度**：
 > - **Antigravity**：已完成并可日常使用（MCP Server + 生命周期 Hooks + 原生 MCP App 工作台 + 独立本地 HTTP Web UI）。
 > - **OpenAI Codex（CLI / Desktop）**：已支持（公共插件包 `codex-plugin/` 含 MCP + Skill 面向插件市场分发；本地增强版通过 `anima-core install codex` 挂载 `SessionStart` / `UserPromptSubmit` / `Stop` / `SessionEnd` 四阶段 Hooks 与独立数据目录）。
+> - **Anthropic Claude Code（CLI / Desktop Code）**：已支持（标准插件包 `claude-plugin/` 原生集成 MCP + 4 阶段 Hooks + Skill，支持官方 `/plugin install` 与本地幂等安装器 `anima-core install claude-code`）。
 > - **DeepSeek Harness (`dsh`)**：已支持（原生 `dsh-plugin` Cordis 适配器 + 常驻 `anima-core bridge` NDJSON stdio 桥接 + `--data-dir` / `ANIMA_DATA_DIR` 多 Agent 物理隔离，见 [dsh-plugin/README.md](dsh-plugin/README.md)）。
 
 ---
@@ -89,7 +90,26 @@ uv tool install anima-core-engine
      codex plugin add anima-core@anima-core-marketplace
      ```
 
-### 方式 D：本地源码安装（Python 3.11+）
+### 方式 D：接入 Anthropic Claude Code（CLI / Desktop Code）
+
+提供**官方插件市场一键安装**与**本地隔离安装器**两种方式（端口默认 `8768`，与 Antigravity `8765` / DSH `8766` / Codex `8767` 互不冲突）：
+
+1. **官方插件市场一键安装（推荐，自带 MCP + 4 阶段 Hooks + Skill）**：
+   ```bash
+   # 在 Claude Code 会话内直接运行（Claude Code 2.1.275+）：
+   /plugin install anima-core --marketplace Seranalover/anima-core
+   ```
+2. **本地隔离安装器（适合自定义 `--data-dir` 或源码开发）**：
+   ```bash
+   # 通过 PyPI / uvx 幂等写入 ~/.claude/settings.json、MCP 与 CLAUDE.md：
+   uvx --from anima-core-engine anima-core install claude-code --data-dir ~/.anima-core-claude
+
+   # 或在克隆源码后用隔离 .venv 安装（Windows 自动转换 POSIX 路径以兼容 Git Bash Hooks，支持 --uninstall）：
+   .venv/Scripts/python scripts/install_claude.py --scope user --mode python --data-dir ~/.anima-core-claude
+   ```
+   > 快捷切模式推荐使用 `#animacore work|daily|rp`；需要管理记忆或人设时，直接说「打开 Anima Core 工作台」或 `"Open the Anima Core Workbench"` 即可自动拉起本地浏览器工作台（注意：Claude Desktop 请切至顶部的 **Code** 标签页或使用终端 `claude` CLI）。
+
+### 方式 E：本地源码安装（Python 3.11+）
 
 ```bash
 git clone https://github.com/Seranalover/anima-core.git
@@ -131,6 +151,7 @@ python scripts/setup.py
   - [x] 跨夜/积压低频 Sleep Cycle 梦境整理、近期念头注入与双通道待拍板审批
   - [x] DeepSeek Harness (`dsh`) 原生 Cordis 插件适配器（见 [dsh-plugin/README.md](dsh-plugin/README.md)）与 `--data-dir` 多 Agent 物理隔离
   - [x] OpenAI Codex（CLI / Desktop）宿主适配：统一生命周期编排、SQLite `hook_turns` / `distill_jobs` 持久化队列、公共插件包 `codex-plugin/` 与幂等安装器 `anima-core install codex`
+  - [x] Anthropic Claude Code（CLI / Desktop Code）宿主适配：原生带 4 阶段 Hooks 的 `claude-plugin/`、`.claude-plugin/marketplace.json`、`anima-core install claude-code` 与按需浏览器工作台
 
 ---
 

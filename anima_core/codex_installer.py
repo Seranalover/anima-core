@@ -36,7 +36,7 @@ CODEX_AGENTS_RULES = """# Anima Core 行为指南（Codex）
    - 原话摘录放进 `evidence: [{"type": "turn", "quote": "原话"}]`，不编造；按实声明 `epistemic_type`（`stated` / `agreement` / `inference` / `belief`）。
 3. **查询、日记与交接**：
    - 深搜记忆、查日记、查状态统一调用 `anima_query`；准备换新会话继续长任务时调用 `anima_save(kind="handoff", ...)`。
-   - 当用户明确要求「打开 Anima Core 工作台」（或管理 Anima Core 的记忆、人设、情绪、日记、蒸馏配置）时，直接调用 `anima_open_workbench(tab=...)` 自动在本地浏览器拉起工作台并返回可点击链接（不要在用户泛指其他工作台时误触发；如浏览器未自动弹出，可将返回的 `workbench_url` 提供给用户，或提示运行 `anima-core ui --data-dir ~/.anima-core-codex`）。
+   - 当用户明确要求「打开 Anima Core 工作台」或 "Open the Anima Core Workbench"（或管理 Anima Core 的记忆、人设、情绪、日记、蒸馏配置）时，直接调用 `anima_open_workbench(tab=...)` 自动在本地浏览器拉起工作台并返回可点击链接（不要在用户泛指其他工作台时误触发；如浏览器未自动弹出，可将返回的 `workbench_url` 提供给用户，或提示运行 `anima-core ui --data-dir ~/.anima-core-codex`）。
 """
 
 

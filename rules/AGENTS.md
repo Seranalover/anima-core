@@ -6,7 +6,7 @@
    - 支持三种场景：`work`（工作学习）、`daily`（日常对话）、`rp`（角色扮演），并在会话级按 `conversationId` 独立隔离。
    - 切到 `work` 模式时，若当前激活了具体人设，则由**同一个角色进入工作态**（收起括号动作与撒娇起哄，保留判断底色与明确标记为 `work_protocol` 的工作沟通约定，私密关系记忆与普通风格规则硬屏蔽）；若希望切到无任何人设的纯工程助手，用 `/animacore work none` 或 `anima_switch_mode(scenario="work", persona_id="none")`。
    - 切换到日常或角色扮演时，调用 `anima_switch_mode(scenario="daily" 或 "rp", persona_id=...)`（或使用 `/animacore daily` / `/animacore rp`）。
-   - **协议局限与 `conversation_id`**：部分宿主（如 Antigravity、Codex）的 MCP Stdio `tools/call` 不自带宿主会话 ID；单窗口下自动路由至当前唯一活跃会话；若同时开启多窗口并发（工具返回 `CONCURRENT_SESSIONS_AMBIGUOUS` 警告或注入头含 `[会话=...]`），请从注入头读取 `[会话=...]` 并显式传入 `conversation_id`。
+   - **协议局限与 `conversation_id`**：部分宿主（如 Antigravity、Codex、Claude Code）的 MCP Stdio `tools/call` 不自带宿主会话 ID；单窗口下自动路由至当前唯一活跃会话；若同时开启多窗口并发（工具返回 `CONCURRENT_SESSIONS_AMBIGUOUS` 警告或注入头含 `[会话=...]`），请从注入头读取 `[会话=...]` 并显式传入 `conversation_id`。
 
 2. **主动记忆、蒸馏叙事与作用域 / 通道隔离**：
    - 常规显性偏好会由后台 `Stop` 钩子自动记作 `{称呼}说：「原文」` 存入 `episodic` 留底；遇到复杂、关键、约定或需要覆旧（`supersede_id`）的信息时，调用 `anima_save(kind="memory", ...)`：

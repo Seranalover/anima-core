@@ -1,6 +1,6 @@
 # Anima Core 系统架构与技术文档
 
-> 版本：`0.5.0` (V2 Core: Schema v9 + `hook_turns` / `distill_jobs`)  
+> 版本：`0.6.0` (V2 Core: Schema v9 + `hook_turns` / `distill_jobs`)  
 > 项目目录：`<WORKSPACE_ROOT>/anima-core`  
 > 运行数据目录：`<WORKSPACE_ROOT>/.anima-core`（可通过 `--data-dir` 或 `ANIMA_DATA_DIR` 覆盖，支持多 Agent / 多宿主物理隔离）
 
@@ -8,7 +8,7 @@
 
 ## 1. 系统定位与设计原则
 
-**Anima Core** 是一套平台无关的 AI 记忆、混合检索、多维情感与场景隔离人设引擎。现已支持通过 **MCP Server + 统一生命周期 Hooks + Rules** 接入 **Antigravity** 与 **OpenAI Codex（CLI / Desktop）**，并通过原生 Cordis 插件 **`dsh-plugin` + 常驻 `anima-core bridge`** 接入 **DeepSeek Harness (`dsh`)**。
+**Anima Core** 是一套平台无关的 AI 记忆、混合检索、多维情感与场景隔离人设引擎。现已支持通过 **MCP Server + 统一生命周期 Hooks + Rules** 接入 **Antigravity**、**OpenAI Codex（CLI / Desktop）** 与 **Anthropic Claude Code（CLI / Desktop Code）**，并通过原生 Cordis 插件 **`dsh-plugin` + 常驻 `anima-core bridge`** 接入 **DeepSeek Harness (`dsh`)**。
 
 核心设计原则：
 1. **内核与宿主解耦**：业务逻辑全部收口在 `anima_core/`，不耦合 Antigravity 或 DSH 的具体运行时 API；`hooks/` 与 `mcp_server.py` 只是薄适配层。
@@ -102,15 +102,18 @@ sequenceDiagram
 │   ├── dreamer.py        # 条件门控低频 Sleep Cycle 梦境整理与待拍板提案生成
 │   ├── bridge.py         # DSH 等外部宿主用的常驻 NDJSON stdio 桥接服务
 │   ├── codex_installer.py# OpenAI Codex CLI 幂等安装/卸载器（config.toml / hooks.json / AGENTS.md）
-│   ├── hooks/            # 统一生命周期编排器 (lifecycle.py) 与 Antigravity/Codex 协议适配入口
+│   ├── claude_installer.py# Anthropic Claude Code 幂等安装/卸载器（settings.json / MCP / CLAUDE.md）
+│   ├── hooks/            # 统一生命周期编排器 (lifecycle.py) 与 Antigravity/Codex/Claude Code 协议适配入口
 │   ├── cli.py            # 统一 CLI 入口 (mcp / hook / install / ui / bridge，支持 --data-dir)
 │   ├── engine.py         # 统一门面 AnimaEngine（可信度校验、L0/LLM 捕获、L2 聚类与演化链）
 │   ├── workbench.py      # 前端工作台共享动作分发器
 │   ├── web_ui.py         # 独立本地 HTTP Web 服务（Host/Origin/Token/限长保护）
 │   ├── ui/workbench.html # 双端复用零构建管理前端 (MCP App + HTTP)
-│   └── mcp_server.py     # 零外部依赖 JSON-RPC 2.0 Stdio MCP Server (含 ui:// 资源)
+│   └── mcp_server.py     # 零外部依赖 JSON-RPC 2.0 Stdio MCP Server (含 ui:// 资源与按需浏览器工作台)
 ├── codex-plugin/         # OpenAI Codex 公共可移植插件包 (.codex-plugin/plugin.json + .mcp.json + skills/)
 ├── .agents/plugins/      # Codex 本地/仓库级市场索引 (marketplace.json)
+├── claude-plugin/        # Anthropic Claude Code 完整插件包 (.claude-plugin/plugin.json + hooks/ + .mcp.json + skills/)
+├── .claude-plugin/       # Claude Code 仓库级市场索引 (marketplace.json)
 ├── dsh-plugin/           # DeepSeek Harness (DSH) 原生 Cordis 适配器包
 │   ├── lib/              # index.js, bridge-client.js, text.js
 │   ├── test/             # plugin.test.mjs 实进程联调测试

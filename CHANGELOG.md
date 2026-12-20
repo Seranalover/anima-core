@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.6.0 (2026-12-20)
+
+### Added
+- **Anthropic Claude Code Adapter, Plugin Bundle & Marketplace (`anima_core/hooks/lifecycle.py`, `anima_core/claude_installer.py`, `anima_core/cli.py`, `claude-plugin/`, `.claude-plugin/marketplace.json`)**:
+  - Added `ClaudeCodeAdapter` (`--host claude-code`) reusing the unified `LifecycleOrchestrator` with `claude:` session prefix isolation and automatic `latest_pending_hook_turn` correlation for hosts that omit `turn_id`.
+  - Added full Claude Code plugin bundle (`claude-plugin/.claude-plugin/plugin.json`, `hooks/hooks.json`, `.mcp.json`, `skills/anima-core/SKILL.md`) and root marketplace manifest (`.claude-plugin/marketplace.json`), validated with `claude plugin validate`.
+  - Added `anima-core install claude-code` (and `scripts/install_claude.py` / `scripts/claude_hook.py`) to idempotently configure `settings.json` hooks (normalizing POSIX `/` paths for Windows Git Bash compatibility), register the stdio MCP server via `claude mcp add-json` (default Workbench port `8768`), and maintain marked `CLAUDE.md` rules with clean `--uninstall`.
+  - Extended `AnimaMcpServer` (`anima_open_workbench`) with Claude Code auto-detection and bilingual English/Chinese tool & rule descriptions so both domestic and overseas users can trigger `"Open the Anima Core Workbench"` / 「打开 Anima Core 工作台」 seamlessly.
+  - Added unit and regression tests in `tests/test_claude_adapter.py` (total 75 Python unit tests).
+
 ## v0.5.1 (2026-12-20)
 
 ### Added & Improved

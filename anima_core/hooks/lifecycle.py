@@ -215,6 +215,8 @@ def detect_host(raw_event: dict[str, Any], host: str = "auto") -> str:
         return "antigravity"
     if h == "codex":
         return "codex"
+    if h in ("claude-code", "claude", "claude_code"):
+        return "claude-code"
     codex_markers = (
         "hook_event_name",
         "session_id",
@@ -330,11 +332,12 @@ class CodexAdapter:
     """OpenAI Codex CLI Hook 协议适配器（各事件独立输入/输出协议）。"""
 
     host_name = "codex"
+    session_prefix = "codex"
 
-    @staticmethod
-    def _conv_id(session_id: str | None) -> str | None:
+    @classmethod
+    def _conv_id(cls, session_id: str | None) -> str | None:
         sid = (session_id or "").strip()
-        return f"codex:{sid}" if sid else None
+        return f"{cls.session_prefix}:{sid}" if sid else None
 
     def parse_session_start(self, raw: dict[str, Any]) -> SessionStartEvent:
         sid = str(raw.get("session_id") or "").strip() or None
@@ -419,8 +422,19 @@ class CodexAdapter:
         return {}
 
 
+class ClaudeCodeAdapter(CodexAdapter):
+    """Anthropic Claude Code Hook 协议适配器（与 Codex 同源标准 JSON 协议，使用 claude: 会话前缀隔离）。"""
+
+    host_name = "claude-code"
+    session_prefix = "claude"
+
+
 def get_adapter(host: str) -> AntigravityAdapter | CodexAdapter:
-    return CodexAdapter() if host == "codex" else AntigravityAdapter()
+    if host == "claude-code":
+        return ClaudeCodeAdapter()
+    if host == "codex":
+        return CodexAdapter()
+    return AntigravityAdapter()
 
 
 # ── 唯一生命周期编排器 ──
@@ -517,7 +531,7 @@ class LifecycleOrchestrator:
         prompt_source = "stop_event"
         assistant_out = event.assistant_output
 
-        if event.host == "codex":
+        if event.host in ("codex", "claude-code"):
             cached_turn = (
                 engine.storage.get_hook_turn(sid, event.turn_id)
                 if event.turn_id
@@ -546,9 +560,9 @@ class LifecycleOrchestrator:
         if not user_input:
             return TurnEndResult(captured=False, distill_queued=False)
 
-        # 2. 原子幂等捕获 Turn（Codex 按 (session_id, turn_id) 防重复处理）
+        # 2. 原子幂等捕获 Turn（Codex / Claude Code 按 (session_id, turn_id) 防重复处理）
         captured_turn_id = event.turn_id
-        if event.host == "codex":
+        if event.host in ("codex", "claude-code"):
             captured_row = engine.storage.capture_hook_turn_end(
                 sid,
                 event.turn_id,

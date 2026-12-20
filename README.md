@@ -9,6 +9,7 @@ Anima Core bridges the gap between **engineering assistants** (who need strict t
 > **Current Host Support**:
 > - **Antigravity**: Production-ready native plugin (MCP Server + Lifecycle Hooks + Native MCP App Workbench + Local HTTP Web UI).
 > - **OpenAI Codex (CLI / Desktop)**: Supported (portable public plugin bundle `codex-plugin/` with MCP + Skill for marketplace distribution, plus local enhanced hooks installer `anima-core install codex` supporting `SessionStart` / `UserPromptSubmit` / `Stop` / `SessionEnd` with isolated data directories).
+> - **Anthropic Claude Code (CLI / Desktop Code)**: Supported (full plugin bundle `claude-plugin/` with MCP + 4-stage lifecycle Hooks + Skill, native `/plugin install` marketplace support, and idempotent `anima-core install claude-code` installer).
 > - **DeepSeek Harness (`dsh`)**: Supported (`dsh-plugin` Cordis adapter + persistent `anima-core bridge` NDJSON stdio worker + `--data-dir` / `ANIMA_DATA_DIR` multi-agent isolation; see [dsh-plugin/README.md](dsh-plugin/README.md)).
 
 ---
@@ -89,7 +90,26 @@ Two complementary distributions share the same `anima-core-engine` core with iso
      codex plugin add anima-core@anima-core-marketplace
      ```
 
-### Option D: Local Source Setup (Python 3.11+)
+### Option D: Install for Anthropic Claude Code (CLI / Desktop Code)
+
+Choose either the one-step marketplace plugin or the local isolated installer (default Workbench port `8768`, isolated from Antigravity `8765`, DSH `8766`, and Codex `8767`):
+
+1. **One-Step Plugin Install (Recommended — bundles MCP + 4-stage Hooks + Skill)**:
+   ```bash
+   # Inside a Claude Code session (Claude Code 2.1.275+):
+   /plugin install anima-core --marketplace Seranalover/anima-core
+   ```
+2. **Local Isolated Installer (custom `--data-dir` or local source checkout)**:
+   ```bash
+   # Idempotently configure ~/.claude/settings.json, MCP, and CLAUDE.md via PyPI / uvx:
+   uvx --from anima-core-engine anima-core install claude-code --data-dir ~/.anima-core-claude
+
+   # Or install from a local source checkout (normalizes POSIX paths for Windows Git Bash hooks; supports --uninstall):
+   .venv/Scripts/python scripts/install_claude.py --scope user --mode python --data-dir ~/.anima-core-claude
+   ```
+   > Use `#animacore work|daily|rp` for quick scenario switches, and say `"Open the Anima Core Workbench"` to auto-launch the browser Workbench (in Claude Desktop, switch to the **Code** tab or run the `claude` CLI).
+
+### Option E: Local Source Setup (Python 3.11+)
 
 ```bash
 git clone https://github.com/Seranalover/anima-core.git
@@ -132,6 +152,7 @@ Anima Core minimizes confirmation popups out of the box:
   - [x] Backlog/overnight Sleep Cycle memory consolidation, short-TTL thoughts & dual-channel proposal approval
   - [x] DeepSeek Harness (`dsh`) Cordis plugin adapter ([dsh-plugin/README.md](dsh-plugin/README.md)) & `--data-dir` multi-agent isolation
   - [x] OpenAI Codex (CLI / Desktop) adapter: unified lifecycle orchestrator, SQLite `hook_turns` & `distill_jobs` persistence, portable `codex-plugin/` bundle, and idempotent `anima-core install codex` installer
+  - [x] Anthropic Claude Code (CLI / Desktop Code) adapter: full `claude-plugin/` bundle with 4-stage hooks, `.claude-plugin/marketplace.json`, idempotent `anima-core install claude-code` installer, and bilingual on-demand browser Workbench
 
 ---
 
