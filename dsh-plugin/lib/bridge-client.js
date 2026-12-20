@@ -1,58 +1,60 @@
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
-import { delimiter, dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { delimiter, resolve } from "node:path";
+import { ensureEngineRuntime } from "./runtime.js";
 
 const DEFAULT_TIMEOUT_MS = 8000;
 
-function resolveDefaultRoot() {
-  const here = dirname(fileURLToPath(import.meta.url));
-  return resolve(here, "..", "..");
-}
-
-function resolvePythonExecutable(root, configuredPython) {
-  if (configuredPython && typeof configuredPython === "string") {
-    return configuredPython.trim();
-  }
-  const winVenv = join(root, ".venv", "Scripts", "python.exe");
-  if (existsSync(winVenv)) return winVenv;
-  const unixVenv = join(root, ".venv", "bin", "python");
-  if (existsSync(unixVenv)) return unixVenv;
-  return process.platform === "win32" ? "python" : "python3";
-}
-
 /**
  * Persistent NDJSON stdio client talking to `python -m anima_core.cli bridge`.
+ * On first use it resolves a Python environment that can import anima_core,
+ * bootstrapping a managed venv when the host has nothing installed yet.
  */
 export class BridgeClient {
   constructor(options = {}) {
-    this.root = options.animaCoreRoot ? resolve(options.animaCoreRoot) : resolveDefaultRoot();
-    // `root` is a source checkout only when it actually contains the anima_core package;
-    // in an npm installation it resolves to node_modules and must not be added to PYTHONPATH.
-    this.sourceRoot = existsSync(join(this.root, "anima_core")) ? this.root : null;
-    this.python = resolvePythonExecutable(this.root, options.pythonPath);
+    this.animaCoreRoot = options.animaCoreRoot ? resolve(options.animaCoreRoot) : null;
+    this.pythonPath = options.pythonPath;
     this.dataDir = options.dataDir ? String(options.dataDir) : null;
     this.readonlyLumeSync = options.readonlyLumeSync ?? true;
     this.workbenchPort = options.workbenchPort === undefined ? 8766 : options.workbenchPort;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.logger = options.logger ?? console;
 
+    this.runtime = null;
     this.proc = null;
     this.buffer = "";
     this.nextId = 1;
     this.pending = new Map();
+    this.startPromise = null;
     this.closed = false;
   }
 
-  ensureStarted() {
+  async _ensureStarted() {
     if (this.closed) {
       throw new Error("BridgeClient is closed");
     }
     if (this.proc && !this.proc.killed && this.proc.exitCode === null) {
       return;
     }
+    if (!this.startPromise) {
+      this.startPromise = this._spawnBridge().finally(() => {
+        this.startPromise = null;
+      });
+    }
+    await this.startPromise;
+  }
 
-    const args = ["-m", "anima_core.cli", "bridge"];
+  async _spawnBridge() {
+    const runtime = await ensureEngineRuntime({
+      pythonPath: this.pythonPath,
+      animaCoreRoot: this.animaCoreRoot,
+      logger: this.logger,
+    });
+    if (this.closed) {
+      throw new Error("BridgeClient is closed");
+    }
+    this.runtime = runtime;
+
+    const args = [...runtime.prefixArgs, "-m", "anima_core.cli", "bridge"];
     if (this.readonlyLumeSync) args.push("--readonly-lume-sync");
     if (this.dataDir) args.push("--data-dir", this.dataDir);
     if (this.workbenchPort !== null && this.workbenchPort !== false) {
@@ -60,8 +62,10 @@ export class BridgeClient {
     }
 
     const env = { ...process.env };
-    if (this.sourceRoot) {
-      const existingPyPath = env.PYTHONPATH ? `${this.sourceRoot}${delimiter}${env.PYTHONPATH}` : this.sourceRoot;
+    if (runtime.sourceRoot) {
+      const existingPyPath = env.PYTHONPATH
+        ? `${runtime.sourceRoot}${delimiter}${env.PYTHONPATH}`
+        : runtime.sourceRoot;
       env.PYTHONPATH = existingPyPath;
     }
     env.PYTHONIOENCODING = "utf-8";
@@ -69,11 +73,28 @@ export class BridgeClient {
       env.ANIMA_DATA_DIR = this.dataDir;
     }
 
-    const child = spawn(this.python, args, {
-      cwd: this.sourceRoot ?? process.cwd(),
+    const child = spawn(runtime.command, args, {
+      cwd: runtime.sourceRoot ?? process.cwd(),
       env,
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
+    });
+
+    await new Promise((resolvePromise, rejectPromise) => {
+      const onSpawn = () => {
+        child.off("error", onError);
+        resolvePromise();
+      };
+      const onError = (err) => {
+        child.off("spawn", onSpawn);
+        rejectPromise(err);
+      };
+      child.once("spawn", onSpawn);
+      child.once("error", onError);
+    }).catch((err) => {
+      throw new Error(
+        `anima-core: 无法启动 Python 桥接（${runtime.command}）：${err?.message || err}`
+      );
     });
 
     this.proc = child;
@@ -89,6 +110,7 @@ export class BridgeClient {
     });
 
     child.on("error", (err) => {
+      if (this.proc === child) this.proc = null;
       this._rejectAll(err);
     });
 
@@ -133,8 +155,12 @@ export class BridgeClient {
     }
   }
 
-  request(method, params = {}) {
-    this.ensureStarted();
+  async request(method, params = {}) {
+    await this._ensureStarted();
+    const proc = this.proc;
+    if (!proc || proc.exitCode !== null || !proc.stdin) {
+      throw new Error("anima-bridge is not running");
+    }
     const id = this.nextId++;
     const payload = JSON.stringify({ id, method, params }) + "\n";
 
@@ -146,7 +172,7 @@ export class BridgeClient {
 
       this.pending.set(id, { resolve: resolvePromise, reject: rejectPromise, timer });
       try {
-        this.proc.stdin.write(payload, "utf8");
+        proc.stdin.write(payload, "utf8");
       } catch (err) {
         this.pending.delete(id);
         clearTimeout(timer);

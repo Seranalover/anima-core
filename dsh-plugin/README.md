@@ -1,18 +1,15 @@
 # Anima Core for DeepSeek Harness
 
-`anima-dsh-plugin` connects DeepSeek Harness (DSH) to a local [Anima Core](https://github.com/Seranalover/anima-core) engine. It injects the active persona and runtime context into each session, recalls relevant memories per turn, records turn outcomes for distillation, and adds an **Anima Core** sidebar entry that opens the embedded workbench.
+`anima-dsh-plugin` connects DeepSeek Harness (DSH) to a local [Anima Core](https://github.com/Seranalover/anima-core) engine. It injects the active persona and runtime context into each session, recalls relevant memories per turn, records turn outcomes for distillation, registers the Anima Core MCP tools automatically, and adds an **Anima Core** sidebar entry that opens the embedded workbench.
 
 ## Requirements
 
 - DeepSeek Harness (Desktop app, or a profile that supports bundles)
-- Python 3.11 or newer
-- The Anima Core engine installed in a Python environment:
+- One of:
+  - **uv** on `PATH` (recommended — the plugin will fetch Python 3.11 and create its own venv), or
+  - **Python 3.11 or newer** on `PATH` (the plugin creates a venv with it and installs the engine via pip).
 
-  ```bash
-  pip install "anima-core-engine>=0.4.1"
-  ```
-
-  The first start downloads the small ONNX embedding model, so network access is needed once.
+You do not need to pre-install `anima-core-engine`: on first use the plugin prepares a managed virtual environment at `~/.dsh/anima-core/runtime/venv` and runs `pip install "anima-core-engine>=0.4.1"` into it. Network access is needed once, both for that install and for the small ONNX embedding model the engine downloads on first start.
 
 ## Install
 
@@ -25,10 +22,16 @@ dsh plugin add anima-dsh-plugin
 If the release was published within the last 24 hours, pin the exact version:
 
 ```bash
-dsh plugin add anima-dsh-plugin@0.1.0
+dsh plugin add anima-dsh-plugin@0.1.1
 ```
 
-The bundle's patch inserts the `anima-core` plugin automatically. On first run the plugin uses `python` / `python3` from `PATH`, so make sure that interpreter can `import anima_core`; otherwise set `pythonPath` below.
+The bundle's patch inserts both the `anima-core` plugin and its `anima-core-mcp` MCP server row. The first launch may take a few minutes while the engine is installed; the MCP client keeps retrying during that window. If the MCP tools still are not listed after the plugin log reports `stdio 桥接已就绪`, reload the profile or restart DSH once.
+
+Runtime resolution order: explicit `pythonPath` → source checkout `.venv` (when running from a git checkout) → managed venv → any system Python that can already `import anima_core` → bootstrap a managed venv (uv, else Python 3.11+).
+
+### Upgrading from 0.1.0
+
+The bundle now registers the `anima-core-mcp` row itself. If you added that row manually as a second `insert` (for example following an older README), remove the manual insert first — otherwise the server name is declared twice. To keep a custom `dataDir` or `pythonPath`, use the override form shown below instead of `insert`.
 
 ## Configuration
 
@@ -39,7 +42,6 @@ All settings are optional and live in the `anima-core` entry of your DSH profile
   name: anima-dsh-plugin
   config:
     dataDir: 'C:\Users\<you>\.dsh\anima-core'    # database, personas, diaries, models
-    pythonPath: 'C:\Path\to\python.exe'           # interpreter that has anima-core-engine installed
     readonlyLumeSync: true
     workbenchPort: 8766
 ```
@@ -47,30 +49,34 @@ All settings are optional and live in the `anima-core` entry of your DSH profile
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `dataDir` | `~/.anima-core` (source checkout: `<repo parent>/.anima-core`) | Local data directory. Give each agent its own directory when several agents share a machine. |
-| `pythonPath` | source `.venv`, then `python` / `python3` on `PATH` | Python interpreter used to run `python -m anima_core.cli bridge`. |
+| `pythonPath` | auto (see resolution order above) | Python interpreter used to run `python -m anima_core.cli bridge`. |
 | `animaCoreRoot` | package root / source checkout | Only needed when running from an Anima Core source checkout. |
 | `readonlyLumeSync` | `true` | Passes `--readonly-lume-sync` to the bridge. |
 | `workbenchPort` | `8766` | Loopback port for the embedded workbench; `false` disables it. |
 
 Setting `dataDir` explicitly avoids surprises when the same machine hosts several agents.
 
-## MCP server (optional)
+### Custom `dataDir` or `pythonPath` and the MCP row
 
-The same engine exposes an MCP server. Point it at the same `dataDir` as the plugin:
+The bundle's `anima-core-mcp` row runs `~/.dsh/anima-core/runtime/venv` with the default `~/.anima-core` data directory. If you point `dataDir` somewhere else (or set `pythonPath` to another interpreter), override the `anima-core-mcp` row too and give the **complete** config (an override replaces the whole config):
 
-```json
-{
-  "mcpServers": {
-    "anima-core": {
-      "command": "python",
-      "args": ["-m", "anima_core.cli", "mcp", "--data-dir", "C:\\Users\\<you>\\.anima-core"],
-      "env": { "PYTHONUTF8": "1", "ANIMA_DATA_DIR": "C:\\Users\\<you>\\.anima-core" }
-    }
-  }
-}
+```yaml
+- id: anima-core-mcp
+  config:
+    serverName: anima-core
+    transport: stdio
+    command: 'C:\Path\to\python.exe'      # e.g. your pythonPath
+    args: ['-m', 'anima_core.cli', 'mcp', '--data-dir', 'C:\Users\<you>\.dsh\anima-core']
+    env:
+      PYTHONUTF8: '1'
+      ANIMA_DATA_DIR: 'C:\Users\<you>\.dsh\anima-core'
 ```
 
-If the engine is not installed in your default Python, use the same interpreter path as `pythonPath` above.
+Without that override the MCP tools would read a different data directory than the plugin.
+
+## MCP tools
+
+The bundle registers the engine's MCP server as server name `anima-core`, so tools such as `mcp__anima-core__anima_query` and `mcp__anima-core__anima_save` appear in DSH. The MCP server is started with the managed venv interpreter by default; see above when customising `pythonPath` / `dataDir`.
 
 ## Data and privacy
 
@@ -80,10 +86,10 @@ If the engine is not installed in your default Python, use the same interpreter 
 
 ## Development
 
-Run the plugin integration tests:
+Run the plugin unit/integration tests:
 
 ```bash
-node --test test/plugin.test.mjs
+node --test test/plugin.test.mjs test/runtime.test.mjs
 ```
 
-When working from a source checkout, point `animaCoreRoot` at the repository root or install the engine in the repository's `.venv`.
+When working from a source checkout, point `animaCoreRoot` at the repository root or install the engine in the repository's `.venv`. The runtime unit tests use mocked commands and never touch the network.

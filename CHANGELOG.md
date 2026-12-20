@@ -1,5 +1,14 @@
 # Changelog
 
+## dsh-plugin v0.1.1 (2026-12-20)
+
+### Added
+- **Self-bootstrapping DSH Plugin Runtime (`dsh-plugin/lib/runtime.js`, `dsh-plugin/lib/bridge-client.js`)**:
+  - On first use the DSH plugin now resolves a Python interpreter that can import `anima_core` (configured `pythonPath` → source `.venv` → managed venv at `~/.dsh/anima-core/runtime/venv` → a system Python that already has the engine), and otherwise bootstraps the managed venv with `uv` (or system Python 3.11+ / `pip`), installing `anima-core-engine>=0.4.1`. A lock file with stale-PID recovery avoids concurrent installers.
+- **Automatic MCP Server Registration (`dsh-plugin/cordis.patch.yml`)**:
+  - The bundle now inserts the `anima-core-mcp` row (`@deepseek-ai/dsh-mcp-client`, stdio) alongside the `anima-core` plugin so `mcp__anima-core__*` tools appear without manual MCP configuration. Reconnect budget covers the first-run engine install window.
+- Updated plugin README, locale descriptions and runtime tests (Antigravity, Claude Code and Codex adapters untouched).
+
 ## v0.6.0 (2026-12-20)
 
 ### Added

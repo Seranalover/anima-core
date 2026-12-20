@@ -2,3 +2,24 @@
 - insert:
     - id: anima-core
       name: 'anima-dsh-plugin'
+    - id: anima-core-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: anima-core
+        transport: stdio
+        # Python runtime managed by the plugin (auto-bootstrapped on first use).
+        # If you override pythonPath in the anima-core row, override this command too.
+        command: !!js "dshHomePath('anima-core', 'runtime', 'venv', process.platform === 'win32' ? 'Scripts/python.exe' : 'bin/python')"
+        args:
+          - '-m'
+          - 'anima_core.cli'
+          - 'mcp'
+        env:
+          PYTHONUTF8: '1'
+        # First launch may install the engine for a few minutes before this
+        # interpreter exists; keep retrying instead of giving up early.
+        reconnect:
+          enabled: true
+          initialDelayMs: 1000
+          maxDelayMs: 10000
+          maxAttempts: 60
