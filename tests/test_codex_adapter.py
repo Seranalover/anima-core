@@ -390,6 +390,82 @@ class CodexAdapterTests(unittest.TestCase):
 
         marketplace = json.loads((repo_root / ".agents" / "plugins" / "marketplace.json").read_text(encoding="utf-8"))
         self.assertEqual(marketplace["plugins"][0]["source"]["path"], "./codex-plugin")
+        self.assertEqual(manifest["interface"]["displayName"], "Anima Core")
+
+    def test_mcp_open_workbench_launches_http_for_codex_not_antigravity(self) -> None:
+        import os
+        import urllib.request
+        from anima_core.mcp_server import AnimaMcpServer
+
+        with TemporaryDirectory() as td:
+            eng = _make_engine(Path(td))
+            old_no_open = os.environ.get("ANIMA_WORKBENCH_NO_OPEN")
+            old_port = os.environ.get("ANIMA_WORKBENCH_PORT")
+            os.environ["ANIMA_WORKBENCH_NO_OPEN"] = "1"
+            os.environ["ANIMA_WORKBENCH_PORT"] = "0"
+            try:
+                # 1. Codex 客户端 -> 自动启动本地 HTTP 工作台并返回 workbench_url
+                codex_srv = AnimaMcpServer(eng)
+                try:
+                    codex_srv.handle_request(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 1,
+                            "method": "initialize",
+                            "params": {"clientInfo": {"name": "Codex Desktop", "version": "26.1215"}},
+                        }
+                    )
+                    resp = codex_srv.handle_request(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 2,
+                            "method": "tools/call",
+                            "params": {"name": "anima_open_workbench", "arguments": {"tab": "personas"}},
+                        }
+                    )
+                    assert resp is not None
+                    sc = resp["result"]["structuredContent"]
+                    self.assertIn("workbench_url", sc)
+                    self.assertTrue(sc["workbench_url"].endswith("/?tab=personas"))
+                    with urllib.request.urlopen(sc["workbench_url"], timeout=3) as r:
+                        self.assertEqual(r.status, 200)
+                finally:
+                    codex_srv.close()
+
+                # 2. Antigravity 客户端 -> 保持原生 MCP App 行为，绝不额外启动 HTTP 工作台
+                agy_srv = AnimaMcpServer(eng)
+                try:
+                    agy_srv.handle_request(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 1,
+                            "method": "initialize",
+                            "params": {"clientInfo": {"name": "Antigravity", "version": "1.0"}},
+                        }
+                    )
+                    resp_agy = agy_srv.handle_request(
+                        {
+                            "jsonrpc": "2.0",
+                            "id": 2,
+                            "method": "tools/call",
+                            "params": {"name": "anima_open_workbench", "arguments": {"tab": "overview"}},
+                        }
+                    )
+                    assert resp_agy is not None
+                    sc_agy = resp_agy["result"]["structuredContent"]
+                    self.assertNotIn("workbench_url", sc_agy)
+                finally:
+                    agy_srv.close()
+            finally:
+                if old_no_open is None:
+                    os.environ.pop("ANIMA_WORKBENCH_NO_OPEN", None)
+                else:
+                    os.environ["ANIMA_WORKBENCH_NO_OPEN"] = old_no_open
+                if old_port is None:
+                    os.environ.pop("ANIMA_WORKBENCH_PORT", None)
+                else:
+                    os.environ["ANIMA_WORKBENCH_PORT"] = old_port
+                eng.close()
 
 
 if __name__ == "__main__":

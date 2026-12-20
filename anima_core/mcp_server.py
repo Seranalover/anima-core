@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
+import threading
+import webbrowser
 from typing import Any
 
 from . import __version__
 from .diary import format_mood_summary
 from .engine import AnimaEngine
-from .web_ui import get_workbench_html
+from .web_ui import create_http_server, get_workbench_html
 from .workbench import handle_workbench_action
 
 WORKBENCH_URI = "ui://anima-core/workbench.html"
@@ -258,7 +261,11 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 "tab": {
                     "type": "string",
                     "enum": ["overview", "memories", "diaries", "personas", "affect"],
-                }
+                },
+                "open_browser": {
+                    "type": "boolean",
+                    "description": "可选：在不支持内嵌 MCP App 面板的宿主（如 Codex）中是否自动在本地浏览器打开工作台。",
+                },
             },
         },
         "_meta": {
@@ -294,6 +301,60 @@ class AnimaMcpServer:
 
     def __init__(self, engine: AnimaEngine | None = None) -> None:
         self.engine = engine or AnimaEngine()
+        self._workbench_server: Any = None
+        self._workbench_url: str | None = None
+        self._client_name: str = ""
+        self._client_supports_mcp_apps: bool = False
+
+    def close(self) -> None:
+        if self._workbench_server is not None:
+            try:
+                self._workbench_server.shutdown()
+                self._workbench_server.server_close()
+            except Exception:
+                pass
+            self._workbench_server = None
+            self._workbench_url = None
+
+    def _ensure_workbench_http_server(self) -> str | None:
+        if self._workbench_url:
+            return self._workbench_url
+        try:
+            preferred = int(os.environ.get("ANIMA_WORKBENCH_PORT", "8767") or "8767")
+        except ValueError:
+            preferred = 8767
+        srv = None
+        try:
+            srv = create_http_server(port=preferred, engine=self.engine)
+        except OSError:
+            if preferred != 0:
+                try:
+                    srv = create_http_server(port=0, engine=self.engine)
+                except OSError:
+                    return None
+            else:
+                return None
+        actual_port = srv.server_address[1]
+        self._workbench_server = srv
+        self._workbench_url = f"http://127.0.0.1:{actual_port}"
+        threading.Thread(
+            target=srv.serve_forever,
+            name="anima-mcp-workbench-http",
+            daemon=True,
+        ).start()
+        return self._workbench_url
+
+    def _should_launch_browser_workbench(self, explicit_open: Any) -> bool:
+        if explicit_open is True:
+            return True
+        if explicit_open is False:
+            return False
+        env_flag = os.environ.get("ANIMA_WORKBENCH_BROWSER", "").strip().lower()
+        if env_flag in ("1", "true", "yes", "on"):
+            return not self._client_supports_mcp_apps
+        if env_flag in ("0", "false", "no", "off"):
+            return False
+        return "codex" in self._client_name.lower() and not self._client_supports_mcp_apps
 
     def _resolve_session_target(
         self, explicit_conversation_id: str | None
@@ -369,6 +430,16 @@ class AnimaMcpServer:
 
         if method == "initialize":
             proto = params.get("protocolVersion") or "2024-11-05"
+            client_info = params.get("clientInfo") or {}
+            if isinstance(client_info, dict):
+                self._client_name = str(client_info.get("name") or "")
+            caps = params.get("capabilities") or {}
+            caps_str = json.dumps(caps, ensure_ascii=False).lower() if isinstance(caps, dict) else ""
+            self._client_supports_mcp_apps = (
+                "antigravity" in self._client_name.lower()
+                or "modelcontextprotocol/ui" in caps_str
+                or "com.google.antigravity/ui" in caps_str
+            )
             return {
                 "jsonrpc": "2.0",
                 "id": req_id,
@@ -663,13 +734,25 @@ class AnimaMcpServer:
             st = self.engine.status_summary(
                 conversation_id=resolved_cid if warning is None else None
             )
-            tab = args.get("tab") or "overview"
-            summary = {
+            tab = str(args.get("tab") or "overview").strip() or "overview"
+            summary: dict[str, Any] = {
                 "scenario": st["scenario"],
                 "active_persona": st["active_persona"],
                 "memory_counts": st["memory_counts"],
                 "initial_tab": tab,
             }
+            if self._should_launch_browser_workbench(args.get("open_browser")):
+                base_url = self._ensure_workbench_http_server()
+                if base_url:
+                    target_url = f"{base_url}/?tab={tab}"
+                    summary["workbench_url"] = target_url
+                    opened = False
+                    if os.environ.get("ANIMA_WORKBENCH_NO_OPEN", "0") != "1":
+                        try:
+                            opened = bool(webbrowser.open(target_url))
+                        except Exception:
+                            opened = False
+                    summary["browser_opened"] = opened
             return json.dumps(summary, ensure_ascii=False), summary
 
         if name == "anima_app_action":
@@ -1145,6 +1228,7 @@ def main() -> None:
     try:
         server.serve_stdio()
     finally:
+        server.close()
         server.engine.close()
 
 

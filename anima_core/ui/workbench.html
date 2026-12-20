@@ -2425,6 +2425,10 @@
 
     async function initTransport() {
       const params = new URLSearchParams(window.location.search);
+      const qTab = params.get("tab");
+      if (qTab && ["overview", "memories", "diaries", "personas", "affect"].includes(qTab)) {
+        activateTab(qTab);
+      }
       const forceHttp = Boolean(params.get("embed")) || params.get("transport") === "http";
       const inFrame = window.parent && window.parent !== window;
       if (inFrame && !forceHttp) {

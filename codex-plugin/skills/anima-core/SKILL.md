@@ -24,8 +24,7 @@ You have access to the `anima-core` MCP server (`anima_query`, `anima_save`, `an
 
 3. **Diaries, Handoffs & Workbench**:
    - Save cross-session handoffs with `anima_save(kind="handoff", text=..., reason=..., next_steps=...)` before switching to a fresh session.
-   - Codex CLI does not render embedded MCP App side panels yet; when the user asks to open the visual workbench, instruct them to run:
-     `uvx --from anima-core-engine anima-core ui --data-dir ~/.anima-core-codex`
+   - When the user asks to open the Anima Core visual Workbench (to manage memories, personas, diaries, affect, or distillation settings), call `anima_open_workbench(tab=...)` directly — it launches a local HTTP Workbench and opens it in the browser, returning `workbench_url` (share the link if the browser did not open automatically).
 
 4. **Optional Local Lifecycle Hooks**:
    - This public marketplace bundle intentionally omits executable lifecycle hooks for portability across CLI, Desktop, and Cloud surfaces.

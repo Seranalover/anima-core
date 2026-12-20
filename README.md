@@ -81,9 +81,13 @@ Two complementary distributions share the same `anima-core-engine` core with iso
    # Or install from a local source checkout (supports --uninstall):
    .venv/Scripts/python scripts/install_codex.py --scope user --mode python --data-dir ~/.anima-core-codex
    ```
-   > On first launch in Codex, approve the hooks via `/hooks`. Prefer `#animacore work|daily|rp` for mode shortcuts (to avoid colliding with Codex's built-in `/` slash commands), and run `anima-core ui --data-dir ~/.anima-core-codex` to open the browser Workbench.
+   > On first launch in Codex, approve the hooks via `/hooks`. Prefer `#animacore work|daily|rp` for mode shortcuts (to avoid colliding with Codex's built-in `/` slash commands). Ask Codex to "Open the Anima Core Workbench" to launch the browser Workbench automatically (default port `8767`), or run `anima-core ui --data-dir ~/.anima-core-codex`.
 2. **Public Marketplace Bundle (Hook-Free & Portable)**:
-   - See [codex-plugin/](codex-plugin/) (`.codex-plugin/plugin.json` + `.mcp.json` + `skills/anima-core/SKILL.md`) and [.agents/plugins/marketplace.json](.agents/plugins/marketplace.json). Executable local hooks are intentionally omitted from the public bundle for compatibility across CLI, Desktop, and Cloud surfaces.
+   - Install directly from this repository using Codex's native plugin commands ([codex-plugin/](codex-plugin/) + [.agents/plugins/marketplace.json](.agents/plugins/marketplace.json); executable local hooks are intentionally omitted for CLI / Desktop / Cloud portability):
+     ```bash
+     codex plugin marketplace add Seranalover/anima-core --ref main
+     codex plugin add anima-core@anima-core-marketplace
+     ```
 
 ### Option D: Local Source Setup (Python 3.11+)
 

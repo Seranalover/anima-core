@@ -81,9 +81,13 @@ uv tool install anima-core-engine
    # 或在本地克隆源码后使用隔离 .venv 安装（支持 --uninstall 无损卸载）：
    .venv/Scripts/python scripts/install_codex.py --scope user --mode python --data-dir ~/.anima-core-codex
    ```
-   > 首次进入 Codex 会话请运行 `/hooks` 审批信任 `anima-core` 钩子；快捷切模式推荐使用 `#animacore work|daily|rp`（避免 `/` 被 Codex CLI 内置斜杠命令拦截）；可视化工作台可通过 `anima-core ui --data-dir ~/.anima-core-codex` 在浏览器打开。
+   > 首次进入 Codex 会话请运行 `/hooks` 审批信任 `anima-core` 钩子；快捷切模式推荐使用 `#animacore work|daily|rp`（避免 `/` 被 Codex CLI 内置斜杠命令拦截）；直接对 Codex 说「打开 Anima Core 工作台」即可自动在本地浏览器拉起可视化管理台（默认端口 `8767`），也可手动运行 `anima-core ui --data-dir ~/.anima-core-codex`。
 2. **公共插件包（面向 Codex 插件市场 / 全表面可移植）**：
-   - 仓库内提供标准 Codex 兼容布局 [codex-plugin/](codex-plugin/)（`.codex-plugin/plugin.json` + `.mcp.json` + `skills/anima-core/SKILL.md`）与本地市场索引 [.agents/plugins/marketplace.json](.agents/plugins/marketplace.json)，**刻意不包含可执行本地 Hooks**，以兼容 CLI / Desktop / Cloud 全运行面。
+   - 可直接通过 Codex 官方插件命令从本仓库安装（[codex-plugin/](codex-plugin/) + [.agents/plugins/marketplace.json](.agents/plugins/marketplace.json)，**刻意不包含可执行本地 Hooks**，以兼容 CLI / Desktop / Cloud 全运行面）：
+     ```bash
+     codex plugin marketplace add Seranalover/anima-core --ref main
+     codex plugin add anima-core@anima-core-marketplace
+     ```
 
 ### 方式 D：本地源码安装（Python 3.11+）
 

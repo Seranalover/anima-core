@@ -9,6 +9,8 @@
         "mcp"
       ],
       "env": {
+        "ANIMA_WORKBENCH_BROWSER": "1",
+        "ANIMA_WORKBENCH_PORT": "8767",
         "PYTHONUTF8": "1"
       }
     }

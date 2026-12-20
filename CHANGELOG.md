@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.5.1 (2026-12-20)
+
+### Added & Improved
+- **On-Demand Browser Workbench Launch for Codex & Non-Embedded MCP Hosts (`anima_core/mcp_server.py`, `anima_core/ui/workbench.html`, `anima_core/codex_installer.py`, `codex-plugin/`)**:
+  - Updated `AnimaMcpServer` to detect host MCP App capability during `initialize`; on Codex or hosts with `ANIMA_WORKBENCH_BROWSER=1`, calling `anima_open_workbench(tab=...)` lazily starts a co-hosted local HTTP Workbench (default port `8767` with ephemeral fallback), opens `http://127.0.0.1:<port>/?tab=<tab>` in the default browser, and returns `workbench_url` while leaving Antigravity's native MCP App behavior untouched.
+  - Added `?tab=` query-parameter tab activation to `workbench.html`.
+  - Added official Codex `interface` presentation metadata (`displayName`, `logo`, `composerIcon`, `defaultPrompt`) to `codex-plugin/.codex-plugin/plugin.json`, tightened `AGENTS.md` / `SKILL.md` workbench trigger phrasing to "Open the Anima Core Workbench", and documented native `codex plugin marketplace add` installation in `README.md` / `README_zh.md`.
+
 ## v0.5.0 (2026-12-20)
 
 ### Added

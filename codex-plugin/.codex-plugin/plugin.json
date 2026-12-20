@@ -1,6 +1,6 @@
 {
   "name": "anima-core",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "Dual-scope memory, hybrid local BM25+ONNX retrieval, narrative affect, and scenario-isolated persona engine (work / daily / rp) for Codex.",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
@@ -12,5 +12,25 @@
   "repository": {
     "type": "git",
     "url": "https://github.com/Seranalover/anima-core"
+  },
+  "interface": {
+    "displayName": "Anima Core",
+    "shortDescription": "Memory, persona & affect engine",
+    "longDescription": "Dual-scope local memory (BM25 + ONNX), scenario isolation (work / daily / rp), narrative affect, diaries, and a local visual Workbench for Codex.",
+    "developerName": "Seranalover",
+    "category": "Productivity",
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/Seranalover/anima-core",
+    "composerIcon": "./assets/logo.svg",
+    "logo": "./assets/logo.svg",
+    "defaultPrompt": [
+      "Open the Anima Core Workbench",
+      "Check my current Anima Core status and active persona",
+      "Save this project convention into shared_work memory"
+    ]
   }
 }
