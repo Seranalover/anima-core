@@ -3819,6 +3819,130 @@ class AnimaCoreTests(unittest.TestCase):
         self.assertIn("工作代码修改前先讨论拍板再动手", ctx_work_12)
         self.assertNotIn("版本发布和大节点收工时自检写日记", ctx_work_12)
 
+    def test_daily_work_diary_access_and_isolation_boundaries(self) -> None:
+        self.engine.upsert_persona(persona_id="p-daily", display_name="日常角色", prompt_text="日常")
+        self.engine.upsert_persona(persona_id="p-other", display_name="其他角色", prompt_text="其他")
+        self.engine.write_diary("其他角色的私密日记", title="OtherSecret", owner_key="p-other")
+        self.engine.switch_scenario("daily", "p-daily", conversation_id="conv-daily-worklog")
+        server = AnimaMcpServer(self.engine)
+
+        # 1. daily 模式下可显式写入 owner_key="work" 的工作日志，且落库 scenario="work" 并双写到 diaries/work/
+        w_res = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 401,
+                "method": "tools/call",
+                "params": {
+                    "name": "anima_save",
+                    "arguments": {
+                        "kind": "diary",
+                        "owner_key": "work",
+                        "title": "日常中顺手记录的工作笔记",
+                        "text": "修复了 daily 下无法读写 work 日志的限制。",
+                        "conversation_id": "conv-daily-worklog",
+                    },
+                },
+            }
+        )
+        assert w_res is not None
+        self.assertFalse(w_res["result"].get("isError", False))
+        w_body = json.loads(w_res["result"]["content"][0]["text"])
+        self.assertEqual(w_body["owner_key"], "work")
+        self.assertEqual(w_body["mood_summary"], "")
+        saved_rec = self.engine.storage.get_diary(w_body["id"])
+        assert saved_rec is not None
+        self.assertEqual(saved_rec.scenario, "work")
+        self.assertTrue(Path(w_body["md_path"]).exists())
+        self.assertEqual(Path(w_body["md_path"]).parent.name, "work")
+
+        # 2. daily 模式下可对等读取 owner_key="work" 的工作日志
+        r_res = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 402,
+                "method": "tools/call",
+                "params": {
+                    "name": "anima_query",
+                    "arguments": {
+                        "mode": "diary",
+                        "owner_key": "work",
+                        "conversation_id": "conv-daily-worklog",
+                    },
+                },
+            }
+        )
+        assert r_res is not None
+        self.assertFalse(r_res["result"].get("isError", False))
+        r_items = json.loads(r_res["result"]["content"][0]["text"])
+        self.assertEqual(len(r_items), 1)
+        self.assertEqual(r_items[0]["id"], w_body["id"])
+
+        # 3. daily 模式下仍禁止删除 work 日志，也禁止读写其他角色日记
+        del_work = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 403,
+                "method": "tools/call",
+                "params": {
+                    "name": "anima_forget",
+                    "arguments": {
+                        "memory_id": w_body["id"],
+                        "target": "diary",
+                        "conversation_id": "conv-daily-worklog",
+                    },
+                },
+            }
+        )
+        assert del_work is not None
+        self.assertTrue(del_work["result"]["isError"])
+        self.assertIsNotNone(self.engine.storage.get_diary(w_body["id"]))
+
+        r_other = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 404,
+                "method": "tools/call",
+                "params": {
+                    "name": "anima_query",
+                    "arguments": {
+                        "mode": "diary",
+                        "owner_key": "p-other",
+                        "conversation_id": "conv-daily-worklog",
+                    },
+                },
+            }
+        )
+        assert r_other is not None
+        self.assertTrue(r_other["result"]["isError"])
+
+        # 4. rp 模式下仍禁止读写 owner_key="work"
+        self.engine.switch_scenario("rp", "p-daily", conversation_id="conv-rp-strict")
+        rp_write_work = server.handle_request(
+            {
+                "jsonrpc": "2.0",
+                "id": 405,
+                "method": "tools/call",
+                "params": {
+                    "name": "anima_save",
+                    "arguments": {
+                        "kind": "diary",
+                        "owner_key": "work",
+                        "text": "RP 不应写入 work 日志",
+                        "conversation_id": "conv-rp-strict",
+                    },
+                },
+            }
+        )
+        assert rp_write_work is not None
+        self.assertTrue(rp_write_work["result"]["isError"])
+
+        # 5. 工作台 HTML 包含命令速查折叠区与中英文文案
+        html = (Path(__file__).resolve().parent.parent / "anima_core" / "ui" / "workbench.html").read_text(encoding="utf-8")
+        self.assertIn('id="ov-cmd-guide"', html)
+        self.assertIn("/animacore work none", html)
+        self.assertIn("ov.cmdSummary", html)
+        self.assertIn("Command Reference (/animacore / Workbench / CLI)", html)
+
 
 if __name__ == "__main__":
     unittest.main()

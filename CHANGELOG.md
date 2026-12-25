@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.6.1 (2026-12-25)
+
+### Added & Changed
+- **Allow `daily` Sessions to Read/Write `work` Worklogs (`anima_core/mcp_server.py`, `anima_core/engine.py`)**:
+  - Updated `anima_write_diary` and `anima_read_diary` so `daily` sessions can explicitly pass `owner_key="work"` to read and write daily worklogs (`diaries/work/YYYY-MM-DD.md`), while keeping cross-persona diary access, `rp` → `work` access, and cross-owner `anima_forget` deletions strictly blocked.
+  - `AnimaEngine.write_diary` now records `scenario="work"` whenever `owner_key == "work"`, so worklogs written during a `daily` chat remain visible to `work` mode session continuity.
+  - Updated `anima_query` / `anima_save` `owner_key` schema descriptions and added regression tests (`test_daily_work_diary_access_and_isolation_boundaries`).
+- **Workbench Command Reference Fold (`anima_core/ui/workbench.html`)**:
+  - Added a collapsible **Command Reference** (`#ov-cmd-guide`) inside the Overview Scenario & Persona card with full bilingual ZH/EN copy and one-click copy buttons covering chat shortcut commands (`/animacore work`, `/animacore work none`, `/animacore daily`, `/animacore rp`, `/animacore <mode> <persona_id>`), natural-language Workbench triggers, and `anima-core` CLI subcommands.
+
 ## dsh-plugin v0.1.2 (2026-12-20)
 
 ### Fixed

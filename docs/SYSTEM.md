@@ -257,13 +257,13 @@ sequenceDiagram
 
 - **工作笔记 vs. 工作日志分工**：
   - 碎片技术事实、踩坑经验与项目规范写入 `scope="shared_work"`（默认 `channel="work_protocol"`，**纯 SQLite + 向量存储**，不额外生成 `.md` 文件，供 `work` 模式混合检索）；
-  - 阶段性工作总结与每日工作日志在 `work` 模式下通过 `anima_save(kind="diary")` 写入 `owner_key="work"`，**SQLite 与 `.anima-core/diaries/work/YYYY-MM-DD.md` 双写**（不附带情绪快照）。
+  - 阶段性工作总结与每日工作日志在 `work` 模式下通过 `anima_save(kind="diary")` 写入 `owner_key="work"`（`daily` 模式也可显式传入 `owner_key="work"` 读写，落库 `scenario` 固定为 `"work"` 以保持 `work` 连续性衔接），**SQLite 与 `.anima-core/diaries/work/YYYY-MM-DD.md` 双写**（不附带情绪快照）。
 - **日记触发与心境快照文本化**：
   - 生命周期钩子不自动生成日记，由 Agent 按 [AGENTS.md](../plugin/rules/AGENTS.md) 在阶段里程碑、关键约定、明显情绪起伏或话题收尾道别时主动写入（或在工作台手动创建）；
   - 写人设日记时 `build_mood_snapshot()` 结合该角色 `affect_baseline` 同步生成中英文自然语言心境描写（`mood_text` / `mood_text_en`），底层 JSON 仍保留结构化数值供回溯，但 `.md` 渲染、工作台卡片主视图与 MCP `anima_write_diary` / `anima_read_diary` 返回（`mood_summary`）**均输出无数字纯文本**（同时兼容历史存量数值快照），防止模型读回日记时看到裸数值；
-  - 读取与写入严格按当前会话 `owner_key` 隔离（`work` 仅访问 `work`，`daily`/`rp` 仅访问当前人设）。
+  - 读取与写入按当前会话 `owner_key` 隔离（`work` 仅访问 `work`，`rp` 仅访问当前人设，`daily` 默认绑定当前人设且额外放行显式 `owner_key="work"` 读写；跨角色读写与跨 `owner_key` 删除一律拦截）。
 - **双端工作台（`workbench.py` / `ui/workbench.html`）**：
-  - 支持中英文一键切换与自动换行排版；`build_dashboard()` 在未显式传入 `conversation_id` 时自动取最近活跃会话人设作为 `status.effective_persona`，前端人设卡与情绪面板在未手动切换时默认跟随当前活跃人设。
+  - 支持中英文一键切换与自动换行排版；总览模式卡片内提供可折叠的「常用命令速查」（`#ov-cmd-guide`），覆盖 `/animacore` 切模式命令、自然语言唤起工作台与 CLI 子命令并支持一键复制。`build_dashboard()` 在未显式传入 `conversation_id` 时自动取最近活跃会话人设作为 `status.effective_persona`，前端人设卡与情绪面板在未手动切换时默认跟随当前活跃人设。
   - 记忆列表与日记列表均支持后端真分页（默认每页 20 条记忆 / 10 篇日记，可切页与调整每页条数）及按日期范围筛选（日记按 `entry_date`，记忆按排序基准跟随 `created_at` 或 `updated_at`）。
   - 人设面板支持头像 1:1 裁剪、多张人设参考图管理（单张上限 `20 MiB`，默认可选 `<= 2048px` WebP 优化，基于魔数仅放行 `PNG`/`JPEG`/`WebP`/`GIF`）与本地资产路径存储（`<data_dir>/assets/personas/<persona_id>/`）；`SessionStart` 开局仅注入一行轻量视觉参考路径索引（按需读取，不消耗日常多模态 Token）。
 

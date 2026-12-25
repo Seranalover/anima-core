@@ -1563,11 +1563,12 @@ class AnimaEngine:
         mood_note: str | None = None,
     ) -> tuple[DiaryRecord, str | None]:
         key, sc = self.resolve_diary_owner(owner_key, conversation_id=conversation_id)
+        entry_scenario = "work" if key == "work" else sc
         snap = self.affect.get_state(key) if key != "work" else None
         persona = self.storage.get_persona(key, include_archived=True) if key != "work" else None
         rec, md_path = self.diaries.write_entry(
             owner_key=key,
-            scenario=sc,
+            scenario=entry_scenario,
             content=content,
             title=title,
             entry_date=entry_date,

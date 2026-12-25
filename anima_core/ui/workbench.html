@@ -210,6 +210,56 @@
       color: var(--fg-1);
     }
 
+    .cmd-group-title {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--fg-2);
+      margin: 10px 0 6px;
+    }
+    .cmd-group-title:first-child { margin-top: 8px; }
+    .cmd-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .cmd-row {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 6px 8px;
+      border-radius: 6px;
+      border: 1px solid var(--bd-1);
+      background: var(--bg-2);
+      flex-wrap: wrap;
+    }
+    .cmd-main {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+      flex: 1 1 220px;
+    }
+    .cmd-code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 12px;
+      color: var(--fg-1);
+      word-break: break-word;
+      overflow-wrap: anywhere;
+    }
+    .cmd-desc {
+      font-size: 11.5px;
+      color: var(--fg-2);
+      line-height: 1.4;
+      word-break: break-word;
+    }
+    .cmd-copy {
+      flex-shrink: 0;
+      padding: 3px 8px;
+      font-size: 11.5px;
+      align-self: center;
+    }
+
     .grid-2 {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
@@ -811,6 +861,95 @@
           <button id="btn-apply-mode" class="primary" data-i18n="ov.apply">应用切换</button>
         </div>
         <div id="ov-sessions" class="muted" style="margin-top: 8px; font-size: 12px;"></div>
+        <details class="advanced-fold" id="ov-cmd-guide">
+          <summary data-i18n="ov.cmdSummary">常用命令速查（/animacore 切模式 / 唤起工作台 / CLI）</summary>
+          <div class="muted" style="margin-top: 6px; font-size: 11.5px;" data-i18n="ov.cmdNote">对话快捷命令支持 / 或 # 前缀（免 MCP 授权），仅作用于当前窗口会话。</div>
+
+          <div class="cmd-group-title" data-i18n="ov.cmdGroupChat">对话快捷命令（Hook 自动拦截）</div>
+          <div class="cmd-list">
+            <div class="cmd-row">
+              <div class="cmd-main">
+                <code class="cmd-code">/animacore work</code>
+                <span class="cmd-desc" data-i18n="ov.cmdWorkDesc">切到工作态（保留当前人设但收起日常口吻、硬屏蔽私密记忆，仅放行 work_protocol）</span>
+              </div>
+              <button type="button" class="cmd-copy" data-copy="/animacore work" data-i18n="ov.cmdCopy">复制</button>
+            </div>
+            <div class="cmd-row">
+              <div class="cmd-main">
+                <code class="cmd-code">/animacore work none</code>
+                <span class="cmd-desc" data-i18n="ov.cmdWorkNoneDesc">切到纯工程助手模式（无任何人设）</span>
+              </div>
+              <button type="button" class="cmd-copy" data-copy="/animacore work none" data-i18n="ov.cmdCopy">复制</button>
+            </div>
+            <div class="cmd-row">
+              <div class="cmd-main">
+                <code class="cmd-code">/animacore daily</code>
+                <span class="cmd-desc" data-i18n="ov.cmdDailyDesc">切到日常模式（当前人设 + 客观个人背景；支持显式读写 owner_key="work" 工作日志）</span>
+              </div>
+              <button type="button" class="cmd-copy" data-copy="/animacore daily" data-i18n="ov.cmdCopy">复制</button>
+            </div>
+            <div class="cmd-row">
+              <div class="cmd-main">
+                <code class="cmd-code">/animacore rp</code>
+                <span class="cmd-desc" data-i18n="ov.cmdRpDesc">切到角色扮演模式（严格沙盒，仅当前人设记忆与日记）</span>
+              </div>
+              <button type="button" class="cmd-copy" data-copy="/animacore rp" data-i18n="ov.cmdCopy">复制</button>
+            </div>
+            <div class="cmd-row">
+              <div class="cmd-main">
+                <code class="cmd-code">/animacore &lt;work|daily|rp&gt; &lt;persona_id&gt;</code>
+                <span class="cmd-desc" data-i18n="ov.cmdWithPersonaDesc">切换模式并同时指定激活人设（也可在末尾直接接一句话同轮生效）</span>
+              </div>
+              <button type="button" class="cmd-copy" data-copy="/animacore daily " data-i18n="ov.cmdCopy">复制</button>
+            </div>
+            <div class="cmd-row">
+              <div class="cmd-main">
+                <code class="cmd-code" data-i18n="ov.cmdOpenWbText">打开 Anima Core 工作台</code>
+                <span class="cmd-desc" data-i18n="ov.cmdOpenWbDesc">自然语言触发 anima_open_workbench 唤起可视化工作台（支持中英文）</span>
+              </div>
+              <button type="button" class="cmd-copy" data-copy="打开 Anima Core 工作台" data-copy-i18n="ov.cmdOpenWbText" data-i18n="ov.cmdCopy">复制</button>
+            </div>
+          </div>
+
+          <div class="cmd-group-title" data-i18n="ov.cmdGroupCli">终端 CLI 命令（anima-core）</div>
+          <div class="cmd-list">
+            <div class="cmd-row">
+              <div class="cmd-main">
+                <code class="cmd-code">anima-core ui [--port 8765] [--no-browser]</code>
+                <span class="cmd-desc" data-i18n="ov.cmdCliUiDesc">独立启动本地网页版工作台（可用 --data-dir 指定数据目录）</span>
+              </div>
+              <button type="button" class="cmd-copy" data-copy="anima-core ui" data-i18n="ov.cmdCopy">复制</button>
+            </div>
+            <div class="cmd-row">
+              <div class="cmd-main">
+                <code class="cmd-code">anima-core mcp [--data-dir &lt;path&gt;]</code>
+                <span class="cmd-desc" data-i18n="ov.cmdCliMcpDesc">启动 MCP stdio 服务</span>
+              </div>
+              <button type="button" class="cmd-copy" data-copy="anima-core mcp" data-i18n="ov.cmdCopy">复制</button>
+            </div>
+            <div class="cmd-row">
+              <div class="cmd-main">
+                <code class="cmd-code">anima-core hook &lt;session-start|pre-invocation|user-prompt-submit|stop|session-end&gt; --host &lt;auto|antigravity|codex|claude-code&gt;</code>
+                <span class="cmd-desc" data-i18n="ov.cmdCliHookDesc">执行指定宿主生命周期钩子阶段</span>
+              </div>
+              <button type="button" class="cmd-copy" data-copy="anima-core hook --help" data-i18n="ov.cmdCopy">复制</button>
+            </div>
+            <div class="cmd-row">
+              <div class="cmd-main">
+                <code class="cmd-code">anima-core install &lt;codex|claude-code&gt; [--scope user|project] [--uninstall]</code>
+                <span class="cmd-desc" data-i18n="ov.cmdCliInstallDesc">一键安装或卸载 Codex / Claude Code 接入配置</span>
+              </div>
+              <button type="button" class="cmd-copy" data-copy="anima-core install --help" data-i18n="ov.cmdCopy">复制</button>
+            </div>
+            <div class="cmd-row">
+              <div class="cmd-main">
+                <code class="cmd-code">anima-core bridge [--web-port 8766] [--readonly-lume-sync]</code>
+                <span class="cmd-desc" data-i18n="ov.cmdCliBridgeDesc">启动外部宿主（如 DSH）的持久 NDJSON stdio 桥接服务</span>
+              </div>
+              <button type="button" class="cmd-copy" data-copy="anima-core bridge" data-i18n="ov.cmdCopy">复制</button>
+            </div>
+          </div>
+        </details>
       </div>
 
       <div class="stats-grid" id="ov-stats"></div>
@@ -1499,6 +1638,25 @@
         "ov.dreamApprovedToast": "已批准并生效",
         "ov.dreamRejectedToast": "已驳回该提案",
         "ov.runtimeTitle": "本地数据与维护",
+        "ov.cmdSummary": "常用命令速查（/animacore 切模式 / 唤起工作台 / CLI）",
+        "ov.cmdNote": "对话快捷命令支持 / 或 # 前缀（免 MCP 授权），仅作用于当前窗口会话。",
+        "ov.cmdGroupChat": "对话快捷命令（Hook 自动拦截）",
+        "ov.cmdGroupCli": "终端 CLI 命令（anima-core）",
+        "ov.cmdCopy": "复制",
+        "ov.cmdCopied": "已复制：{cmd}",
+        "ov.cmdCopyFail": "复制失败，请手动选中复制",
+        "ov.cmdWorkDesc": "切到工作态（保留当前人设但收起日常口吻、硬屏蔽私密记忆，仅放行 work_protocol）",
+        "ov.cmdWorkNoneDesc": "切到纯工程助手模式（无任何人设）",
+        "ov.cmdDailyDesc": "切到日常模式（当前人设 + 客观个人背景；支持显式读写 owner_key=\"work\" 工作日志）",
+        "ov.cmdRpDesc": "切到角色扮演模式（严格沙盒，仅当前人设记忆与日记）",
+        "ov.cmdWithPersonaDesc": "切换模式并同时指定激活人设（也可在末尾直接接一句话同轮生效）",
+        "ov.cmdOpenWbText": "打开 Anima Core 工作台",
+        "ov.cmdOpenWbDesc": "自然语言触发 anima_open_workbench 唤起可视化工作台（支持中英文）",
+        "ov.cmdCliUiDesc": "独立启动本地网页版工作台（可用 --data-dir 指定数据目录）",
+        "ov.cmdCliMcpDesc": "启动 MCP stdio 服务",
+        "ov.cmdCliHookDesc": "执行指定宿主生命周期钩子阶段",
+        "ov.cmdCliInstallDesc": "一键安装或卸载 Codex / Claude Code 接入配置",
+        "ov.cmdCliBridgeDesc": "启动外部宿主（如 DSH）的持久 NDJSON stdio 桥接服务",
         "ov.dbPath": "本地数据库路径: {path}",
         "ov.backfill": "补全语义搜索向量 (ONNX)",
         "ov.statTotalMem": "活跃记忆总数",
@@ -1876,6 +2034,25 @@
         "ov.dreamApprovedToast": "Proposal approved and applied",
         "ov.dreamRejectedToast": "Proposal rejected",
         "ov.runtimeTitle": "Local Data & Maintenance",
+        "ov.cmdSummary": "Command Reference (/animacore / Workbench / CLI)",
+        "ov.cmdNote": "Chat shortcut commands accept either / or # prefix (no MCP prompt) and apply only to the current session.",
+        "ov.cmdGroupChat": "Chat Shortcut Commands (Hook-intercepted)",
+        "ov.cmdGroupCli": "Terminal CLI Commands (anima-core)",
+        "ov.cmdCopy": "Copy",
+        "ov.cmdCopied": "Copied: {cmd}",
+        "ov.cmdCopyFail": "Copy failed, please copy manually",
+        "ov.cmdWorkDesc": "Switch to work mode (keeps persona on-duty without casual tone; strictly filters to work_protocol)",
+        "ov.cmdWorkNoneDesc": "Switch to pure engineering assistant (no persona)",
+        "ov.cmdDailyDesc": "Switch to daily mode (active persona + objective background; can read/write owner_key=\"work\" worklogs)",
+        "ov.cmdRpDesc": "Switch to roleplay mode (strict sandbox, active persona memories & diaries only)",
+        "ov.cmdWithPersonaDesc": "Switch mode and persona at once (append a message after it to apply in the same turn)",
+        "ov.cmdOpenWbText": "Open the Anima Core Workbench",
+        "ov.cmdOpenWbDesc": "Natural-language trigger for anima_open_workbench (Chinese or English)",
+        "ov.cmdCliUiDesc": "Launch standalone local browser Workbench (supports --data-dir)",
+        "ov.cmdCliMcpDesc": "Run the MCP stdio server",
+        "ov.cmdCliHookDesc": "Execute a host lifecycle hook stage",
+        "ov.cmdCliInstallDesc": "Install or uninstall Codex / Claude Code integration",
+        "ov.cmdCliBridgeDesc": "Run the persistent NDJSON stdio bridge for external hosts (e.g. DSH)",
         "ov.dbPath": "Local database path: {path}",
         "ov.backfill": "Backfill Semantic Search Vectors (ONNX)",
         "ov.statTotalMem": "Active Memories",
@@ -3841,6 +4018,32 @@
         await refreshDashboard();
       } catch (e) { showToast(e.message, true); }
     };
+
+    document.getElementById("ov-cmd-guide")?.addEventListener("click", async (ev) => {
+      const btn = ev.target.closest(".cmd-copy");
+      if (!btn) return;
+      const copyKey = btn.dataset.copyI18n;
+      const text = copyKey ? t(copyKey) : (btn.dataset.copy || "");
+      if (!text) return;
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          ta.style.position = "fixed";
+          ta.style.opacity = "0";
+          document.body.appendChild(ta);
+          ta.select();
+          const ok = document.execCommand("copy");
+          document.body.removeChild(ta);
+          if (!ok) throw new Error("execCommand failed");
+        }
+        showToast(t("ov.cmdCopied", { cmd: text.trim() }));
+      } catch (_err) {
+        showToast(t("ov.cmdCopyFail"), true);
+      }
+    });
 
     function syncDistillEndpointVisibility() {
       const m = document.getElementById("ov-distill-mode").value;

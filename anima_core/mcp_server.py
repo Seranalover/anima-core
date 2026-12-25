@@ -59,7 +59,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                 },
                 "date_from": {"type": "string", "description": "diary 模式可选起始日期 YYYY-MM-DD"},
                 "date_to": {"type": "string", "description": "diary 模式可选结束日期 YYYY-MM-DD"},
-                "owner_key": {"type": "string", "description": "可选：diary 模式归属主体；仅允许与当前会话一致的 owner_key（留空自动绑定当前人设或 work）"},
+                "owner_key": {"type": "string", "description": "可选：diary 模式归属主体；留空自动绑定当前人设或 work。daily 模式下额外支持显式传入 \"work\" 读取工作日志（禁止跨角色读取其他人设）"},
                 "limit": {"type": "integer", "minimum": 1, "maximum": 50, "default": 6},
             },
         },
@@ -127,7 +127,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
                     "type": "string",
                     "description": "kind=diary 时可选：用角色口吻写一句此刻真实心情；留空时仅在情绪明显波动时生成心境快照",
                 },
-                "owner_key": {"type": "string", "description": "可选：diary 归属主体；仅允许与当前会话一致的 owner_key（留空自动绑定当前人设或 work）"},
+                "owner_key": {"type": "string", "description": "可选：diary 归属主体；留空自动绑定当前人设或 work。daily 模式下额外支持显式传入 \"work\" 写入工作日志（禁止跨角色写入其他人设）"},
                 "persona_id": {"type": "string", "description": "style/memory/affect 可选目标人设 ID"},
                 "deltas": {
                     "type": "object",
@@ -1055,7 +1055,9 @@ class AnimaMcpServer:
                 ), None
             allowed_owner, sc = self.engine.resolve_diary_owner(None, conversation_id=resolved_cid)
             req_owner = str(args.get("owner_key") or "").strip()
-            if req_owner and req_owner != allowed_owner:
+            target_owner = req_owner or allowed_owner
+            allow_work_from_daily = sc == "daily" and target_owner == "work"
+            if target_owner != allowed_owner and not allow_work_from_daily:
                 raise ValueError(
                     f"Diary isolation violation: active session ({sc}/{allowed_owner}) cannot write owner_key='{req_owner}'"
                 )
@@ -1064,7 +1066,7 @@ class AnimaMcpServer:
                 title=args.get("title", ""),
                 entry_date=args.get("entry_date"),
                 tags=args.get("tags"),
-                owner_key=allowed_owner,
+                owner_key=target_owner,
                 mood_note=args.get("mood_note"),
                 conversation_id=resolved_cid,
             )
@@ -1103,12 +1105,14 @@ class AnimaMcpServer:
                 ), None
             allowed_owner, sc = self.engine.resolve_diary_owner(None, conversation_id=resolved_cid)
             req_owner = str(args.get("owner_key") or "").strip()
-            if req_owner and req_owner != allowed_owner:
+            target_owner = req_owner or allowed_owner
+            allow_work_from_daily = sc == "daily" and target_owner == "work"
+            if target_owner != allowed_owner and not allow_work_from_daily:
                 raise ValueError(
                     f"Diary isolation violation: active session ({sc}/{allowed_owner}) cannot read owner_key='{req_owner}'"
                 )
             entries = self.engine.read_diary(
-                owner_key=allowed_owner,
+                owner_key=target_owner,
                 conversation_id=resolved_cid,
                 date_from=args.get("date_from"),
                 date_to=args.get("date_to"),
@@ -1116,8 +1120,8 @@ class AnimaMcpServer:
                 limit=int(args.get("limit", 10)),
             )
             persona_obj = (
-                self.engine.storage.get_persona(allowed_owner, include_archived=True)
-                if allowed_owner != "work"
+                self.engine.storage.get_persona(target_owner, include_archived=True)
+                if target_owner != "work"
                 else None
             )
             baseline = persona_obj.affect_baseline if persona_obj else None
