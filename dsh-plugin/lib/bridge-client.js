@@ -17,6 +17,8 @@ export class BridgeClient {
     this.dataDir = options.dataDir ? String(options.dataDir) : null;
     this.readonlyLumeSync = options.readonlyLumeSync ?? true;
     this.workbenchPort = options.workbenchPort === undefined ? 8766 : options.workbenchPort;
+    this.autoUpgradeEngine = Boolean(options.autoUpgradeEngine ?? false);
+    this.upgradeTimeoutMs = options.upgradeTimeoutMs;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.logger = options.logger ?? console;
 
@@ -48,6 +50,8 @@ export class BridgeClient {
     const runtime = await ensureEngineRuntime({
       pythonPath: this.pythonPath,
       animaCoreRoot: this.animaCoreRoot,
+      autoUpgradeEngine: this.autoUpgradeEngine,
+      upgradeTimeoutMs: this.upgradeTimeoutMs,
       logger: this.logger,
     });
     if (this.closed) {
@@ -181,6 +185,33 @@ export class BridgeClient {
         this.pending.delete(id);
         clearTimeout(timer);
         rejectPromise(err);
+      }
+    });
+  }
+
+  async stopProcess() {
+    this._rejectAll(new Error("BridgeClient restarting"));
+    const proc = this.proc;
+    this.proc = null;
+    this.runtime = null;
+    if (!proc || proc.exitCode !== null) return;
+    await new Promise((resolvePromise) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolvePromise();
+      };
+      const timer = setTimeout(done, 2500);
+      proc.once("exit", done);
+      try {
+        proc.stdin?.end();
+      } catch {}
+      try {
+        proc.kill();
+      } catch {
+        done();
       }
     });
   }

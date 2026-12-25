@@ -1,7 +1,7 @@
 {
   "name": "anima-dsh-plugin",
   "description": "Anima Core DSH adapter — persistent memory and persona context for DeepSeek Harness, powered by a local Anima Core engine.",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "license": "MIT",
   "author": "Seranalover",
   "type": "module",

@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Anima Core 记忆与人格",
-    "description": "通过本地 Anima Core 引擎为 DeepSeek Harness 提供持久记忆与人设上下文。每个会话注入当前人设与运行时上下文，按轮次召回相关记忆，记录对话结果供后续蒸馏，并自动注册引擎的 MCP 工具（mcp__anima-core__*）；桥接运行时，左侧栏的 Anima Core 入口可打开内嵌工作台。首次使用时插件会在 ~/.dsh/anima-core/runtime/venv 准备独立的 Python 环境并安装 anima-core-engine，因此本机需要有 Python 3.11+ 或 uv，且首次需要联网；也可以在插件配置中指定 pythonPath。数据保存在本地 dataDir（默认 ~/.anima-core），多 Agent 共用一台机器时建议各自配置独立目录（改 dataDir 或 pythonPath 时需同时覆盖 anima-core-mcp 行）。关闭插件后，新消息不再注入上下文、也不再记录；已有数据文件不受影响。",
+    "description": "通过本地 Anima Core 引擎为 DeepSeek Harness 提供持久记忆与人设上下文。每个会话注入当前人设与运行时上下文，按轮次召回相关记忆，记录对话结果供后续蒸馏，并自动注册引擎的 MCP 工具（mcp__anima-core__*）；桥接运行时，左侧栏的 Anima Core 入口可打开内嵌工作台并支持托管引擎的一键升级（打开工作台时每 24 小时向 PyPI 检查一次更新，可关闭）。首次使用时插件会在 ~/.dsh/anima-core/runtime/venv 准备独立的 Python 环境并安装 anima-core-engine，因此本机需要有 Python 3.11+ 或 uv，且首次需要联网；也可以在插件配置中指定 pythonPath（自定义 pythonPath 不会被自动修改）。数据保存在本地 dataDir（默认 ~/.anima-core），多 Agent 共用一台机器时建议各自配置独立目录（改 dataDir 或 pythonPath 时需同时覆盖 anima-core-mcp 行）。关闭插件后，新消息不再注入上下文、也不再记录；已有数据文件不受影响。",
     "detail": "docs/DETAIL.zh.md"
   }
 }

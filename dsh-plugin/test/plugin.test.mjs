@@ -103,6 +103,11 @@ test("anima-dsh-plugin provides defaultContract immediately, injects layered run
     assert.equal(urlRes.ok, true);
     const wbUrl = urlRes.value?.url;
     assert.match(wbUrl, /^http:\/\/127\.0\.0\.1:\d+$/);
+
+    const upStatusRes = await ctx.rpcHandlers.get("/anima-workbench")("getUpdateStatus");
+    assert.equal(upStatusRes.ok, true);
+    assert.equal(typeof upStatusRes.value?.targetVersion, "string");
+    assert.equal(upStatusRes.value?.isCustomPythonPath, false);
     const httpResp = await fetch(`${wbUrl}/?embed=dsh&theme=dark`);
     assert.equal(httpResp.status, 200);
     const csp = httpResp.headers.get("content-security-policy") || "";

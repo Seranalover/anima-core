@@ -52,6 +52,33 @@ window.__ModuleLoader__.load({
         });
       }
 
+      function fetchUpdateStatus() {
+        if (!conn || !conn.rpc || typeof conn.rpc.call !== "function") {
+          return Promise.resolve(null);
+        }
+        return conn.rpc
+          .call(RPC_CHANNEL, "getUpdateStatus", {}, void 0)
+          .then(function (res) {
+            return res && res.ok ? res.value || null : null;
+          })
+          .catch(function () {
+            return null;
+          });
+      }
+
+      function triggerEngineUpgrade() {
+        if (!conn || !conn.rpc || typeof conn.rpc.call !== "function") {
+          return Promise.reject(new Error("DSH connection RPC unavailable"));
+        }
+        return conn.rpc.call(RPC_CHANNEL, "upgradeEngine", {}, void 0).then(function (res) {
+          if (res && res.ok) {
+            return res.value || { ok: true };
+          }
+          var msg = (res && res.error && (res.error.message || res.error)) || "Upgrade failed";
+          throw new Error(String(msg));
+        });
+      }
+
       function WorkbenchPage() {
         var urlState = React.useState(null);
         var baseUrl = urlState[0];
@@ -65,7 +92,65 @@ window.__ModuleLoader__.load({
         var retryTick = retryState[0];
         var setRetryTick = retryState[1];
 
+        var upState = React.useState(null);
+        var updateInfo = upState[0];
+        var setUpdateInfo = upState[1];
+
+        var upBusyState = React.useState(false);
+        var upBusy = upBusyState[0];
+        var setUpBusy = upBusyState[1];
+
+        var upMsgState = React.useState(null);
+        var upMsg = upMsgState[0];
+        var setUpMsg = upMsgState[1];
+
+        var frameRevState = React.useState(0);
+        var frameRev = frameRevState[0];
+        var setFrameRev = frameRevState[1];
+
         var iframeRef = React.useRef(null);
+        var lang = detectLang();
+        var isZh = lang === "zh";
+
+        var runUpgrade = React.useCallback(function () {
+          if (upBusy) return;
+          setUpBusy(true);
+          setUpMsg({
+            kind: "info",
+            text: isZh ? "正在升级 Anima Core 引擎，请稍候…" : "Upgrading Anima Core engine, please wait...",
+          });
+          triggerEngineUpgrade()
+            .then(function (res) {
+              var newVer = (res && res.newVersion) || (updateInfo && updateInfo.targetVersion) || "";
+              if (res && res.workbenchUrl) {
+                setBaseUrl(res.workbenchUrl);
+              }
+              setFrameRev(function (v) { return v + 1; });
+              setUpdateInfo(function (prev) {
+                return Object.assign({}, prev || {}, {
+                  currentVersion: newVer || (prev && prev.currentVersion),
+                  updateAvailable: false,
+                  needsRestart: Boolean(res && res.needsRestart),
+                  upgradedTo: newVer || null,
+                });
+              });
+              setUpMsg({
+                kind: "success",
+                text: isZh
+                  ? "已升级至 v" + newVer + "！工作台已刷新，请重启 DSH 使 MCP 工具同步生效。"
+                  : "Upgraded to v" + newVer + "! Workbench refreshed. Please restart DSH so MCP tools load the new version.",
+              });
+            })
+            .catch(function (err) {
+              setUpMsg({
+                kind: "error",
+                text: (err && err.message) || (isZh ? "升级失败" : "Upgrade failed"),
+              });
+            })
+            .finally(function () {
+              setUpBusy(false);
+            });
+        }, [upBusy, isZh, updateInfo]);
 
         React.useEffect(function () {
           var cancelled = false;
@@ -77,10 +162,25 @@ window.__ModuleLoader__.load({
             .catch(function (err) {
               if (!cancelled) setErrMsg((err && err.message) || "Failed to connect to Anima Workbench");
             });
+          fetchUpdateStatus().then(function (st) {
+            if (!cancelled && st) setUpdateInfo(st);
+          });
           return function () {
             cancelled = true;
           };
         }, [retryTick]);
+
+        React.useEffect(function () {
+          function onMessage(ev) {
+            if (ev && ev.data && ev.data.type === "anima-request-upgrade") {
+              runUpgrade();
+            }
+          }
+          window.addEventListener("message", onMessage);
+          return function () {
+            window.removeEventListener("message", onMessage);
+          };
+        }, [runUpgrade]);
 
         React.useEffect(function () {
           if (!baseUrl) return;
@@ -172,9 +272,87 @@ window.__ModuleLoader__.load({
         var src =
           baseUrl +
           "/?embed=dsh&transport=http&lang=" +
-          detectLang() +
+          lang +
           "&theme=" +
-          detectTheme();
+          detectTheme() +
+          (frameRev ? "&rev=" + frameRev : "");
+
+        var showBanner = Boolean(
+          upMsg ||
+            (updateInfo && (updateInfo.updateAvailable || updateInfo.needsRestart))
+        );
+
+        var bannerEl = null;
+        if (showBanner) {
+          var bannerText = "";
+          var showBtn = false;
+          var borderCol = "var(--color-border, #334155)";
+          if (upMsg) {
+            bannerText = upMsg.text;
+            if (upMsg.kind === "error") {
+              borderCol = "#ef4444";
+              showBtn = Boolean(updateInfo && !updateInfo.isCustomPythonPath);
+            } else if (upMsg.kind === "success") {
+              borderCol = "#10b981";
+            }
+          } else if (updateInfo && updateInfo.needsRestart) {
+            bannerText = isZh
+              ? "引擎已升级至 v" + (updateInfo.upgradedTo || updateInfo.targetVersion) + "，请重启 DSH 使 MCP 工具同步生效。"
+              : "Engine upgraded to v" + (updateInfo.upgradedTo || updateInfo.targetVersion) + ". Restart DSH to reload MCP tools.";
+            borderCol = "#f59e0b";
+          } else if (updateInfo && updateInfo.updateAvailable) {
+            if (updateInfo.isCustomPythonPath) {
+              bannerText = isZh
+                ? "发现推荐引擎版本 v" + updateInfo.targetVersion + "（当前 v" + updateInfo.currentVersion + "）；当前使用自定义 pythonPath，插件不会自动改动该环境。"
+                : "Recommended engine v" + updateInfo.targetVersion + " available (current v" + updateInfo.currentVersion + "). Custom pythonPath is not modified automatically.";
+            } else {
+              bannerText = isZh
+                ? "发现新版本引擎 v" + updateInfo.targetVersion + "（当前 v" + updateInfo.currentVersion + "）"
+                : "Engine update v" + updateInfo.targetVersion + " available (current v" + updateInfo.currentVersion + ")";
+              showBtn = true;
+            }
+          }
+
+          bannerEl = React.createElement(
+            "div",
+            {
+              style: {
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "space-between",
+                gap: "10px",
+                flexWrap: "wrap",
+                padding: "7px 12px",
+                fontSize: "12px",
+                borderBottom: "1px solid " + borderCol,
+                background: "var(--color-bg-secondary, rgba(100,116,139,0.12))",
+                color: "var(--color-text-primary, inherit)",
+              },
+            },
+            React.createElement("span", { style: { flex: "1 1 200px", wordBreak: "break-word" } }, bannerText),
+            showBtn
+              ? React.createElement(
+                  "button",
+                  {
+                    type: "button",
+                    disabled: upBusy,
+                    onClick: runUpgrade,
+                    style: {
+                      padding: "4px 10px",
+                      borderRadius: "6px",
+                      border: "1px solid var(--color-border, #475569)",
+                      background: "var(--color-primary, #4f46e5)",
+                      color: "#fff",
+                      fontSize: "12px",
+                      cursor: upBusy ? "wait" : "pointer",
+                      opacity: upBusy ? 0.65 : 1,
+                    },
+                  },
+                  upBusy ? (isZh ? "升级中…" : "Upgrading...") : isZh ? "立即一键升级" : "Upgrade Now"
+                )
+              : null
+          );
+        }
 
         return React.createElement(
           "div",
@@ -188,7 +366,9 @@ window.__ModuleLoader__.load({
               minHeight: 0,
             },
           },
+          bannerEl,
           React.createElement("iframe", {
+            key: "wb-" + frameRev,
             ref: iframeRef,
             src: src,
             title: "Anima Core Workbench",

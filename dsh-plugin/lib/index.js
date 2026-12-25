@@ -1,5 +1,11 @@
 import { BridgeClient } from "./bridge-client.js";
 import { makeRpcRoute } from "./rpc-bridge.js";
+import {
+  TARGET_ENGINE_SPEC,
+  TARGET_ENGINE_VERSION,
+  checkManagedEngineStatus,
+  upgradeManagedVenv,
+} from "./runtime.js";
 import { currentUserText, isUserAuthored, messageText, visibleText } from "./text.js";
 
 const DEFAULT_PERSONA_ORDER = 10000;
@@ -72,6 +78,8 @@ export function apply(ctx, config = {}) {
     dataDir: config.dataDir,
     readonlyLumeSync: config.readonlyLumeSync ?? true,
     workbenchPort: config.workbenchPort === undefined ? 8766 : config.workbenchPort,
+    autoUpgradeEngine: config.autoUpgradeEngine ?? false,
+    upgradeTimeoutMs: config.upgradeTimeoutMs,
     logger: ctx.logger,
   });
 
@@ -84,6 +92,11 @@ export function apply(ctx, config = {}) {
   const sessions = new Map();
   let defaultContract = "";
   let workbenchUrl = null;
+  let upgrading = false;
+  let upgradedTo = null;
+  let needsRestart = false;
+  let lastUpgradeError = null;
+  let lastEngineVersion = null;
 
   // Warm up bridge and fetch default contract fallback on startup (non-blocking)
   bridge
@@ -95,6 +108,9 @@ export function apply(ctx, config = {}) {
       if (typeof info?.web_url === "string" && info.web_url) {
         workbenchUrl = info.web_url;
       }
+      if (typeof info?.version === "string" && info.version) {
+        lastEngineVersion = info.version;
+      }
       ctx.logger?.info?.(
         `anima-core: stdio 桥接已就绪 (v${info.version}, default=${info.default_scenario}/${info.default_persona}${workbenchUrl ? `, ui=${workbenchUrl}` : ""})`
       );
@@ -103,10 +119,10 @@ export function apply(ctx, config = {}) {
       ctx.logger?.warn?.(`anima-core: stdio 桥接预热失败，将在首轮对话时重试: ${err?.message || err}`);
     });
 
-  // Expose optional RPC channel for the DSH browser client to fetch the actual workbench URL
+  // Expose optional RPC channel for the DSH browser client to fetch the actual workbench URL and trigger upgrades
   ctx.inject?.(["connection", "webServer"], (webCtx) => {
     const channel = "/anima-workbench";
-    const dispatch = async (endpoint) => {
+    const dispatch = async (endpoint, payload) => {
       if (endpoint === "getUrl") {
         if (!workbenchUrl) {
           const res = await bridge.request("get_workbench_url", {});
@@ -121,6 +137,107 @@ export function apply(ctx, config = {}) {
           ok: false,
           error: { code: "unavailable", message: "Workbench HTTP server is not running", details: {} },
         };
+      }
+      if (endpoint === "getUpdateStatus") {
+        try {
+          const st = await checkManagedEngineStatus({
+            pythonPath: config.pythonPath,
+            animaCoreRoot: config.animaCoreRoot,
+          });
+          const currVer = st.currentVersion || lastEngineVersion;
+          return {
+            ok: true,
+            value: {
+              currentVersion: currVer,
+              targetVersion: st.targetVersion || TARGET_ENGINE_VERSION,
+              targetSpec: st.targetSpec || TARGET_ENGINE_SPEC,
+              updateAvailable: Boolean(st.updateAvailable && !needsRestart),
+              isCustomPythonPath: Boolean(st.isCustomPythonPath),
+              upgrading,
+              upgradedTo,
+              needsRestart,
+              lastError: lastUpgradeError,
+            },
+          };
+        } catch (err) {
+          return {
+            ok: false,
+            error: { code: "check_failed", message: String(err?.message || err), details: {} },
+          };
+        }
+      }
+      if (endpoint === "upgradeEngine") {
+        if (upgrading) {
+          return {
+            ok: false,
+            error: { code: "busy", message: "升级正在进行中，请稍候…", details: {} },
+          };
+        }
+        upgrading = true;
+        lastUpgradeError = null;
+        try {
+          if (config.pythonPath && typeof config.pythonPath === "string" && config.pythonPath.trim()) {
+            const customRes = await upgradeManagedVenv({
+              pythonPath: config.pythonPath,
+              logger: ctx.logger,
+              isAuto: false,
+            });
+            return {
+              ok: false,
+              error: { code: "custom_python_path", message: customRes.error, details: customRes },
+            };
+          }
+          // Stop bridge before upgrading so Windows file handles on the managed venv are released.
+          await bridge.stopProcess();
+          workbenchUrl = null;
+          const upRes = await upgradeManagedVenv({
+            logger: ctx.logger,
+            isAuto: false,
+            upgradeTimeoutMs: config.upgradeTimeoutMs,
+          });
+          if (!upRes.ok) {
+            lastUpgradeError = upRes.error || "升级失败";
+            // Restart bridge only if venv is not damaged.
+            if (!upRes.damaged) {
+              try {
+                const info = await bridge.request("ping", {});
+                if (typeof info?.web_url === "string" && info.web_url) workbenchUrl = info.web_url;
+              } catch {}
+            }
+            return {
+              ok: false,
+              error: { code: upRes.damaged ? "damaged" : "upgrade_failed", message: lastUpgradeError, details: upRes },
+            };
+          }
+          // Restart bridge on upgraded engine so Workbench refreshes immediately.
+          try {
+            const info = await bridge.request("ping", {});
+            if (typeof info?.default_contract === "string" && info.default_contract) {
+              defaultContract = info.default_contract;
+            }
+            if (typeof info?.web_url === "string" && info.web_url) {
+              workbenchUrl = info.web_url;
+            }
+            if (typeof info?.version === "string" && info.version) {
+              lastEngineVersion = info.version;
+            }
+          } catch (restartErr) {
+            ctx.logger?.warn?.(`anima-core: 升级后重启桥接失败: ${restartErr?.message || restartErr}`);
+          }
+          if (upRes.upgraded) {
+            upgradedTo = upRes.newVersion || TARGET_ENGINE_VERSION;
+            needsRestart = true;
+          }
+          return {
+            ok: true,
+            value: {
+              ...upRes,
+              workbenchUrl,
+            },
+          };
+        } finally {
+          upgrading = false;
+        }
       }
       return {
         ok: false,

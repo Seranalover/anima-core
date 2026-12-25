@@ -1,5 +1,14 @@
 # Changelog
 
+## dsh-plugin v0.1.3 (2026-12-25)
+
+### Added & Improved
+- **Managed Venv One-Click Upgrade & Update Banner (`dsh-plugin/lib/runtime.js`, `dsh-plugin/lib/bridge-client.js`, `dsh-plugin/lib/index.js`, `dsh-plugin/lib/client.js`)**:
+  - Kept `MIN_ENGINE_SPEC = "anima-core-engine>=0.4.1"` intact and introduced a separate protocol-capped `TARGET_ENGINE_SPEC = "anima-core-engine>=0.6.2,<0.7"` with opt-in `autoUpgradeEngine` (default `false`).
+  - Replaced separate import/version checks with a single-subprocess `probeEngineRuntime` probe and added `upgradeManagedVenv` featuring short `bootstrap.lock` waits (10s) with post-lock version re-check, configurable short install timeouts (90s), 24h failure cooldown (stored in the independent OS user cache directory, auto mode only), post-install import/version verification, automatic rollback on partial-install breakage, explicit error + recovery guidance if rollback also fails, and strict read-only protection for custom `pythonPath`.
+  - Exposed `/anima-workbench` RPC endpoints `getUpdateStatus` and `upgradeEngine` (stopping the bridge child process before upgrading to release Windows file handles, then restarting it) and added a native one-click upgrade banner in `client.js` (also handling `anima-request-upgrade` messages from the embedded Workbench).
+  - Expanded `dsh-plugin/test/runtime.test.mjs` (14 isolated tests using temp `DSH_HOME` and `ANIMA_CACHE_DIR`) and updated `dsh-plugin/README.md` and locales.
+
 ## v0.6.2 (2026-12-25)
 
 ### Added
