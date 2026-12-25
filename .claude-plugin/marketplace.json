@@ -10,7 +10,7 @@
       "name": "anima-core",
       "source": "./claude-plugin",
       "description": "Dual-scope memory, hybrid local BM25+ONNX retrieval, narrative affect, and scenario-isolated persona engine for Claude Code.",
-      "version": "0.6.1"
+      "version": "0.6.2"
     }
   ]
 }

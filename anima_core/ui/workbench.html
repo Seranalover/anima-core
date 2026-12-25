@@ -260,6 +260,43 @@
       align-self: center;
     }
 
+    .pill-update {
+      cursor: pointer;
+      border-color: var(--accent);
+      color: var(--accent);
+      font-weight: 600;
+      display: none;
+    }
+    .pill-update.warn {
+      border-color: var(--warn, #f59e0b);
+      color: var(--warn, #f59e0b);
+    }
+    .update-box {
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--bd-1);
+      background: var(--bg-1);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .update-status-line {
+      font-size: 12.5px;
+      line-height: 1.45;
+      color: var(--fg-1);
+      word-break: break-word;
+    }
+    .update-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--fg-2);
+      cursor: pointer;
+      user-select: none;
+    }
+
     .grid-2 {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
@@ -818,6 +855,7 @@
         <span id="pill-persona" class="pill">...</span>
       </div>
       <div class="row">
+        <span id="pill-update" class="pill pill-update" role="button" tabindex="0"></span>
         <span id="pill-transport" class="pill" data-i18n="topbar.connecting">连接中...</span>
         <div class="lang-switch" role="group" aria-label="Language">
           <button type="button" class="lang-btn" data-lang="zh">中</button>
@@ -1069,6 +1107,21 @@
         <div id="ov-runtime" class="muted" style="margin-bottom: 10px;"></div>
         <div class="row">
           <button id="btn-backfill" data-i18n="ov.backfill">补全缺失向量 (ONNX)</button>
+        </div>
+        <div id="ov-update-box" class="update-box">
+          <div class="row" style="justify-content: space-between; align-items: center; gap: 8px;">
+            <strong style="font-size: 12.5px;" data-i18n="ov.updateTitle">引擎版本与更新</strong>
+            <span id="ov-update-ver" class="pill" style="font-size: 11.5px;"></span>
+          </div>
+          <div id="ov-update-status" class="update-status-line muted"></div>
+          <div class="row" style="gap: 8px; flex-wrap: wrap;">
+            <button type="button" id="btn-upgrade-engine" class="primary" style="display: none;" data-i18n="ov.upgradeNow">立即一键升级</button>
+            <button type="button" id="btn-check-updates" data-i18n="ov.checkUpdates">检查更新</button>
+            <label class="update-toggle">
+              <input type="checkbox" id="chk-update-check" checked />
+              <span data-i18n="ov.updateAutoCheck">每 24 小时检查更新（访问 PyPI）</span>
+            </label>
+          </div>
         </div>
       </div>
     </div>
@@ -1659,6 +1712,24 @@
         "ov.cmdCliBridgeDesc": "启动外部宿主（如 DSH）的持久 NDJSON stdio 桥接服务",
         "ov.dbPath": "本地数据库路径: {path}",
         "ov.backfill": "补全语义搜索向量 (ONNX)",
+        "ov.updateTitle": "引擎版本与更新",
+        "ov.upgradeNow": "立即一键升级",
+        "ov.upgrading": "正在升级，请稍候...",
+        "ov.checkUpdates": "检查更新",
+        "ov.checkingUpdates": "正在检查更新...",
+        "ov.updateAutoCheck": "每 24 小时检查更新（访问 PyPI）",
+        "ov.updateBadgeNew": "有新版本 v{ver}",
+        "ov.updateBadgeRestart": "已升级 v{ver} · 待重启",
+        "ov.updateUpToDate": "当前已是最新版本（v{curr}）。",
+        "ov.updateAvailable": "发现新版本 v{latest}（当前 v{curr}），点击下方按钮即可直接升级。",
+        "ov.updatePendingRestart": "已升级至 v{ver}，请重启宿主应用使新版本生效。",
+        "ov.updateDisabled": "已关闭自动更新检查（当前 v{curr}）。",
+        "ov.updateChecking": "正在后台检查最新版本（当前 v{curr}）...",
+        "ov.updateError": "检查更新失败（已缓存，稍后再试）：{err}",
+        "ov.updateIdle": "当前版本 v{curr}。",
+        "ov.updateConfigSaved": "已保存更新检查设置",
+        "ov.upgradeDoneToast": "升级完成，请重启宿主应用生效",
+        "ov.upgradeDelegatedToast": "已向宿主发起升级请求...",
         "ov.statTotalMem": "活跃记忆总数",
         "ov.statTotalMemSub": "全部记忆合计",
         "ov.statPersonaMem": "角色专属记忆",
@@ -2055,6 +2126,24 @@
         "ov.cmdCliBridgeDesc": "Run the persistent NDJSON stdio bridge for external hosts (e.g. DSH)",
         "ov.dbPath": "Local database path: {path}",
         "ov.backfill": "Backfill Semantic Search Vectors (ONNX)",
+        "ov.updateTitle": "Engine Version & Updates",
+        "ov.upgradeNow": "Upgrade Now",
+        "ov.upgrading": "Upgrading, please wait...",
+        "ov.checkUpdates": "Check for Updates",
+        "ov.checkingUpdates": "Checking...",
+        "ov.updateAutoCheck": "Check for updates every 24h (via PyPI)",
+        "ov.updateBadgeNew": "Update v{ver}",
+        "ov.updateBadgeRestart": "v{ver} · Restart required",
+        "ov.updateUpToDate": "You are on the latest version (v{curr}).",
+        "ov.updateAvailable": "Version v{latest} is available (current v{curr}). Click below to upgrade automatically.",
+        "ov.updatePendingRestart": "Upgraded to v{ver}. Please restart your host app to apply.",
+        "ov.updateDisabled": "Automatic update check is disabled (current v{curr}).",
+        "ov.updateChecking": "Checking for updates in the background (current v{curr})...",
+        "ov.updateError": "Update check failed (cached): {err}",
+        "ov.updateIdle": "Current version v{curr}.",
+        "ov.updateConfigSaved": "Update check preference saved",
+        "ov.upgradeDoneToast": "Upgrade complete. Please restart your host app.",
+        "ov.upgradeDelegatedToast": "Upgrade request sent to host...",
         "ov.statTotalMem": "Active Memories",
         "ov.statTotalMemSub": "All memories combined",
         "ov.statPersonaMem": "Persona Memories",
@@ -2447,6 +2536,9 @@
       if (typeof syncAffectLockUI === "function") {
         syncAffectLockUI();
       }
+      if (typeof renderUpdateInfo === "function" && state.updateInfo) {
+        renderUpdateInfo(state.updateInfo);
+      }
     }
 
     function openActionModal({ title, message, confirmText = "", danger = true, withInput = false, inputValue = "", placeholder = "" }) {
@@ -2815,6 +2907,7 @@
         statsEl.appendChild(c);
       }
       document.getElementById("ov-runtime").textContent = t("ov.dbPath", { path: st.db_path });
+      renderUpdateInfo(d.update_info);
 
       // Memories selects
       fillPersonaSelect(document.getElementById("recall-persona"), d.personas, {
@@ -4321,6 +4414,146 @@
         await refreshDashboard();
       } catch (e) { showToast(e.message, true); }
     };
+
+    let _updatePollTimer = null;
+    function renderUpdateInfo(info) {
+      if (!info) return;
+      state.updateInfo = info;
+      const pill = document.getElementById("pill-update");
+      const verEl = document.getElementById("ov-update-ver");
+      const statusEl = document.getElementById("ov-update-status");
+      const btnUp = document.getElementById("btn-upgrade-engine");
+      const chk = document.getElementById("chk-update-check");
+      if (chk) chk.checked = Boolean(info.enabled);
+      if (verEl) verEl.textContent = "v" + (info.current_version || "?");
+
+      if (pill) {
+        if (info.pending_restart && info.upgraded_to) {
+          pill.textContent = t("ov.updateBadgeRestart", { ver: info.upgraded_to });
+          pill.classList.add("warn");
+          pill.style.display = "inline-flex";
+        } else if (info.has_update && info.latest_version) {
+          pill.textContent = t("ov.updateBadgeNew", { ver: info.latest_version });
+          pill.classList.remove("warn");
+          pill.style.display = "inline-flex";
+        } else {
+          pill.style.display = "none";
+        }
+      }
+
+      if (statusEl) {
+        statusEl.style.color = "";
+        if (info.status === "disabled") {
+          statusEl.textContent = t("ov.updateDisabled", { curr: info.current_version });
+        } else if (info.status === "pending_restart" && info.upgraded_to) {
+          statusEl.textContent = t("ov.updatePendingRestart", { ver: info.upgraded_to });
+          statusEl.style.color = "var(--warn, #f59e0b)";
+        } else if (info.status === "update_available" && info.latest_version) {
+          statusEl.textContent = t("ov.updateAvailable", { latest: info.latest_version, curr: info.current_version });
+        } else if (info.status === "up_to_date") {
+          statusEl.textContent = t("ov.updateUpToDate", { curr: info.current_version });
+        } else if (info.status === "checking") {
+          statusEl.textContent = t("ov.updateChecking", { curr: info.current_version });
+        } else if (info.status === "error") {
+          statusEl.textContent = t("ov.updateError", { err: info.error || "network error" });
+        } else {
+          statusEl.textContent = t("ov.updateIdle", { curr: info.current_version });
+        }
+      }
+
+      if (btnUp) {
+        btnUp.style.display = (info.has_update && !info.pending_restart && info.can_one_click_upgrade) ? "inline-flex" : "none";
+        btnUp.disabled = false;
+        btnUp.textContent = t("ov.upgradeNow");
+      }
+
+      if (info.checking && !_updatePollTimer) {
+        _updatePollTimer = setTimeout(async () => {
+          _updatePollTimer = null;
+          try {
+            const res = await callAction("check_updates", { force: false, non_blocking: true });
+            if (res && res.update_info) renderUpdateInfo(res.update_info);
+          } catch (_err) {}
+        }, 2500);
+      }
+    }
+
+    document.getElementById("pill-update")?.addEventListener("click", () => {
+      const ovBtn = document.querySelector('.tab-btn[data-tab="overview"]');
+      if (ovBtn) ovBtn.click();
+      document.getElementById("ov-update-box")?.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+
+    document.getElementById("btn-check-updates")?.addEventListener("click", async () => {
+      const btn = document.getElementById("btn-check-updates");
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = t("ov.checkingUpdates");
+      }
+      try {
+        const res = await callAction("check_updates", { force: true, non_blocking: false });
+        if (res && res.update_info) renderUpdateInfo(res.update_info);
+      } catch (e) {
+        showToast(e.message, true);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = t("ov.checkUpdates");
+        }
+      }
+    });
+
+    document.getElementById("chk-update-check")?.addEventListener("change", async (ev) => {
+      const enabled = Boolean(ev.target.checked);
+      try {
+        const res = await callAction("save_update_config", { update_check_enabled: enabled });
+        if (res && res.update_info) renderUpdateInfo(res.update_info);
+        showToast(t("ov.updateConfigSaved"));
+      } catch (e) {
+        showToast(e.message, true);
+      }
+    });
+
+    document.getElementById("btn-upgrade-engine")?.addEventListener("click", async () => {
+      const btn = document.getElementById("btn-upgrade-engine");
+      const statusEl = document.getElementById("ov-update-status");
+      const targetVersion = state.updateInfo?.latest_version || "";
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("embed") === "dsh" && window.parent && window.parent !== window) {
+        window.parent.postMessage({ type: "anima-request-upgrade", targetVersion }, "*");
+        showToast(t("ov.upgradeDelegatedToast"));
+        return;
+      }
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = t("ov.upgrading");
+      }
+      try {
+        const res = await callAction("upgrade_engine", { target_version: targetVersion });
+        if (res && res.update_info) renderUpdateInfo(res.update_info);
+        if (res && res.ok) {
+          if (statusEl && res.message) {
+            statusEl.textContent = res.message;
+            statusEl.style.color = "var(--warn, #f59e0b)";
+          }
+          showToast(res.message || t("ov.upgradeDoneToast"));
+        } else {
+          const msg = (res && res.error) || "Upgrade failed";
+          if (statusEl) {
+            statusEl.textContent = msg;
+            statusEl.style.color = "var(--danger, #ef4444)";
+          }
+          showToast(msg, true);
+        }
+      } catch (e) {
+        showToast(e.message, true);
+      } finally {
+        if (btn && btn.style.display !== "none") {
+          btn.disabled = false;
+          btn.textContent = t("ov.upgradeNow");
+        }
+      }
+    });
 
     function renderRecallResults() {
       const res = state.lastRecallResult;

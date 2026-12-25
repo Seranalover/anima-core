@@ -1,6 +1,6 @@
 {
   "name": "anima-core",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "description": "Dual-scope memory, hybrid local BM25+ONNX retrieval, narrative affect, and scenario-isolated persona engine (work / daily / rp) for Codex.",
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",

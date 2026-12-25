@@ -263,7 +263,7 @@ sequenceDiagram
   - 写人设日记时 `build_mood_snapshot()` 结合该角色 `affect_baseline` 同步生成中英文自然语言心境描写（`mood_text` / `mood_text_en`），底层 JSON 仍保留结构化数值供回溯，但 `.md` 渲染、工作台卡片主视图与 MCP `anima_write_diary` / `anima_read_diary` 返回（`mood_summary`）**均输出无数字纯文本**（同时兼容历史存量数值快照），防止模型读回日记时看到裸数值；
   - 读取与写入按当前会话 `owner_key` 隔离（`work` 仅访问 `work`，`rp` 仅访问当前人设，`daily` 默认绑定当前人设且额外放行显式 `owner_key="work"` 读写；跨角色读写与跨 `owner_key` 删除一律拦截）。
 - **双端工作台（`workbench.py` / `ui/workbench.html`）**：
-  - 支持中英文一键切换与自动换行排版；总览模式卡片内提供可折叠的「常用命令速查」（`#ov-cmd-guide`），覆盖 `/animacore` 切模式命令、自然语言唤起工作台与 CLI 子命令并支持一键复制。`build_dashboard()` 在未显式传入 `conversation_id` 时自动取最近活跃会话人设作为 `status.effective_persona`，前端人设卡与情绪面板在未手动切换时默认跟随当前活跃人设。
+  - 支持中英文一键切换与自动换行排版；总览模式卡片内提供可折叠的「常用命令速查」（`#ov-cmd-guide`），覆盖 `/animacore` 切模式命令、自然语言唤起工作台与 CLI 子命令并支持一键复制；「本地数据与维护」卡片内置 24h 用户缓存的非阻塞 PyPI 版本检查（`updater.py`，支持 `update_check_enabled` / `ANIMA_UPDATE_CHECK=0` 关闭）与按安装形态适配的一键升级（含安装后校验与回滚护栏）。`build_dashboard()` 在未显式传入 `conversation_id` 时自动取最近活跃会话人设作为 `status.effective_persona`，前端人设卡与情绪面板在未手动切换时默认跟随当前活跃人设。
   - 记忆列表与日记列表均支持后端真分页（默认每页 20 条记忆 / 10 篇日记，可切页与调整每页条数）及按日期范围筛选（日记按 `entry_date`，记忆按排序基准跟随 `created_at` 或 `updated_at`）。
   - 人设面板支持头像 1:1 裁剪、多张人设参考图管理（单张上限 `20 MiB`，默认可选 `<= 2048px` WebP 优化，基于魔数仅放行 `PNG`/`JPEG`/`WebP`/`GIF`）与本地资产路径存储（`<data_dir>/assets/personas/<persona_id>/`）；`SessionStart` 开局仅注入一行轻量视觉参考路径索引（按需读取，不消耗日常多模态 Token）。
 

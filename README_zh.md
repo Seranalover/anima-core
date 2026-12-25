@@ -137,6 +137,7 @@ python scripts/setup.py
 2. **五档自适应提取与 `Stop` 钩子异步蒸馏**：支持 `auto` / `host` / `local` / `api` / `off` 五档模式（可在 Workbench「总览与模式」使用预设一键填入 DeepSeek、Gemini API、OpenAI、百炼 Qwen、Kimi、SiliconFlow、OpenRouter、Ollama 或 LM Studio）。默认 `auto` 经过免费 L0 门控（含带上下文的短确认放行）后，在后台非阻塞调用本地或云端 OpenAI-compatible API 执行 `ADD`/`UPDATE`/`NOOP` 蒸馏（带原文 `quote` 核验、严格归属与 `agreement` 降级拦截、`ttl_days` 与 `core` 只读去重），无外部服务时自动降级回收敛型 L0 规则捕获；`host` 模式则直接由对话主模型蒸馏。
 3. **Sleep Cycle 梦境整理与双通道待拍板**：通过积压（`>=18h` 且 `>=6` 条新碎片）或跨夜（`>=8h` 闲置且 `>=2` 条新碎片）门控触发低频批量整理（带 `12h` 全局冷却与 `600s` 并发互斥锁，仅由云端 API 或 `host` 主模型执行），自动归纳带证据链的 `belief`、写入带短期 TTL 的“近期念头”（新会话开场按隔离域注入）与复盘日记，所有高敏变更统一进入待拍板队列并在聊天（`anima_save(kind="dream_decision")`）或工作台审批后生效。
 4. **免弹窗快捷切模式**：直接输入 `/animacore work`、`/animacore work none`、`/animacore daily <人设id>` 或 `/animacore rp <人设id>`（在 Codex 中推荐用 `#animacore ...`），仅切换当前会话状态。
+5. **非阻塞版本检查与一键升级**：打开工作台时，后台每 24 小时最多向 PyPI 查询一次 `anima-core-engine` 最新版本（结果缓存在系统用户缓存目录，不写入 `dataDir`，失败也会缓存防重复重试），在「总览与模式 → 本地数据与维护」提供**一键升级**按钮；可在工作台取消勾选或设置 `ANIMA_UPDATE_CHECK=0` 彻底关闭检查。
 
 ---
 

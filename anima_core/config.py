@@ -72,6 +72,9 @@ class AnimaConfig:
     auto_capture_memories: bool = field(
         default_factory=lambda: os.environ.get("ANIMA_AUTO_CAPTURE", "1") != "0"
     )
+    update_check_enabled: bool = field(
+        default_factory=lambda: os.environ.get("ANIMA_UPDATE_CHECK", "1").strip().lower() not in ("0", "false", "off", "no")
+    )
     distill_mode: str = field(
         default_factory=lambda: os.environ.get("ANIMA_DISTILL_MODE", "auto")
     )
@@ -130,6 +133,7 @@ class AnimaConfig:
                     "embedding_enabled",
                     "auto_download_model",
                     "auto_capture_memories",
+                    "update_check_enabled",
                     "distill_mode",
                     "distill_base_url",
                     "distill_api_key",

@@ -284,8 +284,12 @@ def build_dashboard(engine: AnimaEngine, filters: dict[str, Any] | None = None) 
                 effective_persona = spid
                 break
     status["effective_persona"] = effective_persona
+    from .updater import check_for_updates
+
+    update_info = check_for_updates(config=engine.config, non_blocking=True)
     return {
         "status": status,
+        "update_info": update_info,
         "dim_labels": DIM_LABELS_ZH,
         "personas": personas,
         "archived_personas": archived_personas,
@@ -703,5 +707,33 @@ def handle_workbench_action(engine: AnimaEngine, action: str, payload: dict[str,
             raise ValueError("proposal_id and valid decision ('approve'|'reject') are required")
         res = engine.resolve_dream_proposal(prop_id, decision, note=note, conversation_id=cid)
         return {"ok": True, "result": res, "status": engine.status_summary(conversation_id=cid)}
+
+    if action == "check_updates":
+        from .updater import check_for_updates
+
+        info = check_for_updates(
+            config=engine.config,
+            force=bool(args.get("force", False)),
+            non_blocking=bool(args.get("non_blocking", False)),
+        )
+        return {"ok": True, "update_info": info}
+
+    if action == "save_update_config":
+        from .config import save_config_fields
+        from .updater import check_for_updates
+
+        enabled = bool(args.get("update_check_enabled", True))
+        save_config_fields(engine.config.data_dir, {"update_check_enabled": enabled})
+        engine.config.update_check_enabled = enabled
+        info = check_for_updates(config=engine.config, non_blocking=True)
+        return {"ok": True, "update_check_enabled": enabled, "update_info": info}
+
+    if action == "upgrade_engine":
+        from .updater import check_for_updates, perform_upgrade
+
+        target_ver = str(args.get("target_version") or "").strip() or None
+        res = perform_upgrade(target_version=target_ver)
+        info = check_for_updates(config=engine.config, non_blocking=True)
+        return {**res, "update_info": info}
 
     raise ValueError(f"Unknown workbench action: {action}")

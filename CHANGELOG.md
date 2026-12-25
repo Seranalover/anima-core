@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.6.2 (2026-12-25)
+
+### Added
+- **Non-Blocking Update Check & One-Click Upgrade (`anima_core/updater.py`, `anima_core/config.py`, `anima_core/workbench.py`, `anima_core/ui/workbench.html`)**:
+  - Added backend-only PyPI update check (`https://pypi.org/pypi/anima-core-engine/json`) with 24-hour user-level cache (stored in the OS user cache directory, outside `dataDir`, caching both successes and failures to avoid repeated retries) and non-blocking background refresh on Workbench load.
+  - Added opt-out controls via Workbench toggle (`update_check_enabled` in `config.json`) or `ANIMA_UPDATE_CHECK=0`.
+  - Added one-click **Upgrade Now** (`upgrade_engine`) directly in the Workbench with install-mode detection (`dsh_managed_venv`, `venv`, `pipx`, `pip`, `uvx`, `source`), post-upgrade import/version verification, automatic rollback to the previous version on partial-install breakage, and parent delegation (`anima-request-upgrade`) when embedded in DSH.
+  - Added unit tests in `tests/test_updater.py` covering non-blocking cache hits, failure caching, opt-out, install-mode detection, rollback paths, `uvx` cache refresh, and dirty-worktree protection (total 83 Python unit tests).
+
 ## v0.6.1 (2026-12-25)
 
 ### Added & Changed
