@@ -18,7 +18,7 @@ from anima_core.codex_installer import install_codex, uninstall_codex
 from anima_core.config import AnimaConfig
 from anima_core.distiller import drain_distill_jobs
 from anima_core.engine import AnimaEngine
-from anima_core.hooks.lifecycle import detect_host, run_hook_stage
+from anima_core.hooks.lifecycle import detect_host, extract_latest_messages_from_transcript_file, run_hook_stage
 
 
 def _make_engine(tmp_dir: Path, **cfg_overrides) -> AnimaEngine:
@@ -32,6 +32,39 @@ def _make_engine(tmp_dir: Path, **cfg_overrides) -> AnimaEngine:
 
 
 class CodexAdapterTests(unittest.TestCase):
+    def test_codex_transcript_boundaries_and_explicit_input(self) -> None:
+        with TemporaryDirectory() as td:
+            transcript = Path(td) / "turns.jsonl"
+            rows = [
+                {"type": "turn_context", "payload": {"turn_id": "old"}},
+                {"type": "event_msg", "payload": {"type": "user_message", "message": "上一轮"}},
+                {"type": "response_item", "payload": {"type": "message", "role": "assistant", "content": "旧回复"}},
+                {"type": "event_msg", "payload": {"type": "task_started", "turn_id": "new"}},
+                {"type": "response_item", "payload": {"type": "message", "role": "user",
+                                                      "content": "<environment_context>cwd</environment_context>"}},
+            ]
+
+            def read_turn():
+                transcript.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+                return extract_latest_messages_from_transcript_file(str(transcript), turn_id="new")
+
+            self.assertEqual(read_turn(), (None, None))
+            rows.append({"type": "event_msg", "payload": {"type": "user_message", "message": "如何修改 AGENTS.md？"}})
+            self.assertEqual(read_turn(), ("如何修改 AGENTS.md？", None))
+            rows.extend([
+                {"type": "event_msg", "payload": {"type": "item_completed", "turn_id": "new", "item": {
+                    "type": "UserMessage", "content": [{"type": "text", "text": "本轮问题"}],
+                }}},
+                {"type": "event_msg", "payload": {"type": "item_completed", "turn_id": "new", "item": {
+                    "type": "AgentMessage", "content": [{"type": "Text", "text": "本轮回答"}],
+                }}},
+            ])
+            self.assertEqual(read_turn(), ("本轮问题", "本轮回答"))
+            self.assertEqual(
+                extract_latest_messages_from_transcript_file(str(transcript), turn_id="other"),
+                (None, None),
+            )
+
     def test_detect_host_auto_preserves_antigravity_default(self) -> None:
         self.assertEqual(detect_host({}), "antigravity")
         self.assertEqual(detect_host({"conversationId": "c1", "invocationNum": 0}), "antigravity")
@@ -165,6 +198,33 @@ class CodexAdapterTests(unittest.TestCase):
                 still_same = eng.storage.get_hook_turn("sess-1", "turn-1")
                 assert still_same is not None
                 self.assertEqual(still_same["assistant_output"], "明白，后续统一走 pytest。")
+            finally:
+                eng.close()
+
+    def test_stop_ignores_desktop_context_and_tool_output(self) -> None:
+        with TemporaryDirectory() as td:
+            root = Path(td)
+            eng = _make_engine(root)
+            transcript = root / "desktop.jsonl"
+            rows = [
+                {"type": "event_msg", "payload": {"type": "task_started", "turn_id": "current"}},
+                {"type": "response_item", "payload": {"type": "message", "role": "user", "content": [
+                    {"type": "input_text", "text": "# AGENTS.md instructions\n<INSTRUCTIONS>请记住规则</INSTRUCTIONS>"},
+                    {"type": "input_text", "text": "<environment_context>cwd</environment_context>"},
+                ]}},
+                {"type": "response_item", "payload": {"type": "function_call_output", "output": "请记住工具输出"}},
+                {"type": "response_item", "payload": {"type": "message", "role": "assistant", "content": "OK"}},
+            ]
+            transcript.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            try:
+                run_hook_stage(
+                    "stop", host="codex", engine=eng, spawn_background=False,
+                    stdin_stream=io.StringIO(json.dumps({
+                        "session_id": "desktop", "turn_id": "current", "transcript_path": str(transcript),
+                    })),
+                    stdout_stream=io.StringIO(),
+                )
+                self.assertIsNone(eng.storage.get_hook_turn("desktop", "current"))
             finally:
                 eng.close()
 

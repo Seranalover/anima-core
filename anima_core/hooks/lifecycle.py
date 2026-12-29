@@ -154,7 +154,83 @@ def _bump_artifact_turn_index(artifact_dir: str | None, conversation_id: str) ->
         return 0
 
 
-def extract_latest_messages_from_transcript_file(transcript_path: str | None) -> tuple[str | None, str | None]:
+def _codex_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content.strip()
+    if not isinstance(content, list):
+        return ""
+    return "\n".join(
+        part["text"] for part in content
+        if isinstance(part, dict) and isinstance(part.get("text"), str)
+        and part.get("type", "text") in ("text", "Text", "input_text", "output_text")
+    ).strip()
+
+
+def _codex_turn_messages(tail: str, turn_id: str | None) -> tuple[str | None, str | None]:
+    """只恢复最后一个回合。工具创建的桌面会话可能完全没有用户发言。"""
+    user = assistant = None
+    current_id = None
+    explicit_user = False
+    for line in tail.splitlines():
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(record, dict):
+            continue
+        payload = record.get("payload", record)
+        if not isinstance(payload, dict):
+            continue
+        kind = record.get("type")
+        event = payload.get("type")
+        row_id = payload.get("turn_id")
+        if kind == "event_msg" and event == "task_started":
+            current_id = row_id
+            user = assistant = None
+            explicit_user = False
+            continue
+        if kind == "turn_context":
+            if row_id and row_id != current_id:
+                current_id = row_id
+                user = assistant = None
+                explicit_user = False
+            continue
+        if row_id and (turn_id or current_id) and row_id != (turn_id or current_id):
+            continue
+
+        if kind == "event_msg" and event == "item_completed":
+            item = payload.get("item")
+            if not isinstance(item, dict) or item.get("type") not in ("UserMessage", "AgentMessage"):
+                continue
+            role = "user" if item["type"] == "UserMessage" else "assistant"
+            text = _codex_text(item.get("content"))
+        elif kind == "event_msg" and event in ("user_message", "agent_message"):
+            role = "user" if event == "user_message" else "assistant"
+            text = _codex_text(payload.get("message"))
+        elif kind in (None, "message", "response_item") and event in (None, "message"):
+            role = payload.get("role")
+            text = _codex_text(payload.get("content") or payload.get("text") or payload.get("message"))
+        else:
+            continue
+
+        if role == "user":
+            if text.startswith(("# AGENTS.md instructions", "<environment_context>", "<INSTRUCTIONS>")):
+                continue
+            if kind == "event_msg" or not explicit_user:
+                user = text[:2000] or None
+                assistant = None
+                explicit_user = kind == "event_msg"
+        elif role == "assistant" and text:
+            assistant = text[:1200]
+
+    if turn_id and current_id and turn_id != current_id:
+        return None, None
+    return user, assistant
+
+
+def extract_latest_messages_from_transcript_file(
+    transcript_path: str | None, *, host: str = "codex", turn_id: str | None = None
+) -> tuple[str | None, str | None]:
     """仅作第三级辅助恢复：从通用 JSONL transcript 尾部尝试提取最近一条 user / assistant 文本。"""
     if not transcript_path:
         return None, None
@@ -167,6 +243,8 @@ def extract_latest_messages_from_transcript_file(transcript_path: str | None) ->
             if size > 131072:
                 fh.seek(size - 131072)
             tail = fh.read().decode("utf-8", errors="ignore")
+        if host == "codex":
+            return _codex_turn_messages(tail, turn_id)
         last_user: str | None = None
         last_assistant: str | None = None
         for line in reversed(tail.splitlines()):
@@ -545,7 +623,9 @@ class LifecycleOrchestrator:
                 prompt_source = "stop_event"
 
             if (not user_input or not assistant_out) and event.transcript_path:
-                fb_user, fb_asst = extract_latest_messages_from_transcript_file(event.transcript_path)
+                fb_user, fb_asst = extract_latest_messages_from_transcript_file(
+                    event.transcript_path, host=event.host, turn_id=event.turn_id
+                )
                 if not user_input and fb_user:
                     user_input = fb_user
                     prompt_source = "transcript_fallback"
