@@ -98,9 +98,12 @@ def _maybe_switch_mode_from_input(
     user_input: str,
     *,
     conversation_id: str | None = None,
+    allow_escaped_hash: bool = False,
 ) -> tuple[str, str | None]:
     """支持通过 /animacore 或 #animacore 前缀直接切模式，免去 MCP 授权与命令冲突。"""
     stripped = user_input.strip()
+    if allow_escaped_hash and stripped.startswith(r"\#"):
+        stripped = stripped[1:]
     if not stripped.startswith(("#", "/")):
         return user_input, None
     if not _PREFIX_CMD_RE.match(stripped):
@@ -600,7 +603,10 @@ class LifecycleOrchestrator:
             )
 
         query_text, switch_notice = _maybe_switch_mode_from_input(
-            engine, event.user_input, conversation_id=conv_id
+            engine,
+            event.user_input,
+            conversation_id=conv_id,
+            allow_escaped_hash=event.host == "codex",
         )
         context_text = engine.build_turn_context(
             query_text,

@@ -32,6 +32,42 @@ def _make_engine(tmp_dir: Path, **cfg_overrides) -> AnimaEngine:
 
 
 class CodexAdapterTests(unittest.TestCase):
+    def test_escaped_mode_command_switches_only_at_start_of_codex_prompt(self) -> None:
+        with TemporaryDirectory() as td:
+            eng = _make_engine(Path(td), default_scenario="daily")
+            try:
+                eng.upsert_persona(persona_id="gpt", display_name="GPT", prompt_text="测试人设")
+                cases = [
+                    ("codex", r"\#animacore rp gpt 请只回复 OK。", "rp"),
+                    ("codex", r"说明 \#animacore rp gpt", "daily"),
+                    ("codex", r"\#animacore rpg gpt", "daily"),
+                    ("codex", r"\\#animacore rp gpt", "daily"),
+                    ("claude-code", r"\#animacore rp gpt", "daily"),
+                ]
+                for index, (host, prompt, expected_scenario) in enumerate(cases):
+                    with self.subTest(host=host, prompt=prompt):
+                        session_id = f"escaped-command-{index}"
+                        output = run_hook_stage(
+                            "user-prompt-submit",
+                            host=host,
+                            stdin_stream=io.StringIO(json.dumps({
+                                "session_id": session_id, "turn_id": "first-turn", "prompt": prompt,
+                            })),
+                            stdout_stream=io.StringIO(),
+                            engine=eng,
+                            spawn_background=False,
+                        )
+                        host_prefix = "codex" if host == "codex" else "claude"
+                        context = eng.status_summary(conversation_id=f"{host_prefix}:{session_id}")
+                        self.assertEqual(context["scenario"], expected_scenario)
+                        if expected_scenario == "rp":
+                            self.assertEqual(context["active_persona"], "gpt")
+                            self.assertIn("已切换至 scenario=rp", output["hookSpecificOutput"]["additionalContext"])
+                        captured = eng.storage.get_hook_turn(session_id, "first-turn")
+                        self.assertEqual(captured["user_prompt"], prompt)
+            finally:
+                eng.close()
+
     def test_transcript_default_reads_legacy_sender_format(self) -> None:
         with TemporaryDirectory() as td:
             transcript = Path(td) / "legacy.jsonl"
