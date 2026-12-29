@@ -51,15 +51,19 @@ class CodexAdapterTests(unittest.TestCase):
             self.assertEqual(read_turn(), (None, None))
             rows.append({"type": "event_msg", "payload": {"type": "user_message", "message": "如何修改 AGENTS.md？"}})
             self.assertEqual(read_turn(), ("如何修改 AGENTS.md？", None))
+            pasted_text = "# AGENTS.md instructions\n请点评我粘贴的这段内容。"
             rows.extend([
                 {"type": "event_msg", "payload": {"type": "item_completed", "turn_id": "new", "item": {
-                    "type": "UserMessage", "content": [{"type": "text", "text": "本轮问题"}],
+                    "type": "UserMessage", "content": [{"type": "text", "text": pasted_text}],
+                }}},
+                {"type": "event_msg", "payload": {"type": "item_completed", "turn_id": "new", "item": {
+                    "type": "UserMessage", "content": [{"type": "text", "text": ""}],
                 }}},
                 {"type": "event_msg", "payload": {"type": "item_completed", "turn_id": "new", "item": {
                     "type": "AgentMessage", "content": [{"type": "Text", "text": "本轮回答"}],
                 }}},
             ])
-            self.assertEqual(read_turn(), ("本轮问题", "本轮回答"))
+            self.assertEqual(read_turn(), (pasted_text, "本轮回答"))
             self.assertEqual(
                 extract_latest_messages_from_transcript_file(str(transcript), turn_id="other"),
                 (None, None),

@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.6.3 (Unreleased)
+
+### Added
+
+- Added an Anima Core entry to the Codex Desktop sidebar and registered a conversation panel entrypoint. Both reuse the existing Workbench. The browser fallback remains available on clients without MCP Apps support.
+
+### Fixed
+
+- Scoped Codex transcript fallback to the current turn and prioritized explicit user-message events. Workspace context such as `AGENTS.md` and tool outputs no longer become captured user messages. Turns without a recoverable user message are skipped.
+
 ## dsh-plugin v0.1.3 (2026-12-25)
 
 ### Added & Improved

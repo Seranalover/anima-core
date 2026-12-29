@@ -214,12 +214,17 @@ def _codex_turn_messages(tail: str, turn_id: str | None) -> tuple[str | None, st
             continue
 
         if role == "user":
-            if text.startswith(("# AGENTS.md instructions", "<environment_context>", "<INSTRUCTIONS>")):
+            from_user_event = kind == "event_msg"
+            if not text:
                 continue
-            if kind == "event_msg" or not explicit_user:
-                user = text[:2000] or None
+            if not from_user_event and text.startswith(
+                ("# AGENTS.md instructions", "<environment_context>", "<INSTRUCTIONS>")
+            ):
+                continue
+            if from_user_event or not explicit_user:
+                user = text[:2000]
                 assistant = None
-                explicit_user = kind == "event_msg"
+                explicit_user = from_user_event
         elif role == "assistant" and text:
             assistant = text[:1200]
 
