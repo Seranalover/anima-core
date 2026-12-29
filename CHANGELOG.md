@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.6.4 (2026-12-30)
+
+### Fixed
+- **Codex Desktop Escaped Mode Commands (`anima_core/hooks/lifecycle.py`)**:
+  - Accepted a single leading `\#` prefix for Codex `UserPromptSubmit` mode-switch commands (e.g. `\#animacore rp ...`) while keeping mid-sentence `\#`, double-escaped `\\#`, and non-Codex hosts rejected, and preserving the original prompt text in `hook_turns`.
+- **Workbench Update Card & MCP App Image Handling (`anima_core/ui/workbench.html`)**:
+  - Promoted `#ov-update-box` to a standalone Overview card and removed obsolete `.update-box` styling.
+  - Switched `isHttpWebUi()` from protocol sniffing to `state.transport === "http"` so embedded MCP App frames use the RPC image endpoints reliably.
+  - Updated `loadHtmlImageFromFile()` to decode via `data URL` + `img.decode()` outside HTTP mode (avoiding `blob:` URL restrictions in MCP App iframes) while revoking temporary object URLs in `finally`.
+
 ## dsh-plugin v0.1.4 (2026-12-30)
 
 ### Fixed
