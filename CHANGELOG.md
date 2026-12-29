@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.6.3 (Unreleased)
+## v0.6.3 (2026-12-29)
 
 ### Added
 
@@ -8,7 +8,8 @@
 
 ### Fixed
 
-- Scoped Codex transcript fallback to the current turn and prioritized explicit user-message events. Workspace context such as `AGENTS.md` and tool outputs no longer become captured user messages. Turns without a recoverable user message are skipped.
+- Scoped Codex transcript fallback to the current turn and prioritized explicit user-message events. Workspace context such as `AGENTS.md`, `<INSTRUCTIONS>`, and `<environment_context>` (filtered per content block with leading whitespace trimmed) and tool outputs no longer become captured user messages.
+- Required explicit `turn_id` attribution when a Codex transcript is truncated (`>128 KB`) or lacks a visible turn boundary, restored `host="generic"` as the default for `extract_latest_messages_from_transcript_file`, and skipped turns without a recoverable user message.
 
 ## dsh-plugin v0.1.3 (2026-12-25)
 
