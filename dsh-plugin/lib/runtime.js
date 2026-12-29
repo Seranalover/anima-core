@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 // Minimum protocol-compatible engine version (keep at 0.4.1 so existing installs stay valid).
 export const MIN_ENGINE_SPEC = "anima-core-engine>=0.4.1";
 // Recommended target version range for explicit / opt-in upgrades (capped <0.7 for protocol safety).
-export const TARGET_ENGINE_VERSION = "0.6.2";
+export const TARGET_ENGINE_VERSION = "0.6.3";
 export const TARGET_ENGINE_MAX_EXCLUSIVE = "0.7.0";
 export const TARGET_ENGINE_SPEC = `anima-core-engine>=${TARGET_ENGINE_VERSION},<0.7`;
 

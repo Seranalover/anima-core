@@ -1,9 +1,12 @@
 import { BridgeClient } from "./bridge-client.js";
 import { makeRpcRoute } from "./rpc-bridge.js";
 import {
+  TARGET_ENGINE_MAX_EXCLUSIVE,
   TARGET_ENGINE_SPEC,
   TARGET_ENGINE_VERSION,
   checkManagedEngineStatus,
+  compareSemver,
+  parseSemver,
   upgradeManagedVenv,
 } from "./runtime.js";
 import { currentUserText, isUserAuthored, messageText, visibleText } from "./text.js";
@@ -188,11 +191,45 @@ export function apply(ctx, config = {}) {
             };
           }
           // Stop bridge before upgrading so Windows file handles on the managed venv are released.
+          const rawTarget =
+            payload && typeof payload.targetVersion === "string"
+              ? payload.targetVersion.trim()
+              : "";
+          let reqTargetVersion = TARGET_ENGINE_VERSION;
+          let reqTargetSpec = TARGET_ENGINE_SPEC;
+          if (rawTarget) {
+            if (!parseSemver(rawTarget)) {
+              return {
+                ok: false,
+                error: {
+                  code: "invalid_target_version",
+                  message: `无效的目标版本号：${rawTarget}`,
+                  details: { targetVersion: rawTarget },
+                },
+              };
+            }
+            const cmpMax = compareSemver(rawTarget, TARGET_ENGINE_MAX_EXCLUSIVE);
+            if (cmpMax !== null && cmpMax >= 0) {
+              return {
+                ok: false,
+                error: {
+                  code: "unsupported_target_version",
+                  message: `目标版本 v${rawTarget.replace(/^v/i, "")} 超出当前插件兼容上限（<${TARGET_ENGINE_MAX_EXCLUSIVE}），请先更新 anima-dsh-plugin。`,
+                  details: { targetVersion: rawTarget, maxExclusive: TARGET_ENGINE_MAX_EXCLUSIVE },
+                },
+              };
+            }
+            const normTarget = rawTarget.replace(/^v/i, "");
+            reqTargetVersion = normTarget;
+            reqTargetSpec = `anima-core-engine==${normTarget}`;
+          }
           await bridge.stopProcess();
           workbenchUrl = null;
           const upRes = await upgradeManagedVenv({
             logger: ctx.logger,
             isAuto: false,
+            targetVersion: reqTargetVersion,
+            targetSpec: reqTargetSpec,
             upgradeTimeoutMs: config.upgradeTimeoutMs,
           });
           if (!upRes.ok) {
@@ -225,7 +262,7 @@ export function apply(ctx, config = {}) {
             ctx.logger?.warn?.(`anima-core: 升级后重启桥接失败: ${restartErr?.message || restartErr}`);
           }
           if (upRes.upgraded) {
-            upgradedTo = upRes.newVersion || TARGET_ENGINE_VERSION;
+            upgradedTo = upRes.newVersion || reqTargetVersion;
             needsRestart = true;
           }
           return {

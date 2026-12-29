@@ -108,6 +108,15 @@ test("anima-dsh-plugin provides defaultContract immediately, injects layered run
     assert.equal(upStatusRes.ok, true);
     assert.equal(typeof upStatusRes.value?.targetVersion, "string");
     assert.equal(upStatusRes.value?.isCustomPythonPath, false);
+
+    const badVerRes = await ctx.rpcHandlers.get("/anima-workbench")("upgradeEngine", { targetVersion: "0.6.3;bad" });
+    assert.equal(badVerRes.ok, false);
+    assert.equal(badVerRes.error?.code, "invalid_target_version");
+
+    const overMaxRes = await ctx.rpcHandlers.get("/anima-workbench")("upgradeEngine", { targetVersion: "0.7.0" });
+    assert.equal(overMaxRes.ok, false);
+    assert.equal(overMaxRes.error?.code, "unsupported_target_version");
+
     const httpResp = await fetch(`${wbUrl}/?embed=dsh&theme=dark`);
     assert.equal(httpResp.status, 200);
     const csp = httpResp.headers.get("content-security-policy") || "";

@@ -22,7 +22,7 @@ dsh plugin add anima-dsh-plugin
 If the release was published within the last 24 hours, pin the exact version:
 
 ```bash
-dsh plugin add anima-dsh-plugin@0.1.3
+dsh plugin add anima-dsh-plugin@0.1.4
 ```
 
 The bundle's patch inserts both the `anima-core` plugin and its `anima-core-mcp` MCP server row. The first launch may take a few minutes while the engine is installed; the MCP client keeps retrying during that window. If the MCP tools still are not listed after the plugin log reports `stdio 桥接已就绪`, reload the profile or restart DSH once.
@@ -53,7 +53,7 @@ All settings are optional and live in the `anima-core` entry of your DSH profile
 | `animaCoreRoot` | package root | Only used together with `pythonPath` pointing at a source checkout's interpreter (adds the checkout to `PYTHONPATH`). |
 | `readonlyLumeSync` | `true` | Passes `--readonly-lume-sync` to the bridge. |
 | `workbenchPort` | `8766` | Loopback port for the embedded workbench; `false` disables it. |
-| `autoUpgradeEngine` | `false` | Opt-in automatic managed-venv upgrade on startup when below recommended version (`anima-core-engine>=0.6.2,<0.7`). Disabled by default; use the one-click upgrade button in the Anima Core panel instead. |
+| `autoUpgradeEngine` | `false` | Opt-in automatic managed-venv upgrade on startup when below recommended version (`anima-core-engine>=0.6.3,<0.7`). Disabled by default; use the one-click upgrade button in the Anima Core panel instead. |
 | `upgradeTimeoutMs` | `90000` | Timeout (ms) for managed-venv upgrade commands. |
 
 Setting `dataDir` explicitly avoids surprises when the same machine hosts several agents.

@@ -1,5 +1,15 @@
 # Changelog
 
+## dsh-plugin v0.1.4 (2026-12-30)
+
+### Fixed
+- **One-Click Upgrade Target Forwarding & Version Gate (`dsh-plugin/lib/client.js`, `dsh-plugin/lib/index.js`, `dsh-plugin/lib/runtime.js`)**:
+  - Forwarded `targetVersion` from the embedded Workbench's `anima-request-upgrade` message (with `ev.source === frame.contentWindow` verification) to the `/anima-workbench` `upgradeEngine` RPC instead of silently dropping it.
+  - Validated `targetVersion` as strict semver below `TARGET_ENGINE_MAX_EXCLUSIVE` (`<0.7.0`), stripped any leading `v`, and installed the requested version explicitly (`anima-core-engine==<ver>`) while keeping downgrade protection intact.
+  - Bumped the recommended baseline `TARGET_ENGINE_VERSION` from `0.6.2` to `0.6.3` (`TARGET_ENGINE_SPEC = "anima-core-engine>=0.6.3,<0.7"`).
+  - Fixed misleading success messaging when `alreadyUpToDate` is returned without an actual upgrade (shows an info notice instead of telling users to restart or reloading the iframe), and wrapped the banner button `onClick` so React events are never passed as `targetVersion`.
+  - Added regression tests covering explicit `targetVersion` upgrades beyond the baseline, downgrade refusal, and RPC version validation (`dsh-plugin/test/runtime.test.mjs`, `dsh-plugin/test/plugin.test.mjs`).
+
 ## v0.6.3 (2026-12-29)
 
 ### Added

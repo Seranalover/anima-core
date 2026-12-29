@@ -501,3 +501,51 @@ test("missing uv and missing pip inside managed venv reports clear error without
     rmSync(home, { recursive: true, force: true });
   }
 });
+
+test("explicit targetVersion upgrades newer patch beyond baseline and refuses downgrade", async () => {
+  const home = tempHome();
+  const env = { DSH_HOME: home, ANIMA_CACHE_DIR: join(home, "cache") };
+  const py = venvPython(managedVenvDir(env));
+  let version = "0.6.2";
+  const installedSpecs = [];
+  try {
+    const up = await upgradeManagedVenv({
+      env,
+      exists: (p) => p === py,
+      targetVersion: "0.6.4",
+      targetSpec: "anima-core-engine==0.6.4",
+      run: async (cmd, args) => {
+        if (cmd === py && isProbeCall(args)) return { ok: true, code: 0, stdout: `${version}\n` };
+        if (cmd === "uv" && args[0] === "--version") return { ok: true, code: 0 };
+        if (cmd === "uv" && args[0] === "pip" && args.includes("--upgrade")) {
+          installedSpecs.push(args[args.length - 1]);
+          version = "0.6.4";
+          return { ok: true, code: 0 };
+        }
+        return { ok: false, code: 1 };
+      },
+    });
+    assert.equal(up.ok, true);
+    assert.equal(up.upgraded, true);
+    assert.equal(up.oldVersion, "0.6.2");
+    assert.equal(up.newVersion, "0.6.4");
+    assert.deepEqual(installedSpecs, ["anima-core-engine==0.6.4"]);
+
+    const noDowngrade = await upgradeManagedVenv({
+      env,
+      exists: (p) => p === py,
+      targetVersion: "0.6.2",
+      targetSpec: "anima-core-engine==0.6.2",
+      run: async (cmd, args) => {
+        if (cmd === py && isProbeCall(args)) return { ok: true, code: 0, stdout: `${version}\n` };
+        throw new Error(`should not install when downgrading: ${cmd}`);
+      },
+    });
+    assert.equal(noDowngrade.ok, true);
+    assert.equal(noDowngrade.upgraded, false);
+    assert.equal(noDowngrade.alreadyUpToDate, true);
+    assert.equal(noDowngrade.newVersion, "0.6.4");
+  } finally {
+    rmSync(home, { recursive: true, force: true });
+  }
+});

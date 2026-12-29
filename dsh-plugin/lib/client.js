@@ -66,11 +66,12 @@ window.__ModuleLoader__.load({
           });
       }
 
-      function triggerEngineUpgrade() {
+      function triggerEngineUpgrade(targetVersion) {
         if (!conn || !conn.rpc || typeof conn.rpc.call !== "function") {
           return Promise.reject(new Error("DSH connection RPC unavailable"));
         }
-        return conn.rpc.call(RPC_CHANNEL, "upgradeEngine", {}, void 0).then(function (res) {
+        var payload = targetVersion ? { targetVersion: targetVersion } : {};
+        return conn.rpc.call(RPC_CHANNEL, "upgradeEngine", payload, void 0).then(function (res) {
           if (res && res.ok) {
             return res.value || { ok: true };
           }
@@ -112,33 +113,44 @@ window.__ModuleLoader__.load({
         var lang = detectLang();
         var isZh = lang === "zh";
 
-        var runUpgrade = React.useCallback(function () {
+        var runUpgrade = React.useCallback(function (requestedTarget) {
           if (upBusy) return;
+          var tv = typeof requestedTarget === "string" ? requestedTarget.trim() : "";
           setUpBusy(true);
           setUpMsg({
             kind: "info",
             text: isZh ? "正在升级 Anima Core 引擎，请稍候…" : "Upgrading Anima Core engine, please wait...",
           });
-          triggerEngineUpgrade()
+          triggerEngineUpgrade(tv || undefined)
             .then(function (res) {
-              var newVer = (res && res.newVersion) || (updateInfo && updateInfo.targetVersion) || "";
+              var newVer = (res && res.newVersion) || tv || (updateInfo && updateInfo.targetVersion) || "";
+              var alreadyLatest = Boolean(res && res.alreadyUpToDate && !res.upgraded);
               if (res && res.workbenchUrl) {
                 setBaseUrl(res.workbenchUrl);
               }
-              setFrameRev(function (v) { return v + 1; });
+              if (!alreadyLatest) {
+                setFrameRev(function (v) { return v + 1; });
+              }
               setUpdateInfo(function (prev) {
-                return Object.assign({}, prev || {}, {
+                var next = Object.assign({}, prev || {}, {
                   currentVersion: newVer || (prev && prev.currentVersion),
-                  updateAvailable: false,
                   needsRestart: Boolean(res && res.needsRestart),
-                  upgradedTo: newVer || null,
+                  upgradedTo: alreadyLatest ? null : (newVer || null),
                 });
+                if (!alreadyLatest) {
+                  next.updateAvailable = false;
+                }
+                return next;
               });
               setUpMsg({
-                kind: "success",
-                text: isZh
-                  ? "已升级至 v" + newVer + "！工作台已刷新，请重启 DSH 使 MCP 工具同步生效。"
-                  : "Upgraded to v" + newVer + "! Workbench refreshed. Please restart DSH so MCP tools load the new version.",
+                kind: alreadyLatest ? "info" : "success",
+                text: alreadyLatest
+                  ? (isZh
+                      ? "当前已是目标版本 v" + newVer + "，无需重复升级。"
+                      : "Already at target version v" + newVer + ". No upgrade needed.")
+                  : (isZh
+                      ? "已升级至 v" + newVer + "！工作台已刷新，请重启 DSH 使 MCP 工具同步生效。"
+                      : "Upgraded to v" + newVer + "! Workbench refreshed. Please restart DSH so MCP tools load the new version."),
               });
             })
             .catch(function (err) {
@@ -172,8 +184,11 @@ window.__ModuleLoader__.load({
 
         React.useEffect(function () {
           function onMessage(ev) {
+            var frame = iframeRef.current;
+            if (!frame || !frame.contentWindow || ev.source !== frame.contentWindow) return;
             if (ev && ev.data && ev.data.type === "anima-request-upgrade") {
-              runUpgrade();
+              var tv = typeof ev.data.targetVersion === "string" ? ev.data.targetVersion.trim() : "";
+              runUpgrade(tv || undefined);
             }
           }
           window.addEventListener("message", onMessage);
@@ -336,7 +351,7 @@ window.__ModuleLoader__.load({
                   {
                     type: "button",
                     disabled: upBusy,
-                    onClick: runUpgrade,
+                    onClick: function () { runUpgrade(); },
                     style: {
                       padding: "4px 10px",
                       borderRadius: "6px",
