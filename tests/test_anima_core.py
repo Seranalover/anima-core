@@ -572,6 +572,31 @@ class AnimaCoreTests(unittest.TestCase):
         handle_workbench_action(self.engine, "delete_diary", {"id": d_beta.id})
         self.assertFalse(Path(md_beta).exists())
 
+    def test_openai_workbench_entrypoints(self) -> None:
+        server = AnimaMcpServer(self.engine)
+
+        def request(method, **params):
+            response = server.handle_request({"jsonrpc": "2.0", "id": 1, "method": method, "params": params})
+            self.assertIsNotNone(response)
+            return response["result"]
+
+        request("initialize", clientInfo={"name": "codex"}, capabilities={"extensions": {"openai/ui": {}}})
+        tools = {tool["name"]: tool for tool in request("tools/list")["tools"]}
+        entry = tools["anima_open_workbench"]
+        meta = entry["_meta"]
+        self.assertEqual(entry["title"], "Anima Core")
+        self.assertEqual(meta["openai/ui"]["entrypoints"], [{"type": "global"}, {"type": "thread"}])
+        self.assertIn("com.google.antigravity/ui", meta)
+        self.assertEqual(tools["anima_app_action"]["_meta"]["ui"]["visibility"], ["app"])
+        result = request("tools/call", name=entry["name"], arguments={})
+        self.assertFalse(result["isError"])
+        self.assertEqual(result["structuredContent"]["initial_tab"], "overview")
+        self.assertNotIn("workbench_url", result["structuredContent"])
+        page = request("resources/read", uri=meta["ui"]["resourceUri"])["contents"][0]
+        self.assertEqual(page["mimeType"], "text/html;profile=mcp-app")
+        self.assertIn("ui/initialize", page["text"])
+        self.assertIn("fullscreen", page["text"])
+
     def test_mcp_server_protocol(self) -> None:
         server = AnimaMcpServer(self.engine)
         init_resp = server.handle_request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}})

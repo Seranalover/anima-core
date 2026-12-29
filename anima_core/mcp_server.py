@@ -253,7 +253,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
     },
     {
         "name": "anima_open_workbench",
-        "title": "Anima Core Workbench",
+        "title": "Anima Core",
         "description": "Open the Anima Core visual Workbench (打开 Anima Core 工作台) to inspect and edit memories, diaries, personas, affect, and distillation settings. Launches the local browser Workbench automatically on non-embedded hosts like Codex and Claude Code.",
         "inputSchema": {
             "type": "object",
@@ -271,6 +271,9 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         },
         "_meta": {
             "ui": {"resourceUri": WORKBENCH_URI},
+            "openai/ui": {
+                "entrypoints": [{"type": "global"}, {"type": "thread"}],
+            },
             "com.google.antigravity/ui": {
                 "entrypoints": [
                     {"type": "aux_pane", "title": "Anima Core"},
@@ -440,6 +443,7 @@ class AnimaMcpServer:
             self._client_supports_mcp_apps = (
                 "antigravity" in self._client_name.lower()
                 or "modelcontextprotocol/ui" in caps_str
+                or "openai/ui" in caps_str
                 or "com.google.antigravity/ui" in caps_str
             )
             return {
