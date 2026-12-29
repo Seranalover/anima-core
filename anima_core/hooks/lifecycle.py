@@ -154,19 +154,26 @@ def _bump_artifact_turn_index(artifact_dir: str | None, conversation_id: str) ->
         return 0
 
 
-def _codex_text(content: Any) -> str:
+def _codex_text(content: Any, *, exclude_workspace_context: bool = False) -> str:
     if isinstance(content, str):
-        return content.strip()
-    if not isinstance(content, list):
+        blocks = [content]
+    elif isinstance(content, list):
+        blocks = [
+            part["text"] for part in content
+            if isinstance(part, dict) and isinstance(part.get("text"), str)
+            and part.get("type", "text") in ("text", "Text", "input_text", "output_text")
+        ]
+    else:
         return ""
-    return "\n".join(
-        part["text"] for part in content
-        if isinstance(part, dict) and isinstance(part.get("text"), str)
-        and part.get("type", "text") in ("text", "Text", "input_text", "output_text")
-    ).strip()
+    if exclude_workspace_context:
+        prefixes = ("# AGENTS.md instructions", "<environment_context>", "<INSTRUCTIONS>")
+        blocks = [block for block in blocks if not block.lstrip().startswith(prefixes)]
+    return "\n".join(blocks).strip()
 
 
-def _codex_turn_messages(tail: str, turn_id: str | None) -> tuple[str | None, str | None]:
+def _codex_turn_messages(
+    tail: str, turn_id: str | None, *, truncated: bool
+) -> tuple[str | None, str | None]:
     """只恢复最后一个回合。工具创建的桌面会话可能完全没有用户发言。"""
     user = assistant = None
     current_id = None
@@ -197,6 +204,10 @@ def _codex_turn_messages(tail: str, turn_id: str | None) -> tuple[str | None, st
             continue
         if row_id and (turn_id or current_id) and row_id != (turn_id or current_id):
             continue
+        # Without a visible boundary, only an explicit match can identify a
+        # message in a requested turn or a transcript fragment.
+        if current_id is None and (turn_id or truncated) and (not row_id or row_id != turn_id):
+            continue
 
         if kind == "event_msg" and event == "item_completed":
             item = payload.get("item")
@@ -209,17 +220,16 @@ def _codex_turn_messages(tail: str, turn_id: str | None) -> tuple[str | None, st
             text = _codex_text(payload.get("message"))
         elif kind in (None, "message", "response_item") and event in (None, "message"):
             role = payload.get("role")
-            text = _codex_text(payload.get("content") or payload.get("text") or payload.get("message"))
+            text = _codex_text(
+                payload.get("content") or payload.get("text") or payload.get("message"),
+                exclude_workspace_context=role == "user",
+            )
         else:
             continue
 
         if role == "user":
             from_user_event = kind == "event_msg"
             if not text:
-                continue
-            if not from_user_event and text.startswith(
-                ("# AGENTS.md instructions", "<environment_context>", "<INSTRUCTIONS>")
-            ):
                 continue
             if from_user_event or not explicit_user:
                 user = text[:2000]
@@ -234,7 +244,7 @@ def _codex_turn_messages(tail: str, turn_id: str | None) -> tuple[str | None, st
 
 
 def extract_latest_messages_from_transcript_file(
-    transcript_path: str | None, *, host: str = "codex", turn_id: str | None = None
+    transcript_path: str | None, *, host: str = "generic", turn_id: str | None = None
 ) -> tuple[str | None, str | None]:
     """仅作第三级辅助恢复：从通用 JSONL transcript 尾部尝试提取最近一条 user / assistant 文本。"""
     if not transcript_path:
@@ -244,12 +254,13 @@ def extract_latest_messages_from_transcript_file(
         return None, None
     try:
         size = path.stat().st_size
+        truncated = size > 131072
         with path.open("rb") as fh:
-            if size > 131072:
+            if truncated:
                 fh.seek(size - 131072)
             tail = fh.read().decode("utf-8", errors="ignore")
         if host == "codex":
-            return _codex_turn_messages(tail, turn_id)
+            return _codex_turn_messages(tail, turn_id, truncated=truncated)
         last_user: str | None = None
         last_assistant: str | None = None
         for line in reversed(tail.splitlines()):

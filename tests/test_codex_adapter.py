@@ -32,6 +32,76 @@ def _make_engine(tmp_dir: Path, **cfg_overrides) -> AnimaEngine:
 
 
 class CodexAdapterTests(unittest.TestCase):
+    def test_transcript_default_reads_legacy_sender_format(self) -> None:
+        with TemporaryDirectory() as td:
+            transcript = Path(td) / "legacy.jsonl"
+            transcript.write_text(
+                json.dumps({"sender": "user", "text": "旧格式问题"}) + "\n"
+                + json.dumps({"sender": "assistant", "content": ["旧格式回答"]}) + "\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(
+                extract_latest_messages_from_transcript_file(str(transcript)),
+                ("旧格式问题", "旧格式回答"),
+            )
+
+    def test_codex_mixed_user_message_keeps_only_user_text(self) -> None:
+        with TemporaryDirectory() as td:
+            transcript = Path(td) / "mixed-content.jsonl"
+            boundary = {"type": "turn_context", "payload": {"turn_id": "turn-1"}}
+            for context_first in (True, False):
+                with self.subTest(context_first=context_first):
+                    user = [{"type": "input_text", "text": "这是用户的真实问题"}]
+                    context = [
+                        {"type": "input_text", "text": "# AGENTS.md instructions\n工作区说明"},
+                        {"type": "input_text", "text": "  <environment_context>工作目录</environment_context>"},
+                    ]
+                    message = {"type": "response_item", "payload": {
+                        "type": "message", "role": "user",
+                        "content": context + user if context_first else user + context,
+                    }}
+                    transcript.write_text(
+                        "".join(json.dumps(row) + "\n" for row in [boundary, message]), encoding="utf-8",
+                    )
+                    self.assertEqual(
+                        extract_latest_messages_from_transcript_file(str(transcript), host="codex", turn_id="turn-1"),
+                        ("这是用户的真实问题", None),
+                    )
+
+    def test_codex_truncated_transcript_requires_turn_evidence(self) -> None:
+        with TemporaryDirectory() as td:
+            transcript = Path(td) / "truncated.jsonl"
+            rows = [
+                {"type": "event_msg", "payload": {"type": "task_started", "turn_id": "other"}},
+                {"type": "response_item", "payload": {"type": "function_call_output", "output": "x" * 140_000}},
+                {"type": "response_item", "payload": {"type": "message", "role": "user",
+                                                     "content": "不能确认属于哪一轮"}},
+                {"type": "response_item", "payload": {"type": "message", "role": "assistant",
+                                                     "content": "同样不能绑定的回复"}},
+            ]
+            transcript.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            for turn_id in ("wanted", None):
+                with self.subTest(turn_id=turn_id):
+                    self.assertEqual(
+                        extract_latest_messages_from_transcript_file(str(transcript), host="codex", turn_id=turn_id),
+                        (None, None),
+                    )
+
+            tagged_messages = [
+                {"type": "event_msg", "payload": {"type": "user_message", "turn_id": "wanted",
+                                                 "message": "带回合 ID 的问题"}},
+                {"type": "event_msg", "payload": {"type": "agent_message", "turn_id": "wanted",
+                                                 "message": "带回合 ID 的回答"}},
+                {"type": "response_item", "payload": {"type": "message", "role": "assistant",
+                                                     "content": "不能覆盖已经确认的回答"}},
+            ]
+            with transcript.open("a", encoding="utf-8") as handle:
+                handle.writelines(json.dumps(row) + "\n" for row in tagged_messages)
+            self.assertEqual(
+                extract_latest_messages_from_transcript_file(str(transcript), host="codex", turn_id="wanted"),
+                ("带回合 ID 的问题", "带回合 ID 的回答"),
+            )
+
     def test_codex_transcript_boundaries_and_explicit_input(self) -> None:
         with TemporaryDirectory() as td:
             transcript = Path(td) / "turns.jsonl"
@@ -46,7 +116,7 @@ class CodexAdapterTests(unittest.TestCase):
 
             def read_turn():
                 transcript.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
-                return extract_latest_messages_from_transcript_file(str(transcript), turn_id="new")
+                return extract_latest_messages_from_transcript_file(str(transcript), host="codex", turn_id="new")
 
             self.assertEqual(read_turn(), (None, None))
             rows.append({"type": "event_msg", "payload": {"type": "user_message", "message": "如何修改 AGENTS.md？"}})
@@ -65,7 +135,7 @@ class CodexAdapterTests(unittest.TestCase):
             ])
             self.assertEqual(read_turn(), (pasted_text, "本轮回答"))
             self.assertEqual(
-                extract_latest_messages_from_transcript_file(str(transcript), turn_id="other"),
+                extract_latest_messages_from_transcript_file(str(transcript), host="codex", turn_id="other"),
                 (None, None),
             )
 
@@ -237,7 +307,8 @@ class CodexAdapterTests(unittest.TestCase):
             root = Path(td)
             transcript = root / "transcript.jsonl"
             transcript.write_text(
-                json.dumps({"role": "user", "content": "请记住我的项目部署在 Linux 服务器上"}) + "\n"
+                json.dumps({"type": "turn_context", "payload": {"turn_id": "t-fb"}}) + "\n"
+                + json.dumps({"role": "user", "content": "请记住我的项目部署在 Linux 服务器上"}) + "\n"
                 + json.dumps({"role": "assistant", "content": "已记录你的部署环境。"}) + "\n",
                 encoding="utf-8",
             )
