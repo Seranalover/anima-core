@@ -344,6 +344,119 @@ class TestUpdater(unittest.TestCase):
         finally:
             engine.close()
 
+    def test_pending_restart_isolated_per_target_and_verifies_disk_version(self) -> None:
+        codex_info = {"mode": "venv", "executable": "/codex/venv/bin/python", "can_one_click_upgrade": True}
+        dsh_info = {
+            "mode": "dsh_managed_venv",
+            "executable": "/dsh/venv/bin/python",
+            "venv_dir": "/dsh/venv",
+            "can_one_click_upgrade": True,
+        }
+
+        # Pre-populate cache with a legacy bare upgraded_to field and latest_version=0.6.4
+        self.cache_path.parent.mkdir(parents=True, exist_ok=True)
+        self.cache_path.write_text(
+            '{"ok": true, "latest_version": "0.6.4", "checked_at": 1000.0, "error": null, "upgraded_to": "0.6.4"}',
+            encoding="utf-8",
+        )
+
+        # Legacy bare upgraded_to must NOT mark DSH as pending_restart
+        dsh_legacy = check_for_updates(
+            current_version="0.6.2",
+            cache_path=self.cache_path,
+            now_fn=lambda: 1100.0,
+            env={},
+            install_info=dsh_info,
+            installed_version_fn=lambda _i: None,
+        )
+        self.assertFalse(dsh_legacy["pending_restart"])
+        self.assertIsNone(dsh_legacy["upgraded_to"])
+        self.assertEqual(dsh_legacy["status"], "update_available")
+        self.assertTrue(dsh_legacy["has_update"])
+
+        # Codex upgrades to 0.6.4 -> records under codex target key and drops legacy bare upgraded_to
+        installed_ver = "0.6.2"
+
+        def run_codex_up(cmd: list[str], **_kw) -> tuple[bool, str, str]:
+            nonlocal installed_ver
+            if "-c" in cmd:
+                return True, f"{installed_ver}\n", ""
+            if "install" in cmd:
+                installed_ver = "0.6.4"
+                return True, "ok", ""
+            return False, "", "unexpected"
+
+        res = perform_upgrade(
+            target_version="0.6.4",
+            current_version="0.6.2",
+            install_info=codex_info,
+            cache_path=self.cache_path,
+            run_cmd=run_codex_up,
+            which_fn=lambda n: "/usr/bin/uv" if n == "uv" else None,
+            now_fn=lambda: 1200.0,
+        )
+        self.assertTrue(res["ok"])
+
+        import json
+        raw_cache = json.loads(self.cache_path.read_text(encoding="utf-8"))
+        self.assertNotIn("upgraded_to", raw_cache)
+        self.assertIn("upgraded_by_target", raw_cache)
+
+        # Codex sees pending_restart=True
+        codex_check = check_for_updates(
+            current_version="0.6.2",
+            cache_path=self.cache_path,
+            now_fn=lambda: 1250.0,
+            env={},
+            install_info=codex_info,
+            installed_version_fn=lambda _i: "0.6.4",
+        )
+        self.assertTrue(codex_check["pending_restart"])
+        self.assertEqual(codex_check["upgraded_to"], "0.6.4")
+        self.assertEqual(codex_check["status"], "pending_restart")
+
+        # DSH still sees update_available (no cross-host leak)
+        dsh_check = check_for_updates(
+            current_version="0.6.2",
+            cache_path=self.cache_path,
+            now_fn=lambda: 1250.0,
+            env={},
+            install_info=dsh_info,
+            installed_version_fn=lambda _i: "0.6.2",
+        )
+        self.assertFalse(dsh_check["pending_restart"])
+        self.assertIsNone(dsh_check["upgraded_to"])
+        self.assertEqual(dsh_check["status"], "update_available")
+        self.assertTrue(dsh_check["has_update"])
+
+        # If Codex was manually downgraded back to 0.6.2 on disk, disk probe overrides stale cache
+        codex_downgraded = check_for_updates(
+            current_version="0.6.2",
+            cache_path=self.cache_path,
+            now_fn=lambda: 1260.0,
+            env={},
+            install_info=codex_info,
+            installed_version_fn=lambda _i: "0.6.2",
+        )
+        self.assertFalse(codex_downgraded["pending_restart"])
+        self.assertEqual(codex_downgraded["status"], "update_available")
+
+        # Force refresh preserves upgraded_by_target while dropping legacy bare upgraded_to
+        check_for_updates(
+            current_version="0.6.4",
+            force=True,
+            non_blocking=False,
+            cache_path=self.cache_path,
+            fetcher=lambda _t: "0.6.4",
+            now_fn=lambda: 1300.0,
+            env={},
+            install_info=codex_info,
+            installed_version_fn=lambda _i: "0.6.4",
+        )
+        after_refresh = json.loads(self.cache_path.read_text(encoding="utf-8"))
+        self.assertNotIn("upgraded_to", after_refresh)
+        self.assertEqual(after_refresh["upgraded_by_target"], raw_cache["upgraded_by_target"])
+
 
 if __name__ == "__main__":
     unittest.main()

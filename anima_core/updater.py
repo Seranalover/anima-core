@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.metadata
 import json
 import os
 import re
@@ -204,6 +205,41 @@ def fetch_latest_pypi_version(timeout_sec: float = DEFAULT_CHECK_TIMEOUT_SEC) ->
     raise ValueError("PyPI response did not contain a valid stable version")
 
 
+def _install_target_key(install_info: dict[str, Any]) -> str:
+    """生成用于隔离升级状态的安装目标键（区分不同宿主/虚拟环境/源码仓）。"""
+    mode = str(install_info.get("mode") or "unknown")
+    raw = (
+        str(install_info.get("repo_root") or "")
+        if mode == "source"
+        else str(install_info.get("executable") or "")
+    )
+    norm = raw.replace("\\", "/").rstrip("/")
+    if sys.platform == "win32":
+        norm = norm.lower()
+    return f"{mode}:{norm}"
+
+
+def _read_disk_package_version(install_info: dict[str, Any]) -> str | None:
+    """仅当检查当前进程自身环境且非 source/uvx 时，读取磁盘上已安装的包元数据版本。"""
+    mode = str(install_info.get("mode") or "")
+    if mode in ("source", "uvx"):
+        return None
+    exe = str(install_info.get("executable") or "").strip()
+    if not exe:
+        return None
+    try:
+        same_exe = os.path.normcase(os.path.realpath(exe)) == os.path.normcase(os.path.realpath(sys.executable))
+    except Exception:
+        same_exe = False
+    if not same_exe:
+        return None
+    try:
+        ver = importlib.metadata.version(PYPI_PACKAGE_NAME).strip()
+        return ver if parse_version_tuple(ver) is not None else None
+    except Exception:
+        return None
+
+
 def _format_check_payload(
     *,
     current_version: str,
@@ -212,15 +248,33 @@ def _format_check_payload(
     cache_data: dict[str, Any] | None,
     checking: bool = False,
     from_cache: bool = False,
+    installed_version_fn: Callable[[dict[str, Any]], str | None] | None = None,
 ) -> dict[str, Any]:
     latest = str((cache_data or {}).get("latest_version") or "").strip() or None
     ok = bool((cache_data or {}).get("ok")) if cache_data else False
     error = str((cache_data or {}).get("error") or "").strip() or None
     checked_at = (cache_data or {}).get("checked_at")
-    upgraded_to = str((cache_data or {}).get("upgraded_to") or "").strip() or None
-    pending_restart = bool(
-        upgraded_to and is_newer_version(upgraded_to, current_version)
+
+    # 仅读取当前安装目标自身的 upgraded_by_target 记录，忽略历史全局裸字段 upgraded_to，防止跨宿主串扰。
+    target_key = _install_target_key(install_info)
+    upgraded_map = (cache_data or {}).get("upgraded_by_target")
+    cached_upgraded = (
+        str(upgraded_map.get(target_key) or "").strip() or None
+        if isinstance(upgraded_map, dict)
+        else None
     )
+    disk_probe = installed_version_fn or _read_disk_package_version
+    disk_ver = disk_probe(install_info)
+
+    upgraded_to: str | None = None
+    if disk_ver and parse_version_tuple(disk_ver) is not None:
+        # 可直读磁盘元数据时以实盘为准，避免手动降级/重装后仍假报待重启。
+        if is_newer_version(disk_ver, current_version):
+            upgraded_to = disk_ver
+    elif cached_upgraded and is_newer_version(cached_upgraded, current_version):
+        upgraded_to = cached_upgraded
+
+    pending_restart = bool(upgraded_to)
     effective_current = upgraded_to if pending_restart and upgraded_to else current_version
     has_update = bool(enabled and ok and latest and is_newer_version(latest, effective_current))
 
@@ -257,6 +311,17 @@ def _format_check_payload(
     }
 
 
+def _preserve_upgraded_map(existing: dict[str, Any]) -> dict[str, str]:
+    raw = existing.get("upgraded_by_target")
+    if not isinstance(raw, dict):
+        return {}
+    return {
+        str(k): str(v).strip()
+        for k, v in raw.items()
+        if isinstance(k, str) and isinstance(v, str) and v.strip()
+    }
+
+
 def _fetch_and_store(
     *,
     cache_path: Path,
@@ -265,17 +330,17 @@ def _fetch_and_store(
     now_fn: Callable[[], float],
 ) -> dict[str, Any]:
     existing = _read_cache(cache_path) or {}
+    upgraded_map = _preserve_upgraded_map(existing)
     ts = float(now_fn())
     try:
         latest = str(fetcher(timeout_sec)).strip()
         if parse_version_tuple(latest) is None:
             raise ValueError(f"Invalid version returned: {latest!r}")
-        record = {
+        record: dict[str, Any] = {
             "ok": True,
             "latest_version": latest,
             "checked_at": ts,
             "error": None,
-            "upgraded_to": existing.get("upgraded_to"),
         }
     except Exception as exc:
         record = {
@@ -283,8 +348,9 @@ def _fetch_and_store(
             "latest_version": existing.get("latest_version"),
             "checked_at": ts,
             "error": str(exc)[:240],
-            "upgraded_to": existing.get("upgraded_to"),
         }
+    if upgraded_map:
+        record["upgraded_by_target"] = upgraded_map
     _write_cache(cache_path, record)
     return record
 
@@ -302,6 +368,7 @@ def check_for_updates(
     now_fn: Callable[[], float] | None = None,
     env: dict[str, str] | None = None,
     install_info: dict[str, Any] | None = None,
+    installed_version_fn: Callable[[dict[str, Any]], str | None] | None = None,
 ) -> dict[str, Any]:
     """检查更新：支持 24h 缓存（含失败缓存）、非阻塞后台刷新与关闭开关。"""
     curr = current_version or __version__
@@ -334,6 +401,7 @@ def check_for_updates(
             cache_data=cached,
             checking=False,
             from_cache=True,
+            installed_version_fn=installed_version_fn,
         )
 
     eff_fetcher = fetcher or fetch_latest_pypi_version
@@ -369,6 +437,7 @@ def check_for_updates(
             cache_data=cached,
             checking=True,
             from_cache=cached is not None,
+            installed_version_fn=installed_version_fn,
         )
 
     fresh = _fetch_and_store(
@@ -384,6 +453,7 @@ def check_for_updates(
         cache_data=fresh,
         checking=False,
         from_cache=False,
+        installed_version_fn=installed_version_fn,
     )
 
 
@@ -444,9 +514,17 @@ def _build_package_spec(target_version: str | None) -> str:
     return PYPI_PACKAGE_NAME
 
 
-def _record_upgraded_version(cache_path: Path, new_version: str, now_fn: Callable[[], float]) -> None:
+def _record_upgraded_version(
+    cache_path: Path,
+    install_info: dict[str, Any],
+    new_version: str,
+    now_fn: Callable[[], float],
+) -> None:
     existing = _read_cache(cache_path) or {}
-    existing["upgraded_to"] = new_version
+    existing.pop("upgraded_to", None)
+    upgraded_map = _preserve_upgraded_map(existing)
+    upgraded_map[_install_target_key(install_info)] = new_version
+    existing["upgraded_by_target"] = upgraded_map
     if existing.get("latest_version") and not is_newer_version(existing["latest_version"], new_version):
         existing["ok"] = True
     existing.setdefault("checked_at", float(now_fn()))
@@ -508,7 +586,7 @@ def perform_upgrade(
             }
         ok_probe, new_ver = _probe_python_engine(exe, runner)
         if ok_probe and new_ver:
-            _record_upgraded_version(cpath, new_ver, clock)
+            _record_upgraded_version(cpath, info, new_ver, clock)
         return {
             "ok": True,
             "mode": mode,
@@ -538,7 +616,7 @@ def perform_upgrade(
                 "error": f"刷新 uvx 缓存失败：{_summarize_err(out_uvx, err_uvx)}",
             }
         if target_version:
-            _record_upgraded_version(cpath, target_version, clock)
+            _record_upgraded_version(cpath, info, target_version, clock)
         return {
             "ok": True,
             "mode": mode,
@@ -590,7 +668,7 @@ def perform_upgrade(
         meets_target = parse_version_tuple(new_ver) >= parse_version_tuple(target_version)  # type: ignore[operator]
 
     if ok_inst and meets_target and new_ver:
-        _record_upgraded_version(cpath, new_ver, clock)
+        _record_upgraded_version(cpath, info, new_ver, clock)
         return {
             "ok": True,
             "mode": mode,
